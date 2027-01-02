@@ -156,6 +156,9 @@ internal sealed partial class ShiyeStore
         /// note the model created, <c>model_edited</c> once both have written in it. Absent on notes written before
         /// this was recorded.</summary>
         public string? Provenance { get; set; }
+
+        /// <summary>D-145, Shiye R-25: cached local Suban typography result for this note (null until typeset).</summary>
+        public NoteSubanDoc? Suban { get; set; }
     }
 
     private sealed class PendingUpload(string bookId, string? noteId, int total, DateTimeOffset created)
@@ -216,8 +219,9 @@ internal sealed partial class ShiyeStore
                 "book" => await BookAsync(RequiredText(input, "bookId"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 "note" => await NoteAsync(RequiredText(input, "bookId"), RequiredText(input, "noteId"), OptionalInt(input, "from", 0), OptionalText(input, "part"), stop).ConfigureAwait(false),
                 "createBook" => await CreateBookAsync(RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
-                "renameBook" => await RenameBookAsync(RequiredText(input, "bookId"), RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
-                "setBookSensitivity" => await SetBookSensitivityAsync(RequiredText(input, "bookId"), RequiredText(input, "sensitivity"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
+                "renameBook" => OptionalText(input, "sensitivity") is { } bookSens && OptionalText(input, "name") == null
+                    ? await SetBookSensitivityAsync(RequiredText(input, "bookId"), bookSens, RequiredLong(input, "revision"), stop).ConfigureAwait(false)
+                    : await RenameBookAsync(RequiredText(input, "bookId"), RequiredText(input, "name"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "rebindSource" => await RebindSourceAsync(RequiredText(input, "bookId"), OptionalText(input, "sourceKey"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "deleteBook" => await DeleteBookAsync(RequiredText(input, "bookId"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "saveNote" => await SaveNoteAsync(input, stop).ConfigureAwait(false),
@@ -236,8 +240,11 @@ internal sealed partial class ShiyeStore
                 "volume" => await VolumeAsync(RequiredText(input, "manuscriptId"), RequiredText(input, "volumeId"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 "createManuscript" => await CreateManuscriptAsync(input, stop).ConfigureAwait(false),
                 "copyBookToManuscript" => await CopyBookToManuscriptAsync(input, stop).ConfigureAwait(false),
-                "updateManuscript" => await UpdateManuscriptAsync(input, stop).ConfigureAwait(false),
-                "setManuscriptSensitivity" => await SetManuscriptSensitivityAsync(RequiredText(input, "manuscriptId"), RequiredText(input, "sensitivity"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
+                "updateManuscript" => OptionalText(input, "sensitivity") is { } msSens &&
+                    OptionalText(input, "title") == null && OptionalText(input, "author") == null &&
+                    OptionalText(input, "summary") == null && OptionalText(input, "coverColor") == null
+                    ? await SetManuscriptSensitivityAsync(RequiredText(input, "manuscriptId"), msSens, RequiredLong(input, "revision"), stop).ConfigureAwait(false)
+                    : await UpdateManuscriptAsync(input, stop).ConfigureAwait(false),
                 "deleteManuscript" => await DeleteManuscriptAsync(RequiredText(input, "manuscriptId"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "createVolume" => await CreateVolumeAsync(RequiredText(input, "manuscriptId"), OptionalText(input, "title"), RequiredLong(input, "revision"), stop).ConfigureAwait(false),
                 "saveVolume" => await SaveVolumeAsync(input, stop).ConfigureAwait(false),
@@ -249,6 +256,8 @@ internal sealed partial class ShiyeStore
                 "stageManuscriptPublish" => await StageManuscriptPublishAsync(RequiredText(input, "manuscriptId"), stop).ConfigureAwait(false),
                 "manuscriptPublishDigest" => await ManuscriptPublishDigestAsync(RequiredText(input, "manuscriptId"), stop).ConfigureAwait(false),
                 "savePublishReceipt" => await SavePublishReceiptAsync(input, stop).ConfigureAwait(false),
+                "saveNoteSuban" => await SaveNoteSubanAsync(input, stop).ConfigureAwait(false),
+                "noteSuban" => await NoteSubanAsync(RequiredText(input, "bookId"), RequiredText(input, "noteId"), OptionalText(input, "script"), OptionalInt(input, "from", 0), stop).ConfigureAwait(false),
                 _ => throw new InvalidOperationException(request.Operation)
             };
         }
@@ -1487,7 +1496,10 @@ internal sealed partial class ShiyeStore
                         title = n.Title,
                         createdAt = n.CreatedAt,
                         updatedAt = n.UpdatedAt,
-                        length = n.Body.Length
+                        length = n.Body.Length,
+                        subanState = NoteSubanState(book.Id, n),
+                        subanAgentLabel = n.Suban?.AgentLabel,
+                        subanProfileLabel = n.Suban?.ProfileLabel
                     };
                 }
                 var cap = n.Capture!;
@@ -1588,6 +1600,9 @@ internal sealed partial class ShiyeStore
                 createdAt = note.CreatedAt,
                 updatedAt = note.UpdatedAt,
                 digest = NoteDigest(book.Id, note),
+                subanState = NoteSubanState(book.Id, note),
+                subanAgentLabel = !isHl ? note.Suban?.AgentLabel : null,
+                subanProfileLabel = !isHl ? note.Suban?.ProfileLabel : null,
                 sourcePointers = cap?.SourcePointers,
                 sessionPointer = cap?.SessionPointer,
                 userEdited = cap?.UserEdited == true ? (bool?)true : null,
@@ -1855,7 +1870,18 @@ internal sealed partial class ShiyeStore
             return Wire(new
             {
                 revision = index.Revision,
-                note = new { id = note.Id, title = note.Title, createdAt = note.CreatedAt, updatedAt = note.UpdatedAt, digest = NoteDigest(book.Id, note), length = note.Body.Length }
+                note = new
+                {
+                    id = note.Id,
+                    title = note.Title,
+                    createdAt = note.CreatedAt,
+                    updatedAt = note.UpdatedAt,
+                    digest = NoteDigest(book.Id, note),
+                    length = note.Body.Length,
+                    subanState = NoteSubanState(book.Id, note),
+                    subanAgentLabel = note.Suban?.AgentLabel,
+                    subanProfileLabel = note.Suban?.ProfileLabel
+                }
             });
         }
         finally { gate.Release(); }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>笔记</title>
 <style>/* @shiye.css */</style>
+<style>/* @suban.css */</style>
 <script>document.documentElement.dataset.theme = window.Longe?.theme ?? 'light'</script>
 </head>
 <body>
@@ -50,6 +51,14 @@
       </div>
       <div id="bookList" class="list" role="listbox" aria-label="笔记本列表"></div>
       <div id="manuscriptList" class="list" role="listbox" aria-label="书稿列表" hidden></div>
+      <div id="subanCacheFoot" class="cacheFoot" aria-label="默认素版排印 Agent">
+        <div class="cacheFootLabel">
+          <span>默认排印 Agent</span>
+          <button id="openPickerFromFoot" type="button" class="apSecAction">更换</button>
+        </div>
+        <div id="footLastAgent" class="cacheFootVal">正在读取…</div>
+        <div id="footRecentAgents" class="cacheFootRecent"></div>
+      </div>
     </section>
 
     <section class="pane notes" aria-label="条目列表">
@@ -90,15 +99,89 @@
         <div id="emptyEditor" class="emptyPane" style="margin:auto">
           <p id="emptyMessage">新建或选择一本笔记本开始写作。</p>
         </div>
-        <div id="editorBody" class="editorBody" hidden>
-          <div class="metaRow">
-            <span class="metaLabel">笔记编号</span>
-            <span id="noteIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
-            <span id="noteChars" class="metaLabel"></span>
-            <span id="noteUpdated" class="metaLabel metaRight"></span>
+        <div id="noteSubanBar" class="noteSubanBar" hidden>
+          <div class="viewSwitch" role="tablist" aria-label="笔记视图切换">
+            <button id="viewRawBtn" type="button" role="tab" class="viewBtn active" aria-selected="true">原文编辑</button>
+            <button id="viewSubanBtn" type="button" role="tab" class="viewBtn" aria-selected="false">素版展示</button>
+            <button id="viewSplitBtn" type="button" role="tab" class="viewBtn" aria-selected="false">对照</button>
           </div>
-          <input id="noteTitle" class="titleInput" type="text" maxlength="120" placeholder="笔记标题" aria-label="笔记标题">
-          <textarea id="noteBody" class="bodyInput" placeholder="写下正文…（仅已保存内容可被授权读取）" aria-label="笔记正文"></textarea>
+          <span class="spacer"></span>
+          <div id="typesetSplit" class="typesetSplit">
+            <button id="typesetMainBtn" type="button" class="typesetMainBtn" title="使用上次记住的 Agent 一键转为素版排版">
+              <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3.2"/></svg>
+              <span id="typesetMainLabel">素版排印</span>
+              <span id="typesetMainAgent" class="agentTagInBtn">Longe Agent</span>
+            </button>
+            <button id="typesetPickBtn" type="button" class="typesetPickBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="指定排印 Agent" title="指定排印 Agent（含上次与最近使用全局缓存）">
+              <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="subanRunStrip" class="runStrip" hidden role="status" aria-live="polite">
+          <span class="runSpinner" aria-hidden="true"></span>
+          <div id="subanRunSteps" class="runSteps"></div>
+          <button id="cancelSubanRunBtn" type="button" class="miniBtn">不等了</button>
+        </div>
+        <div id="subanSubBar" class="subanSubBar" hidden>
+          <div class="receiptSummary">
+            <span id="sbProfileBadge" class="profilePill"></span>
+            <span id="sbAgentUsed"></span>
+            <span id="sbZeroDiff" class="zeroDiffTag"></span>
+            <span id="sbStaleBadge" class="staleNotice" hidden>原文已改 · 建议重排</span>
+          </div>
+          <div class="subanControls">
+            <div class="miniSeg" role="group" aria-label="简繁切换">
+              <button id="scriptHansBtn" type="button" class="on">简</button>
+              <button id="scriptHantBtn" type="button">繁</button>
+            </div>
+            <div class="miniSeg" role="group" aria-label="夹注方式">
+              <button id="notePopupBtn" type="button" class="on" title="夹注收为赭石小圆点，点击弹出">圆点注</button>
+              <button id="noteInlineBtn" type="button" title="夹注直接行内小字展开">展开注</button>
+            </div>
+            <div class="miniSeg" role="group" aria-label="套印色盘">
+              <button id="palFiveBtn" type="button" class="on">五色</button>
+              <button id="palMonoBtn" type="button">单朱</button>
+            </div>
+            <div class="miniSeg" role="group" aria-label="字号">
+              <button id="sizeDownBtn" type="button" title="缩小字号">A-</button>
+              <button id="sizeUpBtn" type="button" title="放大字号">A+</button>
+            </div>
+            <button id="indentBtn" type="button" class="miniBtn" title="传统书卷首行缩进两字">缩进</button>
+            <button id="grainBtn" type="button" class="miniBtn on" title="宣纸微纹">纸纹</button>
+            <button id="receiptToggleBtn" type="button" class="miniBtn">排印核验</button>
+          </div>
+        </div>
+        <div id="subanReceiptDrawer" class="receiptDrawer" hidden></div>
+        <div id="noteWorkBody" class="workBody" hidden>
+          <div id="editorBody" class="editorBody rawPane" hidden>
+            <div class="metaRow">
+              <span class="metaLabel">笔记编号</span>
+              <span id="noteIdTag" class="idTag" title="不透明稳定编号，改名后不变"></span>
+              <span id="noteChars" class="metaLabel"></span>
+              <span id="noteUpdated" class="metaLabel metaRight"></span>
+            </div>
+            <input id="noteTitle" class="titleInput" type="text" maxlength="120" placeholder="笔记标题" aria-label="笔记标题">
+            <textarea id="noteBody" class="bodyInput" placeholder="写下正文…（仅已保存内容可被授权读取；写完点右上角「素版排印」即可由所选 Agent 自动排版展示）" aria-label="笔记正文"></textarea>
+            <div id="rawBottomCue" class="rawBottomCue">
+              <span id="rawCueText">写完不必手排，点击右侧「素版排印」即可交由所选 Agent 转为素版纸页。</span>
+              <button id="rawQuickTypesetBtn" type="button" class="accent">
+                <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h10v11H3zM5.5 5.5h5M5.5 8h5M5.5 10.5h3.2"/></svg>
+                <span id="rawQuickLabel">一键素版排印</span>
+              </button>
+            </div>
+          </div>
+          <div id="subanStage" class="subanStage suban-reader" data-reader-prefs="1" data-note-mode="popup" data-note-font="kaiti" data-palette="five" data-size="3" data-indent="off" data-paper="grain" lang="zh-Hans" hidden>
+            <article id="subanPaper" class="subanPaper" hidden></article>
+            <div id="untypesetCard" class="untypesetCard" hidden>
+              <h2>这篇笔记还没有素版排版</h2>
+              <p>你只管照常写内容，不必学排版标记。点击下面按钮，将当前这篇交给上次记住的 Agent 转为素版纸页。你的原文不会被改动，排完会逐字比对并告诉你结果。</p>
+              <div class="untypesetActions">
+                <button id="emptyTypesetBtn" type="button" class="accent">用默认 Agent 排印</button>
+                <button id="emptyPickAgentBtn" type="button">换一位 Agent…</button>
+                <button id="emptyBackRawBtn" type="button" class="quiet">回到原文</button>
+              </div>
+            </div>
+          </div>
         </div>
         <div id="highlightEditor" class="editorBody highlightEditorBody" hidden>
           <div class="metaRow">
@@ -228,6 +311,39 @@
     </section>
   </main>
 </div>
+
+<div id="agentBackdrop" class="agentBackdrop" hidden></div>
+<div id="agentPopover" class="agentPopover" role="dialog" aria-label="指定素版排印 Agent" hidden>
+  <div class="apHead">
+    <div class="apTitleRow">
+      <span class="apTitle">指定素版排印 Agent</span>
+      <span class="apHint">上次与最近使用全局缓存</span>
+    </div>
+    <div class="apSearchWrap">
+      <svg class="ico ico-sm" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+      <input id="apSearch" class="apSearch" type="text" placeholder="搜索 Agent 名称、来源或说明…" aria-label="搜索 Agent">
+      <button id="apClearSearch" type="button" class="apClearSearch" hidden aria-label="清空搜索">×</button>
+    </div>
+  </div>
+  <div id="apBody" class="apBody"></div>
+  <div class="apFoot">
+    <label class="apCheck">
+      <input id="autoRunOnPick" type="checkbox" checked>
+      <span>选完立即排印当前笔记</span>
+    </label>
+  </div>
+</div>
+
+<div id="inotePopup" class="suban-reader inotePopup" role="dialog" aria-label="原书夹注" hidden>
+  <div class="inotePopupHead">
+    <span id="inotePopupTitle">夹注</span>
+    <button id="inotePopupClose" type="button" class="inotePopupClose" aria-label="关闭">×</button>
+  </div>
+  <div id="inotePopupBody" class="inotePopupBody"></div>
+</div>
+
+<div id="subanToast" class="subanToast" hidden role="status" aria-live="polite"></div>
+
 <script>
 'use strict'
 /* @fragment-sanitizer.js */

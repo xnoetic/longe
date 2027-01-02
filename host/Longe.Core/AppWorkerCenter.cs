@@ -83,8 +83,8 @@ public sealed partial class ApplicationCenter
                 throw new HostError("PROVIDER_STOPPED");
             flight = Fly(page,user.Id,null,own.Worker,null,"",structure,input);
         }
-        var changesLock = operation is "setBookSensitivity" or "setManuscriptSensitivity" or "setSensitivity" ||
-            operation == "saveDay" && input.TryGetProperty("sensitivity", out _);
+        var changesLock = operation is "setSensitivity" ||
+            operation is "saveDay" or "renameBook" or "updateManuscript" && input.TryGetProperty("sensitivity", out _);
         if (!changesLock) return await LandAsync(flight);
         InvalidateAgentReads(flight.User);
         try { return await LandAsync(flight); }

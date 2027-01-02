@@ -72,8 +72,7 @@
       { "name": "book", "effect": "read", "input": ["bookId", "from"], "output": ["revision", "book", "notes", "next", "refused", "detail"] },
       { "name": "note", "effect": "read", "input": ["bookId", "noteId", "from", "part"], "output": ["revision", "note", "text", "next", "totalLength", "refused", "detail"] },
       { "name": "createBook", "effect": "write", "input": ["name", "revision"], "output": ["revision", "book", "refused", "detail"] },
-      { "name": "renameBook", "effect": "write", "input": ["bookId", "name", "revision"], "output": ["revision", "book", "refused", "detail"] },
-      { "name": "setBookSensitivity", "effect": "write", "input": ["bookId", "sensitivity", "revision"], "output": ["revision", "book", "refused", "detail"] },
+      { "name": "renameBook", "effect": "write", "input": ["bookId", "name", "sensitivity", "revision"], "output": ["revision", "book", "refused", "detail"] },
       { "name": "rebindSource", "effect": "write", "input": ["bookId", "sourceKey", "revision"], "output": ["revision", "book", "refused", "detail"] },
       { "name": "deleteBook", "effect": "write", "input": ["bookId", "revision"], "output": ["revision", "refused", "detail"] },
       { "name": "saveNote", "effect": "write", "input": ["bookId", "noteId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "note", "refused", "detail"] },
@@ -87,8 +86,7 @@
       { "name": "volume", "effect": "read", "input": ["manuscriptId", "volumeId", "from"], "output": ["revision", "volume", "paragraphs", "next", "totalParagraphs", "refused", "detail"] },
       { "name": "createManuscript", "effect": "write", "input": ["title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
       { "name": "copyBookToManuscript", "effect": "write", "input": ["bookId", "title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
-      { "name": "updateManuscript", "effect": "write", "input": ["manuscriptId", "title", "author", "summary", "coverColor", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
-      { "name": "setManuscriptSensitivity", "effect": "write", "input": ["manuscriptId", "sensitivity", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
+      { "name": "updateManuscript", "effect": "write", "input": ["manuscriptId", "title", "author", "summary", "coverColor", "sensitivity", "revision"], "output": ["revision", "manuscript", "refused", "detail"] },
       { "name": "deleteManuscript", "effect": "write", "input": ["manuscriptId", "revision"], "output": ["revision", "refused", "detail"] },
       { "name": "createVolume", "effect": "write", "input": ["manuscriptId", "title", "revision"], "output": ["revision", "volume", "refused", "detail"] },
       { "name": "saveVolume", "effect": "write", "input": ["manuscriptId", "volumeId", "title", "chunk", "offset", "total", "uploadId", "commit", "revision"], "output": ["revision", "uploadId", "volume", "refused", "detail"] },
@@ -99,7 +97,9 @@
       { "name": "typesetResult", "effect": "read", "input": ["manuscriptId", "volumeId", "from"], "output": ["revision", "hasResult", "ok", "stale", "manuscriptDigest", "currentDigest", "formatVersion", "checkedAt", "destinationId", "destinationOrigin", "accountDisplayName", "issues", "issueCount", "previews", "previewVolumeId", "previewHtml", "next", "totalLength", "refused", "detail"] },
       { "name": "stageManuscriptPublish", "effect": "write", "input": ["manuscriptId"], "output": ["file", "digest", "bytes", "manuscriptDigest", "refused", "detail"] },
       { "name": "manuscriptPublishDigest", "effect": "read", "input": ["manuscriptId"], "output": ["manuscriptId", "title", "author", "manuscriptDigest", "volumeCount", "typesetOk", "typesetDigest", "publishReceipt", "refused", "detail"] },
-      { "name": "savePublishReceipt", "effect": "write", "input": ["manuscriptId", "clear", "receipt", "updateLastPublished"], "output": ["ok", "revision", "publishReceipt", "refused", "detail"] }
+      { "name": "savePublishReceipt", "effect": "write", "input": ["manuscriptId", "clear", "receipt", "updateLastPublished"], "output": ["ok", "revision", "publishReceipt", "refused", "detail"] },
+      { "name": "saveNoteSuban", "effect": "write", "input": ["bookId", "noteId", "chunk", "offset", "total", "uploadId", "commit"], "output": ["ok", "revision", "uploadId", "stale", "refused", "detail"] },
+      { "name": "noteSuban", "effect": "read", "input": ["bookId", "noteId", "script", "from"], "output": ["revision", "hasResult", "stale", "currentDigest", "noteDigest", "agentId", "agentLabel", "profile", "profileLabel", "bodyClass", "sourceChars", "renderedChars", "exactTextPreserved", "features", "typesetAt", "html", "markdown", "next", "totalLength", "refused", "detail"] }
     ]
   }
 }

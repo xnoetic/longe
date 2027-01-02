@@ -633,7 +633,7 @@ public sealed partial class ApplicationCenter
                 var payload = JsonSerializer.SerializeToElement(
                     new ShiyeManuscriptSensitivityWire(containerId, sensitivity, -1),
                     CoreJsonContext.Strict.ShiyeManuscriptSensitivityWire);
-                var reply = await CallInternalWorkerAsync(appKey, gen, "setManuscriptSensitivity", payload, token).ConfigureAwait(false);
+                var reply = await CallInternalWorkerAsync(appKey, gen, "updateManuscript", payload, token).ConfigureAwait(false);
                 if (reply.TryGetProperty("refused", out var rf) && rf.ValueKind == JsonValueKind.String)
                     throw new HostError("PROVIDER_FAILED", 409);
                 return;
@@ -641,14 +641,14 @@ public sealed partial class ApplicationCenter
             var bookPayload = JsonSerializer.SerializeToElement(
                 new ShiyeBookSensitivityWire(containerId, sensitivity, -1),
                 CoreJsonContext.Strict.ShiyeBookSensitivityWire);
-            var bookReply = await CallInternalWorkerAsync(appKey, gen, "setBookSensitivity", bookPayload, token).ConfigureAwait(false);
+            var bookReply = await CallInternalWorkerAsync(appKey, gen, "renameBook", bookPayload, token).ConfigureAwait(false);
             if (bookReply.TryGetProperty("refused", out var brf) && brf.ValueKind == JsonValueKind.String)
             {
                 // Fallback to manuscript in case an ID does not use ms_ prefix.
                 var msPayload = JsonSerializer.SerializeToElement(
                     new ShiyeManuscriptSensitivityWire(containerId, sensitivity, -1),
                     CoreJsonContext.Strict.ShiyeManuscriptSensitivityWire);
-                var msReply = await CallInternalWorkerAsync(appKey, gen, "setManuscriptSensitivity", msPayload, token).ConfigureAwait(false);
+                var msReply = await CallInternalWorkerAsync(appKey, gen, "updateManuscript", msPayload, token).ConfigureAwait(false);
                 if (msReply.TryGetProperty("refused", out var mrf) && mrf.ValueKind == JsonValueKind.String)
                     throw new HostError("PROVIDER_FAILED", 409);
             }
