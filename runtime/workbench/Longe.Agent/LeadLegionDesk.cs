@@ -48,10 +48,10 @@ internal sealed record LegionAdoptInput(
     string AdoptionState);
 
 internal sealed record LeadStateView(string Session, string[] Tools, LeadPreGrant? PreGrant, bool Stopped,
-    LeadGroupedSummary Grouped, LeadChildRef[] Children, string[]? AvailableDestinations = null);
+    LeadGroupedSummary Grouped, LeadChildRef[] Children, LeadProgressActivity? Progress, string[]? AvailableDestinations = null);
 internal sealed record LeadConfigureReply(string Id, LeadPreGrant PreGrant, string[] Tools);
 internal sealed record LeadDispatchReply(bool Accepted, string Code, LeadChildRef Child, LeadGroupedSummary Grouped);
-internal sealed record LeadStopReply(LeadCascadeReceipt Receipt, LeadGroupedSummary Grouped);
+internal sealed record LeadStopReply(LeadCascadeReceipt Receipt, LeadGroupedSummary Grouped, LeadProgressActivity? Progress);
 internal sealed record LegionStateView(string Session, string RoleBoundaryNote, LegionJournalEvent? Config,
     LegionSettlementReport[] Reports, bool Verifying, bool ProjectBound = false, string[]? AvailableExecutors = null);
 internal sealed record LegionVerifyReply(string RunId, bool Verifying);
@@ -491,7 +491,7 @@ public sealed partial class AgentDesk
         SyncAllLeadChildrenLocked(svc);
         var summary = svc.BuildGroupedSummary();
         return new LeadStateView(s.Id, LeadToolCatalog.AllowedNames, svc.PreGrant, svc.IsStopped,
-            summary, svc.ListChildren(), AvailableCollaborationDestinations());
+            summary, svc.ListChildren(), LeadAgUiProgressProjection.Current(s, svc), AvailableCollaborationDestinations());
     }
 
     private object LeadConfigure(LeadConfigureInput input)
@@ -546,7 +546,8 @@ public sealed partial class AgentDesk
             "watchdog_halt" => LeadCascadeTrigger.WatchdogHalt,
             _ => LeadCascadeTrigger.LeadStop
         };
-        return new LeadStopReply(StopLeadLocked(s, svc, trigger, input.Reason), svc.BuildGroupedSummary());
+        var receipt = StopLeadLocked(s, svc, trigger, input.Reason);
+        return new LeadStopReply(receipt, svc.BuildGroupedSummary(), LeadAgUiProgressProjection.Current(s, svc, receipt));
     }
 
     // CR-34. Stopping the Lead's own turn stops what it started. With nothing running it stays an ordinary stop.

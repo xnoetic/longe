@@ -63,6 +63,7 @@ const errors={
   NOT_FOUND:'未找到对应的条目或差异卡。',
   LEAD_EXECUTOR_UNSUPPORTED:'协调模式只能使用 Longe 对话模型，不能直接使用本机 Agent 或其他执行者。请切换模型后再发送。',
   LEGION_RUN_TARGET_CONFLICT:'此行动已有其他工作树或目标不明的验收回执。请换一个行动标识。',
+  UNSAFE_ENDPOINT_URL:'请填写本机的回环地址，不要附带凭据、查询参数或片段。',
   CONFLICT:'目标状态冲突，请刷新后重试。'
 }
 export const explain=e=>errors[e?.code||e]||'这次操作未能确认。请关闭后检查会话记录。'
@@ -571,11 +572,12 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
   body.addEventListener('scroll',syncScroll,{passive:true})
   const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(syncScroll):null
   resizeObserver?.observe(body)
-  let waiting=false,reading=false,done,closed=false
+  let waiting=false,reading=false,done,closed=false,stopExternal
   const result=new Promise(resolve=>{done=resolve})
   function finish(value=false){
     if(closed)return
     closed=true
+    stopExternal?.()
     resizeObserver?.disconnect()
     closePopup()
     register?.(null)
@@ -675,6 +677,84 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
       node('p','Longe 拦得住它改文件，拦不住它读这个文件夹以外的文件。它读到的也会交过去。','ownerNote'),
       !seat.ready&&node('p','这台电脑上还没有找到 '+seat.label+'。可以先交给它，装好之后才能发送。','ownerWarning')
     ],[back(),commit('交给 '+seat.label,'route',{session,expected:data.seq,model:id,external:true,references:[],all:data.history.length>0})])
+  }
+  // R-69 / S-103. The app may suggest a text selection. Only the Host owns the recipient,
+  // immutable review step and per-run send. Response text never enters the conversation log.
+  async function externalAgUi(){
+    const state=await snapshot()
+    if(state.tutorial||state.readOnly||state.archived)throw {code:'DENIED'}
+    const text=field('本次交出的文字','输入或粘贴要交给外部 Agent 的文字','textarea')
+    text.item.maxLength=32768
+    text.item.value=typeof material==='string'?material:''
+    const note=node('p','只交出下面的文字。会话记录、附件和项目文件留在本机。','ownerNote')
+    const id=()=>crypto.randomUUID().replaceAll('-','')
+    const recipient=ep=>[info('接收方',ep.name),info('服务地址',ep.endpointUrl)]
+    const status=r=>r.remoteStopConfirmed?'远端已确认停止':({
+      completed:'回答已完成',interrupt:'外部服务等待补充信息',denied:'未发送，请重新核对',
+      stopped_local:'已停止本机接收，远端结果未知',timeout:'接收超时，远端结果未知',
+      disconnected:'连接中断，远端结果未知',error:'未能核实完成结果'
+    }[r.outcome]||'远端结果未知')
+    async function choose(){
+      const {endpoints,transcripts}=await call('externalAgUiList',{session})
+      const available=endpoints.filter(ep=>ep.enabled&&!ep.revoked)
+      if(!available.length)return registerEndpoint()
+      const previous=transcripts.at(-1)
+      page('交给外部 Agent',[
+        note,text.box,
+        ...available.map(ep=>group(button(ep.name,()=>review(ep)),button('撤回登记',async()=>{
+          await call('externalAgUiRegister',{action:'revoke',id:ep.id})
+          await choose()
+        },'remove',true))),
+        previous&&details('上一次回答 · '+previous.sourceName,info('状态',status(previous)),node('pre',previous.textContent))
+      ],[back(),button('登记新服务',registerEndpoint)])
+    }
+    function registerEndpoint(){
+      const name=field('服务名称','如：合同复核')
+      const url=field('服务地址','本机 AG-UI 服务地址','url')
+      page('登记外部 Agent',[
+        node('p','只支持本机回环服务。登记在工作台关闭后失效。','ownerNote'),name.box,url.box,
+        info('可用操作','接收 AG-UI 1.0 文字回答、停止本机接收'),
+        node('p','不开放本机工具、文件或审批。暂不支持续答、断线恢复和远端停止。','ownerNote')
+      ],[back(),button('登记服务',async()=>{
+        const endpointUrl=url.item.value.trim()
+        if(!name.item.value.trim()||!endpointUrl)throw {code:'BAD_INPUT'}
+        await call('externalAgUiRegister',{action:'register',id:id(),name:name.item.value.trim(),endpointUrl,protocolVersion:'1.0',streaming:true})
+        await choose()
+      },'primary',true)])
+    }
+    function review(ep){
+      const selectedText=text.item.value
+      if(!selectedText.trim()){text.item.focus();throw {code:'BAD_INPUT'}}
+      page('核对外发内容',[
+        ...recipient(ep),info('可用操作','接收文字回答、停止本机接收'),note,node('pre',selectedText,'ownerCmd')
+      ],[button('返回修改',choose),button('确认发送',async()=>{
+        const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(selectedText))
+        if(closed)return
+        const runId=id()
+        const confirmedTextSha256=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+        let stopping=false
+        const stop=button('停止接收',async()=>{
+          stopping=true
+          stop.disabled=true
+          const result=await call('externalAgUiStop',{session,runId})
+          page('外部 Agent', [...recipient(ep),node('p',result.message)], [button('关闭',()=>finish())])
+        })
+        stopExternal=async()=>{
+          if(stopping)return
+          try{await call('externalAgUiStop',{session,runId})}catch{/* The page may already have lost its lease. */}
+        }
+        page('等待外部回答',[...recipient(ep),node('p','已发出请求。停止接收后，外部服务可能仍在运行。','ownerNote')],[stop])
+        // Keep the stop button responsive while this request awaits SSE completion.
+        void call('externalAgUiSend',{session,endpointId:ep.id,runId,selectedText,ownerConfirmed:true,
+          confirmedEndpointId:ep.id,confirmedEndpointUrl:ep.endpointUrl,confirmedTextSha256}).then(r=>{
+          if(!stopping)page('外部 Agent 的回答',[...recipient(ep),info('状态',status(r)),node('pre',r.textContent)],
+            [button('关闭',()=>finish()),button('再问一次',choose)])
+        }).catch(()=>{
+          if(!stopping)page('外部 Agent',[...recipient(ep),node('p','未能核实结果，未自动重发。','ownerWarning')],[back()])
+        }).finally(()=>{stopExternal=null})
+      },'primary',true)])
+    }
+    await choose()
   }
   async function editor(){
     resetViewClass()
@@ -2081,6 +2161,6 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
     renderCard(data)
   }
   // Not awaited: a view closed during its first read is over at once, however long that read takes.
-  run(({agent,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
+  run(({agent,externalAgUi,materials,editor,review,publication,project,material:showMaterial,file:projectFile,export:exportSession,coldReview,hostVerify,background,normsCheckup,resourceGrant,resourceRevoke,resourceWriteGrant,resourceWriteRevoke,resourceWriteReview,taskBoardAuth,leadConfig,leadStop,legionConfig,legionVerify,legionAdopt})[view],true)
   return result
 }

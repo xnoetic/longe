@@ -334,6 +334,12 @@ public sealed class LeadCoordinatorTests : IDisposable
         Assert.Equal("Error", Assert.Single(state.GetProperty("children").EnumerateArray()).GetProperty("status").GetString());
         var stopRes = (JsonElement)desk.Invoke("leadStop", JsonSerializer.SerializeToElement(new { session = sessionId, trigger = "watchdog_halt", reason = "STALL" }, TestWire.Json), true);
         Assert.Empty(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
+        var snapshot = stopRes.GetProperty("progress");
+        Assert.Equal(sessionId, snapshot.GetProperty("threadId").GetString());
+        Assert.Equal("longe.subagent.progress.v1", snapshot.GetProperty("activityType").GetString());
+        var child = Assert.Single(snapshot.GetProperty("items").EnumerateArray());
+        Assert.Equal(snapshot.GetProperty("runId").GetString(), child.GetProperty("runId").GetString());
+        Assert.Equal("Failed", child.GetProperty("status").GetString());
     }
 
     private sealed class ScriptedLeadModel(Func<Turn, Completion> handler) : IModel
@@ -997,5 +1003,30 @@ public sealed class LeadCoordinatorTests : IDisposable
         live.Submit("追问重试");
         await live.Idle();
         Assert.Equal("Done", (await live.Settled(okChild)).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task M17_LeadStop_ProjectsRealCascadeCancelledSubagentProgress()
+    {
+        string? leadId = null;
+        var ask = JsonSerializer.Serialize(new { questions = new[] { new { question = "选哪种？", options = new[] {
+            new { label = "甲", detail = "a" }, new { label = "乙", detail = "b" } } } } });
+        await using var live = new LiveLead(root, turn => turn.Session == leadId
+            ? Say("等待子线程。")
+            : Say("请选择", new ToolCall("q", "ask_user", ask)));
+        leadId = live.Id;
+        var child = live.Dispatch(MakeBrief(isWrite: false));
+        await live.Until(() => live.Child(child), c => c.GetProperty("status").GetString() == "NeedsYou");
+        var stopRes = live.Call("leadStop", new { session = live.Id, trigger = "watchdog_halt", reason = "STALL" }, owner: true);
+        var cancelledId = Assert.Single(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray()).GetString();
+        Assert.Equal(child, cancelledId);
+        var snapshot = stopRes.GetProperty("progress");
+        Assert.Equal(live.Id, snapshot.GetProperty("threadId").GetString());
+        Assert.Equal("longe.subagent.progress.v1", snapshot.GetProperty("activityType").GetString());
+        var item = Assert.Single(snapshot.GetProperty("items").EnumerateArray());
+        Assert.Equal(snapshot.GetProperty("runId").GetString(), item.GetProperty("runId").GetString());
+        Assert.Equal("CascadeCancelled", item.GetProperty("status").GetString());
+        Assert.Equal(child, item.GetProperty("subagentRunId").GetString());
+        await live.Until(() => live.Call("snapshot", new { session = child }), s => !s.GetProperty("busy").GetBoolean());
     }
 }

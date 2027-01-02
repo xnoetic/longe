@@ -270,6 +270,14 @@ function renderLeadPanel(root){
     ['completed','已完成',grouped.completed||[]],
     ['cascadeCancelled','已级联中止',grouped.cascadeCancelled||[]]
   ]
+  // R-71. Reuse the existing summary. A missing or older grant keeps its ordinary progress.
+  const progress=data.progress
+  const attributed=new Map()
+  if(progress?.activityType==='longe.subagent.progress.v1'&&progress.threadId===session&&progress.runId){
+    for(const row of progress.items||[]){
+      if(row.threadId===session&&row.runId===progress.runId&&row.subagentRunId)attributed.set(row.subagentRunId,row)
+    }
+  }
 
   if(!allChildren.length){
     const empty=clbEl('div','clbEmptyState')
@@ -343,8 +351,10 @@ function renderLeadPanel(root){
           }
           row.append(meta)
 
-          if(ch.lastReplySummary){
-            row.append(clbEl('p','clbRowSummary',ch.lastReplySummary))
+          const item=attributed.get(ch.childSessionId)
+          const summary=item?item.summary:ch.lastReplySummary
+          if(summary){
+            row.append(clbEl('p','clbRowSummary',summary))
           }
 
           if(ch.brief?.goal){
