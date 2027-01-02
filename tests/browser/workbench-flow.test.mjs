@@ -187,14 +187,15 @@ test('S-3 S-5 / competing windows, a changed file, and one byte-exact replacemen
   const bytes=await compare(newer)
   await button(b,'批准写入').click()
   await late(left,a,'拒绝修改')
-  for(const pane of [one,two]){
+  for(const [win,pane] of [[left,one],[right,two]]){
     await pane.locator('[data-kind=receipt]').waitFor()
     assert.equal(await pane.locator('[data-kind=receipt]').count(),1)
-    await pane.locator('#traceTab').click()
-    await pane.locator('#evidence tr.toolRow').last().click()
-    await pane.locator('#detailTabs').getByRole('tab',{name:'记录'}).click()
-    assert.equal((await pane.locator('#detailBody').textContent()).match(/提交文档/g).length,1)
-    await pane.locator('#chatTab').click()
+    await openRightTab(win,'trace')
+    const trace=win.locator('#tracePane')
+    await trace.locator('#evidence tr.toolRow').last().click()
+    await trace.locator('#detailTabs').getByRole('tab',{name:'记录'}).click()
+    assert.equal((await trace.locator('#detailBody').textContent()).match(/提交文档/g).length,1)
+    await win.locator('#collapseProjectPanel').click()
   }
   assert.deepEqual(readFileSync(target),bytes)
   assert.equal(statSync(target).mode,permissions)
@@ -368,7 +369,10 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   for(let n=1;n<=4;n++){
     const text='第 '+n+' 项，核对会议规则。'+'材料 '.repeat(190)+'专属尾标 '+n
     messages.push(text)
+    // R-13. The last answer can be on screen before its turn has ended. Enter would still belong to that turn.
+    await desk.locator('#model:enabled').waitFor()
     await input.fill(text)
+    await desk.locator('#send:enabled').waitFor()
     await input.press('Enter')
     await desk.locator('[data-kind=answer]').nth(n-1).waitFor()
   }
@@ -383,10 +387,9 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   assert.equal((visible.match(/#\d+/g)||[]).length,3)
   assert.match(excerpt,/第 1 项/)
   assert.doesNotMatch(excerpt,/专属尾标/)
+  await openRightTab(page,'trace')
+  assert.match(await page.locator('#tracePane #evidence').textContent(),/整理了 6 条记录.*字节（本机）/)
   await page.locator('#collapseProjectPanel').click()
-  await desk.locator('#traceTab').click()
-  assert.match(await desk.locator('#evidence').textContent(),/整理了 6 条记录.*字节（本机）/)
-  await desk.locator('#chatTab').click()
   await checkGeometry(page,390,740)
   await button(result,'查看整理前的 6 条记录').press('Enter')
   assert.equal(await desk.locator('#menu [role=menuitem]').count(),6)

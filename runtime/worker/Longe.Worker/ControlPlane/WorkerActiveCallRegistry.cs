@@ -209,12 +209,13 @@ public sealed class WorkerActiveCallRegistry
         return count;
     }
 
-    public int CancelBySession(string sessionId, string reason = "SESSION_STOPPED")
+    public int CancelBySession(string sessionId, string reason = "SESSION_STOPPED", string? taskId = null)
     {
         var count = 0;
         foreach (var lease in active.Values)
         {
-            if (string.Equals(lease.Metadata.SessionId, sessionId, StringComparison.Ordinal))
+            if (string.Equals(lease.Metadata.SessionId, sessionId, StringComparison.Ordinal) &&
+                (taskId is null || string.Equals(lease.Metadata.TaskId, taskId, StringComparison.Ordinal)))
             {
                 lease.CancelWithReason(reason);
                 count++;

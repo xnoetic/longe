@@ -4,19 +4,21 @@ import { observeConnection } from './connection.js'
 import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
-import { present, dismissAuthority, explain as explainAuthority } from './authority.js'
+import { present, dismissAuthority, confirmGitHubWrite, explain as explainAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
 import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
 import { createSettingsPage } from './settings.js'
 import { startDetachedWindow } from './detached.js'
+import { SLOTS, isAllowedSandboxPanelSlot, currentDisplays, buildLayoutEntry, resolveFocusTarget, renderLeaveDialog, stopListedTask, applyWindowBounds } from './layout-recovery.js'
 import { backdropClose, closePopup, commandMenu } from './controls.js'
 import { LEVELS, RESUMED, brief, createStorage, explain, userActed } from './storage.js'
 import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
-import { agentMark } from './deskart.js'
+import { createSurfaceCopies } from './kept-ui.js'
+import { agentMark, appMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
 import { createStandardRegistry, matchesReferenceOwner, parseReferenceUri } from './references.js'
@@ -42,8 +44,8 @@ const declarations = { patches:'配置补丁', replaces:'替换内置组件', as
 const repairReasons = { OUTDATED_MANIFEST:'清单写法过时', BAD_SIGNATURE:'签名不受信', UNSUPPORTED_PERMISSION:'试验接口已正式发布或取消' }
 // T-28, T-29. How one dependency stands, and why another application stops this one (R-6 code table).
 const situations = { present:'已启用', absent:'未安装', disabled:'已停用', repair:'需修复', pending:'待核对',
-  version:'在用版本不在范围内', developer:'靠开发者模式安装的应用', self:'不能依赖自己' }
-const blockers = { enabled:'启用中', range:'不接受这个版本', developer:'不能依赖靠开发者模式安装的应用' }
+  version:'在用版本不在范围内', self:'不能依赖自己' }
+const blockers = { enabled:'启用中', range:'不接受这个版本' }
 // R-6. Refusals the page explains before any confirmation. Others keep their one sentence.
 const explained = new Set(['UNSUPPORTED_DECLARATION','INCOMPATIBLE','DATA_VERSION_CHANGED','OUTDATED_MANIFEST',
   'DEPENDENCY_UNMET','DEPENDED_ON','DEPENDENCY_CYCLE','NETWORK_LOOPBACK_NOT_ALLOWED','NETWORK_RECONFIRM','ACCOUNT_RECONFIRM'])
@@ -57,7 +59,7 @@ const exportable = app => app.files || canExport(app.installation)
 const nextId = () => crypto.randomUUID().replaceAll('-','')
 let token, snapshot, errors = {}, filter = 'installed', current = 'library', active
 // Explicit window lifecycle ('booting' | 'launching' | 'ready' | 'ended') and
-// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'switchingDeveloper' | 'wiring').
+// exclusive mutation phase ('idle' | 'packing' | 'previewing' | 'committing' | 'reconfirming' | 'wiring').
 let windowPhase = 'booting', mutationPhase = 'idle'
 const isBusy = () => mutationPhase !== 'idle'
 // R-5, S-4/S-7, R-10. Single authoritative state per application key for pending operations:
@@ -70,7 +72,7 @@ const isDelayedOp = (key, id) => { const op = pendingOps.get(key); return !!op &
 // S-6/7. Hold each document in its original iframe. Reparenting it would reload unsaved work.
 const pages = new Set()
 const activeTrials = new Set()
-let companion, choosing = false, sideRequest = 0
+let companion = null, sideRequest = 0, sidePulseTimer = 0
 const isDetachedWindow = new URLSearchParams(location.search).has('view')
 if (isDetachedWindow) el('layout').classList.add('detachedWindow')
 let onUnauthorized = null
@@ -102,9 +104,13 @@ async function api(path, body, raw = false, started = null) {
   if (token) headers.Authorization = 'Bearer ' + token
   const opts = { method:body === undefined ? 'GET' : 'POST', credentials:'omit',
     redirect:'error', headers, cache:'no-store',
-    signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
+    signal:started ? null : AbortSignal.timeout(['picker','pack/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
-      ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
+      ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
+      path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
+      // Calendar R-8 & Shiye D-145. One busy query or Agent Suban typeset takes longer than 15 seconds.
+      path === 'shiye/suban/typeset' ? 240000 : path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -268,6 +274,10 @@ function glyph(app) {
   const id = app.id || snapshot?.applications?.find(a => a.key === app.key)?.id || ''
   const agent = ['codex','claude','pi'].find(name => id === 'ai.longe.agent.'+name)
   if (agent) { item.replaceChildren(agentMark(agent));item.classList.add('ofAgent') }
+  else {
+    const art = appMark(id)
+    if (art) { item.replaceChildren(art);item.classList.add('ofApp') }
+  }
   return item
 }
 function pageTitle(title) {
@@ -470,7 +480,7 @@ function renderConnection() {
 // D-27, D-67. Keep page selection and the user's preferences on the authenticated
 // MessageChannel. Never put titles, folder names or model settings into browser storage.
 let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:true,showSolarTermName:true,chatWidth:'standard',sendShortcut:'enter',terminalFontSize:13,userInstructionsDir:null,
-  layoutNav:'left',layoutSide:'right',layoutNavWidth:null,layoutSideWidth:360,layoutSideHeight:330,layoutRail:true,layoutTabs:true,rightPanelWidth:0,
+  layoutNav:'left',layoutSide:'right',layoutNavWidth:null,layoutSideWidth:null,layoutSideHeight:330,layoutRail:true,layoutTabs:true,rightPanelWidth:0,
   deskStyle:'shore',deskOpen:true,deskHints:true,deskPassed:[],steward:'longe',
   repeatedCallThreshold:20,reasoningLoopMinSpan:4000,runawayArgsWindow:16384,streamIdleTimeoutSeconds:60,streamAbsoluteTimeoutMinutes:60}
 // R-63. Paint immediately, but only a Host acknowledgement can replace this fallback.
@@ -664,10 +674,13 @@ function syncWorkbenchChrome(){
   const page=homePage()
   if (page?.port) {
     const chrome=rightPanel?.triggersVisible?76:0
-    if (page.theme!==mode || page.chrome!==chrome) {
+    // D-142. In the side pane the workbench has no right sidebar beside it and shows its own trace drawer.
+    const sidebar=page===active
+    if (page.theme!==mode || page.chrome!==chrome || page.sidebar!==sidebar) {
       page.theme=mode
       page.chrome=chrome
-      page.port.postMessage({preferences:{chrome,theme:mode}})
+      page.sidebar=sidebar
+      page.port.postMessage({preferences:{chrome,theme:mode,sidebar}})
     }
   }
   // R-46. Application pages follow Longe's own light/dark theme, not the OS color scheme.
@@ -677,6 +690,7 @@ function syncWorkbenchChrome(){
     other.port.postMessage({preferences:{theme:mode}})
   }
 }
+let settingsSeen={}
 function syncChrome(){
   dark=resolveDark()
   const page=homePage(),home=!!page && active===page
@@ -687,9 +701,15 @@ function syncChrome(){
   root.classList.toggle('classic',home && pages.size===1 && !workspace.side)
   season.update(!!page,dark)
   syncUsageEntry(!!page && !page.expired && !connection.ended)
-  rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended})
+  rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended,
+    terminalAllowed:!!page && !page.expired && !connection.ended && !connection.unavailable})
   syncWorkbenchChrome()
-  settingsPage?.sync({reason:'preferences'})
+  // D-106. This runs each time a task reports something, and Settings draws its open tab anew. Only what the tab depends
+  // on is a reason to, or what is being typed there would be lost and a press would miss its button.
+  const seen={page,themeMode,dark,ended:!!connection.ended,away:!!connection.unavailable}
+  const same=Object.keys(seen).every(k=>seen[k]===settingsSeen[k])
+  settingsSeen=seen
+  settingsPage?.sync(same ? {} : {reason:'preferences'})
   if (snapshot && !isDetachedWindow) deskband.update()
 }
 function setThemeMode(mode){
@@ -854,8 +874,13 @@ const rightPanel=createRightPanel({
       settingsPage.open('general', { focusSetting: action.focusSetting || 'user-instructions-dir' })
       return
     }
+    if (action?.kind === 'goMessage' && action.focus !== false) {
+      homePage()?.pane?.querySelector('iframe')?.focus({ preventScroll: true })
+    }
     homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
   },
+  notice,
+  mainWidth:workspace.mainWidth, exitSide,
   onLayoutChange() { syncWorkbenchChrome() },
   onPersistWidth(next) { saveLayout({rightPanelWidth:next}) }
 })
@@ -889,7 +914,7 @@ function applyPreferences(value) {
     layoutNav:value.layoutNav==='right'?'right':'left',
     layoutSide:value.layoutSide==='left'?'left':'right',
     layoutNavWidth:Number.isInteger(value.layoutNavWidth)?value.layoutNavWidth:null,
-    layoutSideWidth:Number.isInteger(value.layoutSideWidth)?value.layoutSideWidth:360,
+    layoutSideWidth:Number.isInteger(value.layoutSideWidth)?value.layoutSideWidth:null,
     layoutSideHeight:Number.isInteger(value.layoutSideHeight)?value.layoutSideHeight:330,
     layoutRail:value.layoutRail!==false,
     layoutTabs:value.layoutTabs!==false,
@@ -939,21 +964,20 @@ function saveLayout(patch) {
 function optimisticPreferences(patch) {
   const next = { ...preferences, ...patch, revision: preferences.revision }
   if (patch.clearLayoutNavWidth) next.layoutNavWidth = null
+  if (patch.clearLayoutSideWidth) next.layoutSideWidth = null
   if (patch.deskPass && !preferences.deskPassed.includes(patch.deskPass))
     next.deskPassed = [...preferences.deskPassed.slice(-59), patch.deskPass]
   applyPreferences(next)
 }
-// S-19..S-24, R-22..R-24. Developer mode is the owner's switch in this trusted page. No application
-// page, Agent or lg can turn it on or off or pack: the Host takes only this UI client, after the
-// one confirmation below. The mode persists across restarts until the owner closes it here.
-let developer = { enabled:false, closing:false, relying:[], fingerprint:null }
-let loopbackAllowlist = { developerMode:false, origins:[] }
+// R-22, R-24, R-61. The Host checks the current profile. Its first local package creates a key.
+let packing = { available:false, fingerprint:null }
+let loopbackAllowlist = { origins:[] }
 let accountsState = { readable:true, vaultAvailable:true, revision:0, groups:[], pendingLogins:[] }
-function notifyPagesAccountChanged() {
+function notifyPagesAccountChanged(broadcast = true) {
   for (const p of pages) {
     if (!p.expired) p.port?.postMessage({ accountChanged: true })
   }
-  changes.postMessage('accounts')
+  if (broadcast) changes.postMessage('accounts')
 }
 async function readAccounts() {
   try {
@@ -965,11 +989,11 @@ async function readAccounts() {
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
   return accountsState
 }
-async function previewAccountConsent(appKey, slotId) {
-  return api('accounts/consent-preview', { appKey, slotId })
+async function previewAccountConsent(appKey, slotId, chooseAccount = false) {
+  return api('accounts/consent-preview', { appKey, slotId, chooseAccount })
 }
-async function connectAccount(appKey, slotId) {
-  const res = await api('accounts/connect', { appKey, slotId })
+async function connectAccount(appKey, slotId, chooseAccount = false, savedAccountId = null) {
+  const res = await api('accounts/connect', { appKey, slotId, chooseAccount, savedAccountId })
   await readAccounts()
   if (res.phase === 'completed') notifyPagesAccountChanged()
   return res
@@ -982,6 +1006,9 @@ async function cancelAccountLogin(loginId) {
   await readAccounts()
   return res
 }
+async function openAccountLoginBrowser(loginId) {
+  return api('accounts/login/' + encodeURIComponent(loginId) + '/open-browser', {})
+}
 async function revokeAppAccount(appKey, slotId) {
   const view = await api('accounts/revoke-app', { appKey, slotId })
   if (view && Array.isArray(view.groups)) accountsState = view
@@ -989,29 +1016,46 @@ async function revokeAppAccount(appKey, slotId) {
   settingsPage?.sync({ reason:'accounts' })
   return accountsState
 }
-async function signOutAccount(issuer, clientId) {
-  const res = await api('accounts/sign-out', { issuer, clientId })
+async function signOutAccount(issuer, clientId, accountId = null) {
+  const res = await api('accounts/sign-out', { issuer, clientId, accountId })
   await readAccounts()
   notifyPagesAccountChanged()
   return res
 }
+async function getGitHubDraftCount(issuer, clientId, accountId = null) {
+  try {
+    return await api('accounts/github/draft-count', { issuer, clientId, accountId })
+  } catch {
+    return { draftCount: 0 }
+  }
+}
+// R-77, A-122. Neither an older query nor a late reply from this window can undo a newer list.
+let loopbackRevision = 0
 async function readLoopback() {
+  const revision = ++loopbackRevision
   try {
     const view = await api('network/loopback')
-    if (Array.isArray(view?.origins)) loopbackAllowlist = view
+    if (revision === loopbackRevision && Array.isArray(view?.origins)) loopbackAllowlist = view
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
 }
 async function setLoopbackOrigin(origin, allowed) {
+  const before = loopbackRevision
   const view = await api('network/loopback', { origin, allowed })
-  if (Array.isArray(view?.origins)) loopbackAllowlist = view
-  changes.postMessage('developer')
+  changes.postMessage('loopback')
+  if (before !== loopbackRevision) {
+    // A second window changed the list while the write was pending. Ask for the final order.
+    await readLoopback()
+  } else {
+    ++loopbackRevision
+    if (Array.isArray(view?.origins)) loopbackAllowlist = view
+  }
   settingsPage.sync({ reason:'state' })
   return loopbackAllowlist
 }
-async function readDeveloper() {
+async function readPacking() {
   try {
-    const [dev] = await Promise.all([api('developer'), readLoopback()])
-    applyDeveloper(dev)
+    const view = await api('pack')
+    if (typeof view?.available === 'boolean') packing = view
   } catch (error) { if (error.code === 'UNAUTHORIZED') throw error }
 }
 let remoteSettingsRef = null
@@ -1022,143 +1066,49 @@ const remote = createRemoteController({
       remoteSettingsRef.sync({ reason: 'state' })
     }
   },
-  onChange: () => changes.postMessage('remote')
+  onChange: () => changes.postMessage('remote'),
+  lendSession: give => { if (token && !connection.ended) give(token) }
 })
-function applyDeveloper(view) {
-  if (typeof view?.enabled !== 'boolean') return
-  developer = view
-  renderDeveloper()
-  // D-67. Settings embeds 应用管理 too; it shows the same mode from the same state.
-  settingsPage.sync({reason:'state'})
+// Keep a single entry point next to the install actions, in the empty state or the list.
+function renderPacking() {
+  const pack = el('pack')
+  const actions = el('empty').hidden ? el('addActions') : el('empty').querySelector('.bundleActions')
+  if (pack.parentNode !== actions) actions.prepend(pack)
+  pack.hidden = !packing.available || snapshot?.view === 'diagnostics'
+  pack.disabled = isBusy() || storage.paused
+  const settingsPack = el('settingsPack')
+  if (settingsPack) settingsPack.disabled = pack.disabled
 }
-const developerHint = () => developer.enabled ? '关闭时，靠开发者模式安装的应用会一并停用。' :
-  '供应用作者在正式发布前，在自己的机器上测试。'
-// S-19. Words, not a borrowed icon, in the top bar and on the management page while the mode is on.
-function renderDeveloper() {
-  const on = developer.enabled
-  el('developerBadge').hidden = el('devStrip').hidden = !on
-  el('developerSwitch').setAttribute('aria-checked',String(on))
-  el('developerSwitch').disabled = el('pack').disabled = isBusy() || storage.paused
-  el('developerHint').textContent = developerHint()
-}
-// D-64 second point. Cancel, Esc and a click on the backdrop all leave it closed.
-function openDeveloper() {
-  if (isBusy() || connection.ended) return
-  const relaxed = node('ul',null,'points')
-  for (const item of ['信任本机开发密钥签的包','试用试验接口','重装同一版本']) relaxed.append(node('li',item))
-  modal('打开开发者模式？',[node('p','打开后放宽三项：'),relaxed,
-    node('p','另外可以打包。清单准入、能力和隔离都不放宽。'),
-    node('p','重启后仍保持打开，直到在应用管理里关闭。')],
-  [button('取消',close,'secondary'),button('打开开发者模式',() => switchDeveloper(true),'primary')])
-}
-// R-23 (D-64 sixth point). List what the close disables first. An application with an unresolved
-// result blocks the close; it is named, with its own 「核对」.
-async function closeDeveloper() {
-  if (isBusy() || connection.ended) return
-  const held = document.activeElement === el('developerSwitch')
-  mutationPhase = 'switchingDeveloper'
-  renderDeveloper()
-  let view
-  try {
-    view = await api('developer')
-  } finally {
-    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
-    renderDeveloper()
-    // The switch was disabled for the read, which drops its focus.
-    if (held && document.activeElement === document.body) el('developerSwitch').focus({preventScroll:true})
-  }
-  if (connection.ended) return
-  applyDeveloper(view)
-  if (!view.enabled) return
-  const blocked = view.relying.filter(item => {
-    const app = snapshot.applications.find(entry => entry.key === item.key)
-    return app && waiting(app)
-  })
-  if (blocked.length) return closingBlocked(blocked)
-  const content = [node('p','关闭后不再放宽这三项，也不能打包。')]
-  if (view.relying.length) content.push(node('p','下列靠开发者模式安装的应用会随之停用：'),
-    names(view.relying),node('p','停用后已保存的内容仍可导出。再打开开发者模式，它们也不会自动启用。'))
-  modal('关闭开发者模式？',content,
-    [button('取消',close,'secondary'),button('关闭开发者模式',() => switchDeveloper(false),'primary')])
-}
-function closingBlocked(items) {
-  const list = node('ul',null,'relations')
-  for (const item of items) {
-    const line = node('li',null,'relation')
-    line.append(node('div',item.name,'relationBody'))
-    const app = snapshot.applications.find(entry => entry.key === item.key)
-    if (app) {
-      const check = button(isCheckingOp(app.key) ? '核对中' : '核对',() => { close(); return query(app.key) },'secondary')
-      check.setAttribute('aria-label','核对'+app.name)
-      check.disabled = isCheckingOp(app.key)
-      line.append(check)
-    }
-    list.append(line)
-  }
-  modal('关闭开发者模式？',[node('p','下列应用的操作结果待核对，核对后才能关闭：'),list],
-    [button('取消',close,'secondary')])
-}
-function names(items) {
-  const list = node('ul',null,'points')
-  for (const item of items) list.append(node('li',item.name))
-  return list
-}
-async function switchDeveloper(on) {
-  if (isBusy() || connection.ended) return
-  mutationPhase = 'switchingDeveloper'
-  el('modal').querySelectorAll('button').forEach(b => { b.disabled = true })
-  let blocked = null
-  try {
-    applyDeveloper(await api('developer',{ enabled:on,confirmed:true }))
-    el('modal').close()
-    notice(on ? '已打开开发者模式。' : '已关闭开发者模式。')
-    changes.postMessage('developer')
-    if (!on) changes.postMessage('changed')
-  } catch (e) {
-    el('modal').close()
-    if (e.code === 'PENDING' && Array.isArray(e.info)) blocked = e.info
-    else report(e)
-  } finally {
-    if (mutationPhase === 'switchingDeveloper') mutationPhase = 'idle'
-    el('dismiss').disabled = false
-    renderDeveloper()
-    await refresh()
-  }
-  if (blocked && !connection.ended) closingBlocked(blocked)
-}
-// One code path for every switch that shows this mode, here and in Settings → 应用管理.
-const toggleDeveloper = () => Promise.resolve(developer.enabled ? closeDeveloper() : openDeveloper()).catch(report)
-el('developerSwitch').onclick = toggleDeveloper
 // S-23, R-24. The system's own folder dialog, then the Host decides and signs with the local key.
 // A refusal lists every reason and signs nothing; a packed folder goes straight to the review.
 async function packFolder() {
-  if (isBusy() || !developer.enabled || connection.ended) return
+  if (isBusy() || !packing.available || connection.ended) return
+  if (storage.paused) return report(failure('STORAGE_PAUSED'))
   mutationPhase = 'packing'
   notice()
-  renderDeveloper()
+  renderPacking()
   let folder = '', packed = null, refusal = null
   try {
-    folder = (await api('developer/folder',{})).folder || ''
-    if (folder) packed = await api('developer/pack',{ folder })
+    folder = (await api('pack/folder',{})).folder || ''
+    if (folder) packed = await api('pack',{ folder })
   } catch (e) {
     if (e.code === 'UNAUTHORIZED') throw e
     refusal = e
   } finally {
     if (mutationPhase === 'packing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
   }
   if (connection.ended) return
-  if (refusal?.code === 'DENIED' && refusal.info?.developerMode === false) return readDeveloper()
   if (!refusal && !packed) return
-  // The first packing creates the local development key; its fingerprint reads 「本机开发者」 from now on.
-  await readDeveloper()
+  // Even when a dependency blocks installation, a successful signing may have created the key.
+  if (!packing.fingerprint && !packed) await readPacking()
   if (connection.ended) return
   if (refusal) {
     // A folder that passed and was signed can still be refused by the install preview that follows.
     // That is the refusal a chosen file would get (R-16..R-21), not a packing one.
     const later = previewOnly.has(refusal.code)
     return modal(later ? '无法添加应用' : '无法打包',explanation(refusal.code,refusal.info,
-      { context:later ? 'preview' : 'pack',subject:{ fingerprint:developer.fingerprint } }),
+      { context:later ? 'preview' : 'pack',subject:{ fingerprint:packing.fingerprint } }),
     [button('取消',close,'secondary'),button('重新选择',() => { close(); return packFolder() },'primary')])
   }
   if (outstanding().has(packed.preview.key)) return report(failure('PENDING'))
@@ -1190,7 +1140,28 @@ async function openAgent(agent,text) {
   if (page?.port) await deliverSelection(page,selection)
   else if (page) page.pendingSelection = selection
 }
+// R-104. The board receives only a refresh hint, never the conversation or the copied data.
+function refreshSurfaceBoard(detail) {
+  for (const page of pages) {
+    if (page.expired || !snapshot?.bundled?.some(item=>item.key===page.key) ||
+        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.whiteboard')) continue
+    page.port?.postMessage({surfaceDelivered:detail})
+  }
+}
+const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
+  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})},
+  review(preview,bundle,source,note){
+    if (outstanding().has(preview.key)) { close(); return report(failure('PENDING')) }
+    expectedKey = null
+    showReview(preview,bundle,source,note)
+  },
+  openApp(key){
+    const live = snapshot?.applications.find(a => a.key === key)
+    if (live) activeEntry(live) ? openApp(live).catch(report) : detail(live)
+  }})
+changes.addEventListener('message',({data})=>{if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)})
 const deskband = createDeskband({
+  openKept:surfaceCopies.list,
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows,align='end') => commandMenu(trigger,rows,align),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,
@@ -1208,11 +1179,12 @@ const deskband = createDeskband({
     activate(page)
     page.port?.postMessage({ selection:{ action:'open',session } })
   },
-  choose:() => choose(null), pack:() => packFolder().catch(report), packable:() => developer.enabled, openMode:() => openDeveloper(),
+  choose:() => choose(null), pack:() => packFolder().catch(report), packable:() => packing.available && !storage.paused,
+  networkList,
   // 应用管理里已经是完整的一份，案头让开，同一屏不列两遍。
   managing:() => current === 'library',
   showing:app => active?.key === app.key && !active.expired ? 'main' :
-    workspace.side && !choosing && companion?.key === app.key && !companion.expired ? 'side' : '',
+    workspace.side && companion?.key === app.key && !companion.expired ? 'side' : '',
   review(preview,bundle,source) {
     if (outstanding().has(preview.key)) return report(failure('PENDING'))
     expectedKey = null
@@ -1455,6 +1427,17 @@ const settingsPage=createSettingsPage({
     if (!lease) return null
     return { leaseKey:`${lease.key}:${lease.generation}`, call:callUsage }
   },
+  getAgentAccess:days=>api('agent-access?days='+encodeURIComponent(String(days || 30))),
+  setAgentAccessMode:body=>api('agent-access/mode',body),
+  setAgentContainerAccess:body=>api('agent-access/container',body),
+  turnOffUnusedAgentAccess:body=>api('agent-access/turn-off-unused',body),
+  onAgentAccessChanged:()=>{
+    notifyAgentAccessChanged()
+    changes.postMessage('agentAccess')
+    homePage()?.port?.postMessage({selection:{action:'refresh'}})
+    changes.postMessage('sessions')
+    refresh().catch(report)
+  },
   getWorkbenchModule:kind=>workbenchModules.modules?.find(m=>m.kind===kind) || null,
   openAppByKey:key=>{
     const app=snapshot?.applications?.find(a=>a.key===key)
@@ -1507,14 +1490,13 @@ const settingsPage=createSettingsPage({
   isWaiting:waiting,
   isActiveEntry:activeEntry,
   offeredAction:offered,
-  // M4. The same marks, refusals, developer mode and packing as the main 应用管理 (R-13..R-24).
+  // M4. The same dependency hints, refusals and packing as the main 应用管理 (R-13..R-24).
   refusedAction:refused,
   explainAppOffer:(app,offer)=>explainOffer(app,offer),
   wiringContent:options=>wirings.content(options),
   appMarks:app=>marks(app),
   canExportApp:app=>exportable(app),
-  developerState:()=>developer,
-  developerHint,
+  packable:()=>packing.available,
   loopbackState:()=>loopbackAllowlist,
   setLoopbackOrigin:(origin,allowed)=>setLoopbackOrigin(origin,allowed),
   accountsState:()=>accountsState,
@@ -1523,8 +1505,10 @@ const settingsPage=createSettingsPage({
   connectAccount,
   pollAccountLogin,
   cancelAccountLogin,
+  openAccountLoginBrowser,
   revokeAppAccount,
   signOutAccount,
+  getGitHubDraftCount,
   notifyPagesAccountChanged,
   modal,
   closeModal:close,
@@ -1532,7 +1516,6 @@ const settingsPage=createSettingsPage({
   remoteState:()=>remote.getState(),
   remoteSection:args=>remote.renderSection(args),
   isBusy:()=>isBusy(),
-  toggleDeveloper:()=>toggleDeveloper(),
   packFolder:()=>packFolder().catch(report),
   pendingActionButton:app=>canReconfirm(app.key)?reconfirmButton(app):checkButton(app),
   openApp:app=>openApp(app).catch(report),
@@ -1614,7 +1597,7 @@ function draw() {
     if (!pages.size) return showGate('连接已结束',desktopHint())
     // Only already open documents remain available for copying.
     dismissUsage()
-    for (const id of ['desk','openApps','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
+    for (const id of ['desk','barBrand','runtime','arrange','note','pending','warning','openUsage','openSettings']) el(id).hidden = true
     pageTitle(active ? pageName(active) : '已打开的页面')
     renderConnection()
     renderStorage()
@@ -1630,7 +1613,6 @@ function draw() {
   el('layout').hidden = false
   const apps = snapshot.applications
   const isList = current === 'library'
-  mark(el('openApps'),isList)
   mark(el('barBrand'),isList)
   el('page').classList.toggle('app',!!active)
   // The companion may stay open alongside management.
@@ -1654,8 +1636,8 @@ function draw() {
   el('empty').querySelector('h2').textContent=prepared?'Agent 工作台随 Longe 提供':'还没有安装应用'
   el('empty').querySelector('p').textContent=prepared?'可以直接打开工作台，也可以添加本机签名包。':'选择本机签名包，核对发布者和权限。'
   el('first').disabled = el('add').disabled = lockTriggers
-  renderDeveloper()
   el('empty').hidden = !empty
+  renderPacking()
   el('previous').hidden = !snapshot.previousContent
   el('filters').hidden = !apps.length
   const archives=snapshot.histories || []
@@ -1787,7 +1769,6 @@ function closeRuntimeDialog(restoreFocus = true) {
 function navigate(view) {
   navigationId++
   workspace.dismissDrawer()
-  if (!workspace.side) choosing = false
   active = null
   notice()
   current = view
@@ -1844,12 +1825,6 @@ function detail(app,note) {
   // T-54, R-40. Its page still opens. Only what the background program does is out of reach.
   const worker = appWorkers.note(app)
   if (worker) facts.push(worker)
-  // T-37. An application installed through developer mode says so here as on its row.
-  if (app.developer) {
-    const line = node('div',null,'tags')
-    line.append(node('span','开发者模式','tag'))
-    facts.push(line)
-  }
   // R-13, R-25. A startup re-check names why the application needs repair.
   const reason = s.state === 'repair' && !app.problem ? repairReasons[s.diagnostic] : null
   facts.push(rows([['状态',status],['当前版本',s.version],['发布者',s.publisher],
@@ -1954,10 +1929,9 @@ function explainOffer(app,offer) {
 function repairingDependencies(app) {
   return app.installation.state === 'active' ? (app.dependencies || []).filter(item => item.status === 'repair') : []
 }
-// T-32, T-37. Marks beside the name on a row. Text always, an icon for the hint.
+// T-32. Marks beside the name on a row. Text always, an icon for the hint.
 function marks(app) {
   const out = []
-  if (app.developer) out.push(node('span','开发者模式','tag'))
   const held = appWorkers.flag(app)
   if (held) out.push(held)
   const repairing = repairingDependencies(app)
@@ -1988,9 +1962,9 @@ function group(label,content) {
   box.append(node('summary',label),content)
   return box
 }
-// T-34. The local development key always reads 「本机开发者」; another installed publisher by its name.
+// T-34. Resolve a local publisher by the profile key, never by the contents of a file.
 function publisherOf(fingerprint) {
-  if (fingerprint && fingerprint === developer.fingerprint) return node('span','本机开发者')
+  if (fingerprint && fingerprint === packing.fingerprint) return node('span','本机打包')
   const owner = snapshot?.applications.find(app => app.installation.fingerprint === fingerprint && app.installation.publisher)
   if (owner) return node('span',owner.installation.publisher)
   const short = node('span',String(fingerprint).slice(0,12)+'…','mono')
@@ -2061,7 +2035,7 @@ function networkList(destinations) {
     const body = node('div',null,'relationBody')
     const head = node('div',null,'relationName')
     head.append(node('span',dest.origin,'mono'),node('span',dest.id,'tag'))
-    if (isLoopbackOriginText(dest.origin)) head.append(node('span','开发者回环','tag'))
+    if (isLoopbackOriginText(dest.origin)) head.append(node('span','本机地址','tag'))
     const meta = node('div',null,'relationMeta')
     meta.append('路径前缀 ',node('span',(dest.paths || []).join('、'),'mono'),
       ' · 方法 ',node('span',(dest.methods || []).join('、'),'mono'))
@@ -2117,7 +2091,7 @@ function accountsList(slots, destinations = []) {
     const body = node('div',null,'relationBody')
     const head = node('div',null,'relationName')
     head.append(node('span',issuer,'mono'),node('span',slot.id,'tag'),node('span','clientId: ' + slot.clientId,'tag'))
-    if (isLoopbackOriginText(issuer)) head.append(node('span','开发者回环','tag'))
+    if (isLoopbackOriginText(issuer)) head.append(node('span','本机地址','tag'))
     const meta = node('div',null,'relationMeta')
     meta.append('目的地 ',node('span',slot.destination + (audience ? ' (' + audience + ')' : ''),'mono'),
       ' · 范围 ',node('span',(slot.scopes || []).join('、'),'mono'),
@@ -2213,7 +2187,7 @@ function explanation(code,info,{ context,subject } = {}) {
       for (const origin of info) list.append(node('li',origin,'mono'))
       out.push(list)
     }
-    out.push(node('p','如需给本机假服务放行，请在「设置 → 应用管理 → 开发者模式」中逐个允许该回环来源。'))
+    out.push(node('p','只有本机打包的应用能用本机地址。请在「设置 → 应用管理 → 本机地址」逐个允许。'))
   } else if (code === 'NETWORK_RECONFIRM' && info) {
     out.push(networkWideningNote(info))
   } else if (code === 'ACCOUNT_RECONFIRM' && info) {
@@ -2255,7 +2229,7 @@ async function preview(file,subject = null) {
   if (!file || isBusy() || connection.ended) return
   mutationPhase = 'previewing'
   notice()
-  renderDeveloper()
+  renderPacking()
   // Keep #first/#add/#bundled enabled while previewing so Chromium preserves focus for <dialog> return-focus;
   // re-entry is already blocked by isBusy().
   try {
@@ -2272,14 +2246,14 @@ async function preview(file,subject = null) {
   } catch (e) {
     if (connection.ended) return
     // 05-ui, 添加应用. Each refusal is explained item by item and never offers a confirmation. An untrusted
-    // signature or a package that is not Longe's keeps its single sentence (D-64 second point).
+    // signature or a package that is not Longe's keeps its single sentence (R-11).
     const known = subject ?? snapshot.applications.find(app => app.key === expectedKey)?.installation
     modal('无法添加应用',explanation(e.code,e.info,{ context:'preview',subject:known }),[button('取消',close,'secondary'),
       button('重新选择',() => { close(); choose(expectedKey) },'primary')])
   } finally {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
     el('first').disabled = el('add').disabled = el('firstBundled').disabled = el('bundled').disabled = storage.paused
-    renderDeveloper()
+    renderPacking()
     renderPending()
   }
 }
@@ -2287,11 +2261,18 @@ async function preview(file,subject = null) {
 // without the confirmation below; a dependency that is not present leaves no confirmation at all.
 function showReview(review,bundle,source,note) {
   const app = review.application, text = actionNames[review.action]
+  // R-22. Only the Host identifies the profile's signer, including a first pack made from the shelf.
+  const local = review.signer === 'local'
+  if (local && packing.fingerprint !== review.fingerprint) {
+    packing.fingerprint = review.fingerprint
+    changes.postMessage('packing')
+  }
+  const trust = local ? '这份是在这台电脑上打包的，没有别人核过里面的内容。' : '签名验证通过。请核对这份安装包。'
   const deps = review.dependencies || []
   // D-93, D-95. Never installed yet: its first trial failed. Recorded as a restore, and it takes over like an install.
   const retry = review.action === 'restore' && review.generation === 0
   const facts = [...(note ? [node('p',note,'note')] : []),
-    node('p',(retry ? '「'+app.name+'」上次没有装成，这次等于重新安装。' : '')+'签名验证通过。请核对这份本机安装包。'),
+    node('p',(retry ? '「'+app.name+'」上次没有装成，这次等于重新安装。' : '')+trust),
     rows([['发布者',review.publisher],['发布者指纹',review.fingerprint,true],
       ['版本',review.currentVersion && review.action !== 'replace' ? review.currentVersion+' → '+app.version : app.version],
       ['来源',source],['声明能力',permissions(app.capabilities)],
@@ -2396,12 +2377,12 @@ async function scoped(target,payload,data) {
       return true
     }
     if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
+        !['externalAgUi','agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
       snapshot:op==='taskBoardAuth' ? ()=>request('service','taskBoard',{action:'snapshot'}) : (after=0)=>request('service','snapshot',{session,after}),
-      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
+      call:(method,args={})=>request(method==='picker'?'picker':method==='externalAgUiList'?'service':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
     if (live() && op==='project' && result) {
@@ -2424,21 +2405,26 @@ async function scoped(target,payload,data) {
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
   }
+  const asked=target.asked=(target.asked || 0)+1
   try {
     const result=await request('service',op,input)
     if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
+        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
+          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
+        }
+        // Answers can overtake each other. The rail only ever moves on to a newer list.
+        if (asked<(target.listed || 0)) return result
+        target.listed=asked
         target.sessions=result.sessions
+        restoreSessionReference(target)
         target.projectTree=result.projectTree
         target.org={
           orgRevision:result.orgRevision??0,
           organizationBroken:!!result.organizationBroken,
           tags:result.tags||[],
           groups:result.groups||[]
-        }
-        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
-          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
         }
         renderNavigation()
         wakeAdopt?.()
@@ -2450,13 +2436,20 @@ async function scoped(target,payload,data) {
         if (op==='taskBoard' && input?.action==='snapshot') return result
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
-        target.tutorial=!!result.tutorial
-        if (target.selected!==session) {
-          delete target.pendingDraft
-          target.selected=session
-          renderNavigation()
-          syncChrome()
+        // D-33. The conversation read last is the one on show. An answer that was asked for before the page moved on
+        // must not take the rail, the side panel and the terminal back to the one it left.
+        if (target.selected===session || asked>(target.moved || 0)) {
+          target.tutorial=!!result.tutorial
+          target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
+          if (target.selected!==session) {
+            delete target.pendingDraft
+            target.selected=session
+            target.moved=target.asked
+            renderNavigation()
+            syncChrome()
+          }
         }
+        finishLayoutRestore(target)
         wakeAdopt?.()
       }
     }
@@ -2483,7 +2476,7 @@ function moduleDocument(html) {
     `<script>document.documentElement.dataset.theme='${dark ? 'dark' : 'light'}'</script>` + html.replace(/<!doctype html>/i,'')
 }
 
-function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='') {
+function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='',hasRightPanel=false) {
   const bridge = `${applicationPolicy}
     <script>(() => {
       document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
@@ -2513,10 +2506,11 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.surfaceDelivered) { window.dispatchEvent(new CustomEvent('longe:surface',{detail:data.surfaceDelivered})); return }
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -2584,6 +2578,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        hasRightPanel:${!!hasRightPanel},
         identity:${JSON.stringify(checking ? '' : (identity || ''))},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
         chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
@@ -2591,7 +2586,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
-        panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        panel:(name,options)=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name,...(options?{panelOptions:options}:{}) }) }) },
+        panelTrace:data=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelTrace:data }) }) },
         // S-52. Asks the Host window to offer the agent shells. This page cannot install one or see the outcome.
         desk:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ desk:name }) }) },
         // M6 #229. Explicitly opens an already-installed provider app side pane on user click (never silently).
@@ -2603,6 +2599,10 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         typesetManuscript:manuscriptId=>call('typesetManuscript',{manuscriptId}),
         revokeTypesetConsent:manuscriptId=>call('revokeTypesetConsent',{manuscriptId}),
         openTypesetSetup:(manuscriptId,mode='all')=>call('typesetSetup',{manuscriptId,mode}),
+        // D-145, Shiye S-33 / S-34 / R-25 / R-26. One-click Agent Suban typesetting & global Agent cache.
+        noteSubanAgents:()=>call('noteSubanAgents',{}),
+        saveNoteSubanAgent:patch=>call('saveNoteSubanAgent',patch),
+        typesetNoteSuban:payload=>call('typesetNoteSuban',payload),
         // M15 #340. Host-trusted external publish confirmation, unknown-outcome reconcile, group change & withdraw (never exposed to Agent).
         publishManuscript:(manuscriptId,action='submit_and_publish')=>call('publishManuscript',{manuscriptId,action}),
         reconcilePublish:manuscriptId=>call('reconcilePublish',{manuscriptId}),
@@ -2611,8 +2611,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
-        // D-121. Host-trusted Calendar <-> Memory, Footprint, Session & Reminder confirmation bridges.
+        copyGeneratedUi:(action,session,answerSeq,state)=>call('surfaceCopy',{action,session,answerSeq,state}),
+        // D-121, D-138. Host-trusted Calendar <-> Memory, Footprint, Vibe Coding Traces, Session & Reminder confirmation bridges.
         calendarFootprint:date=>call('calendarFootprint',{date}),
+        calendarVibeStatus:()=>call('calendarVibeStatus',{}),
+        calendarVibeQuery:payload=>call('calendarVibeQuery',payload),
+        calendarOpenGithubUrl:url=>call('calendarOpenGithubUrl',{url}),
         calendarSaveToMemory:payload=>call('calendarSaveToMemory',payload),
         calendarDistillWithAgent:payload=>call('calendarDistillWithAgent',payload),
         calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
@@ -2647,7 +2651,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // R-79, R-80, R-85. Proxied HTTP/HTTPS request strictly to a manifest-declared destination ID,
         // with optional account slot ID for Host-side blind token injection, plus minimal slot status query.
         request:(destination,options={})=>call('network',destination,options),
-        accountStatus:slot=>call('accountStatus',slot)
+        accountStatus:slot=>call('accountStatus',slot),
+        // M19 #440 (R-115). Closed Host GitHub write action channel (only admitted for ai.longe.github).
+        githubAction:(action,input={})=>call('githubAction',action,input),
+        githubReconcile:recordId=>call('githubReconcile',recordId),
+        githubPending:()=>call('githubPending'),
+        githubMergeCheck:(target={})=>call('githubMergeCheck',target)
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -2689,7 +2698,7 @@ function runTrial(copy) {
         const reply = result => port.postMessage({ id:data.id,...result })
         // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending' || data.operation === 'githubMergeCheck') return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2762,7 +2771,7 @@ async function reviewAgain(bundle,name,source) {
     modal('无法添加应用',explanation(e.code,e.info,{ context:'preview' }),[button('取消',close,'secondary')])
   } finally {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
     renderPending()
   }
 }
@@ -2854,9 +2863,9 @@ async function reconfirm(key) {
     [node('p','原请求没有被受理，已作废。'+label+'尚未安装。')],
     [button('取消',close,'secondary'),button('选择安装包',() => { close(); choose(key) },'primary')])
 }
-// R-79..R-81, R-85. Proxied page network request helper shared by main shell and detached window.
+// R-79..R-81, R-85, R-114. Proxied page network request helper shared by main shell and detached window.
 const forbiddenNetworkKeys = new Set(['url','headers','origin','host','proxy','credentials','redirect'])
-const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account'])
+const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account','ifNoneMatch','queryId','variables'])
 async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   const destination = data.text
   const opts = data.revision ?? {}
@@ -2865,11 +2874,14 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   for (const k of Object.keys(opts)) {
     if (forbiddenNetworkKeys.has(k) || !allowedNetworkKeys.has(k)) throw failure('BAD_INPUT')
   }
-  const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+  const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
   if (typeof path !== 'string' || !path || typeof method !== 'string' ||
       (body !== null && typeof body !== 'string') ||
       (contentType !== null && typeof contentType !== 'string') ||
       (account !== null && (typeof account !== 'string' || !account)) ||
+      (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+      (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+      (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
       (query !== null && (typeof query !== 'object' || Array.isArray(query))))
     throw failure('BAD_INPUT')
   const payload = { key, generation, token: leaseToken, destination, path, method }
@@ -2877,6 +2889,9 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   if (body !== null) payload.body = body
   if (contentType !== null) payload.contentType = contentType
   if (account !== null) payload.account = account
+  if (ifNoneMatch !== null) payload.ifNoneMatch = ifNoneMatch
+  if (queryId !== null) payload.queryId = queryId
+  if (variables !== null) payload.variables = variables
   if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui', 'Content-Type':'application/json' }
   if (token) headers.Authorization = 'Bearer ' + token
@@ -2910,6 +2925,35 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   }
   return value
 }
+// M19 #440 (R-115). The same path for a page in this window and one in its own.
+// D-144 Q3. Looks for the local gh only because the owner just clicked; never on its own.
+function githubMergeCheck(target) {
+  if (!userActed()) throw failure('DENIED')
+  const query = new URLSearchParams()
+  for (const name of ['owner','repo','number','headSha'])
+    if (target?.[name] != null) query.set(name, String(target[name]))
+  return api('github/merge/gh-check?' + query)
+}
+async function runGitHubActionBridge(appKey, generation, leaseToken, action, input, signal) {
+  if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
+    throw failure('BAD_INPUT')
+  const res = await api('github/action/execute', {
+    key: appKey, generation, token: leaseToken, action, input
+  })
+  if (res.phase === 'confirmation_required' && res.confirmation) {
+    const ok = await confirmGitHubWrite(res.confirmation, signal)
+    if (!ok) {
+      await api('github/action/cancel', { ticketId: res.confirmation.ticketId }).catch(() => {})
+      throw Object.assign(failure('GITHUB_CONFIRMATION_INVALID'), { detail: '你取消了本次 GitHub 发送确认。' })
+    }
+    return await api('github/action/confirm', {
+      ticketId: res.confirmation.ticketId,
+      expectedDigest: res.confirmation.digest
+    })
+  }
+  return res
+}
+
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
 function releasePage(page) {
@@ -2955,7 +2999,6 @@ function requestClose(page) {
     if (page===companion) {
       sideRequest++
       companion = null
-      choosing = false
       workspace.showSide(false)
     }
     releasePage(page)
@@ -3013,23 +3056,30 @@ function detachPage(page) {
 function tabFor(page, showDetach = false) {
   const tab = node('div',null,'place')
   const name = pageName(page)
+  const inSide = workspace.side && companion===page
   tab.classList.toggle('selected',active===page)
+  tab.classList.toggle('inSide',inSide)
   const select = button(null,() => activate(page),'placeName')
-  select.title = name
+  select.title = inSide ? name+'，在并排栏' : name
   select.append(glyph(page),node('span',name,'truncate'))
   mark(select,active===page)
-  // The outline offers the side panel, the filled half says a page is already there.
-  if (workspace.side && !choosing && companion===page) {
-    select.append(icon('beside'))
-    select.setAttribute('aria-label',name+'，在辅助栏')
+  // D-124. Clearly badge the page currently visible in the side pane.
+  if (inSide) {
+    const tag = node('span',null,'sideTag')
+    tag.append(icon('beside'),node('span','并排'))
+    select.append(tag)
+    select.setAttribute('aria-label',name+'，在并排栏')
   }
   tab.append(select)
-  if (showDetach && !page.expired && !connection.ended)
+  const canSide = !page.expired && !connection.ended && page!==active && !inSide
+  if (showDetach && !page.expired && !connection.ended) {
+    if (canSide) tab.append(namedIcon('pair','并排打开'+page.name,() => activate(page,true)))
     tab.append(namedIcon('detach','在新窗口打开'+page.name,() => detachPage(page)))
-  else if (!showDetach) {
+  } else if (!showDetach) {
     tab.oncontextmenu = e => {
       e.preventDefault()
       commandMenu(select, [
+        ...(canSide ? [['并排打开', () => activate(page, true)]] : []),
         ...(!page.expired && !connection.ended ? [['在新窗口打开', () => detachPage(page)]] : []),
         ['关闭页面', () => requestClose(page)]
       ], 'start')
@@ -3038,24 +3088,52 @@ function tabFor(page, showDetach = false) {
   tab.append(namedIcon('close','关闭'+name+'的页面',() => requestClose(page)))
   return tab
 }
-function railButton(app,side=false) {
-  const b = button(null,() => {
-    return openApp(app,side)
-  },'appLink')
-  b.title = app.name
-  b.append(glyph(app),node('span',app.name,'truncate'))
-  if (side) b.setAttribute('aria-label','选择'+app.name+'并排打开')
-  else mark(b,active?.key===app.key && !active.expired)
-  return b
-}
 let pageSignature, documentNumber = 0
+const displaysPage = (page,app) => page?.key===app.key && !page.expired
+function sideCandidates(usable) {
+  return usable.filter(app => !displaysPage(active,app) && !displaysPage(companion,app))
+}
+function focusSide(pulse = false) {
+  const head = el('sideHead')
+  el('sideTitle').focus({preventScroll:true})
+  if (!pulse) return
+  head.classList.remove('sidePulse')
+  void head.offsetWidth
+  head.classList.add('sidePulse')
+  clearTimeout(sidePulseTimer)
+  sidePulseTimer = setTimeout(() => head.classList.remove('sidePulse'), 600)
+}
+function exitSide() {
+  // A newer user choice also cancels an in-flight first open, before a pane exists.
+  sideRequest++
+  if (!workspace.side && !companion) return
+  companion = null
+  workspace.showSide(false)
+  renderPages()
+}
+function swapSideWithMain() {
+  if (!companion || !pages.has(companion)) return
+  const target = companion
+  navigationId++
+  sideRequest++
+  if (active && pages.has(active)) {
+    companion = active
+  } else {
+    companion = null
+    workspace.showSide(false)
+  }
+  active = target
+  current = 'surface'
+  notice()
+  draw()
+  el('title').focus({preventScroll:true})
+}
 function renderPages() {
   if (!snapshot) return
   renderNavigation()
   const usable = connection.ended ? [] : snapshot.applications.filter(activeEntry)
-  const side = workspace.side && !choosing ? companion : null
-  const displays = (page,app) => page?.key===app.key && !page.expired
-  const choices = usable.filter(app=>!displays(active,app) && !displays(companion,app))
+  const side = workspace.side ? companion : null
+  const choices = sideCandidates(usable)
   const hasPages = pages.size>0
   const opened = el('opened')
   const tabs = workspace.tabs && hasPages
@@ -3063,9 +3141,12 @@ function renderPages() {
   el('pageCount').textContent = pages.size
   el('showPages').title = '已打开的页面，'+pages.size+' 个'
   el('showPages').setAttribute('aria-label',el('showPages').title)
-  el('toggleSide').hidden = !workspace.side && !companion && !choices.length
-  el('sideHead').hidden = !workspace.side
-  el('sideChoices').hidden = !workspace.side || !!side
+  const toggleBtn = el('toggleSide')
+  toggleBtn.hidden = !side && connection.ended
+  toggleBtn.disabled = !side && !choices.length
+  if (!side && choices.length > 1) toggleBtn.setAttribute('aria-haspopup','menu')
+  else toggleBtn.removeAttribute('aria-haspopup')
+  el('sideHead').hidden = !side
   el('pickSide').hidden = !side || !choices.length
   el('detachSide').hidden = !side || side.expired || connection.ended
   el('promote').hidden = !side
@@ -3080,7 +3161,7 @@ function renderPages() {
     page.pane.dataset.slot = page===side?'side':'main'
   }
   // A background status refresh must not replace focused controls or scroll a tab list.
-  const signature = JSON.stringify([current,workspace.side,choosing,workspace.tabs,
+  const signature = JSON.stringify([current,workspace.side,workspace.tabs,
     usable.map(a=>[a.key,a.name,a.installation.generation]),
     [...pages].map(p=>[p.key,p.generation,p.expired,p===active,p===side])])
   syncChrome()
@@ -3093,27 +3174,27 @@ function renderPages() {
   syncChrome()
   transitions.show(active?.pane || el(current),side?.pane,previous)
   for (const id of ['toggleSide','sideGrip','hideSide'])
-    el(id).setAttribute('aria-controls','sideHead '+(side?.pane.id || 'sideChoices'))
+    el(id).setAttribute('aria-controls',side ? 'sideHead '+side.pane.id : 'sideHead')
   const title = el('sideTitle')
+  title.title = side ? pageName(side) : ''
   if (side) title.replaceChildren(glyph(side),node('span',pageName(side),'truncate'))
-  else title.textContent = '并排打开'
-  if (workspace.side && !side) {
-    const heading = node('p',choices.length?'选择一个应用，与主区一起使用。':'没有其他可并排打开的应用。')
-    el('sideChoices').replaceChildren(heading,...choices.map(app=>railButton(app,true)))
-    if (companion && choosing) el('sideChoices').append(button('取消',() => {
-      sideRequest++
-      choosing = false
-      renderPages()
-      el('sideTitle').focus()
-    },'secondary'))
-  }
+  else title.textContent = '并排栏'
 }
 function toggleSide(visible) {
-  sideRequest++
-  choosing = false
-  workspace.showSide(visible)
-  renderPages()
-  if (visible) el('sideTitle').focus({preventScroll:true})
+  if (!visible) {
+    exitSide()
+    return
+  }
+  pickSide(el('toggleSide'))
+}
+// D-124. A single candidate opens immediately only when starting a split.
+function pickSide(trigger) {
+  if (!snapshot || connection.ended) return
+  const choices = sideCandidates(snapshot.applications.filter(activeEntry))
+  const open = app => openApp(app,true).catch(report)
+  if (!choices.length) return
+  if (!companion && choices.length===1) return open(choices[0])
+  commandMenu(trigger,choices.map(app => [app.name,() => open(app)]),'end')
 }
 function activate(page,side=false,keepRailFocus=false) {
   if (!pages.has(page)) return
@@ -3123,21 +3204,22 @@ function activate(page,side=false,keepRailFocus=false) {
     if (active===page) return
     sideRequest++
     companion = page
-    choosing = false
     workspace.showSide(true)
   } else {
-    navigationId++
-    if (companion===page) {
+    // D-124 (1A). Clicking an app already open in the side pane focuses & highlights it in place instead of swapping.
+    if (workspace.side && companion===page) {
+      // A click on the current document supersedes a pending replacement.
       sideRequest++
-      companion = workspace.side && !choosing ? active : null
-      if (!companion && !choosing) workspace.showSide(false)
+      focusSide(true)
+      return
     }
+    navigationId++
     active = page
     current = 'surface'
     notice()
   }
   draw()
-  if (side) el('sideTitle').focus({preventScroll:true})
+  if (side) focusSide(false)
   else if (!keepRailFocus) el('title').focus({preventScroll:true})
 }
 // D-117 / S-97. Resolve both endpoints from Host state, then relay the original offer exactly once.
@@ -3249,8 +3331,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         target.tutorial = false
         target.panelSummary = null
         rightPanel.setSummary(null)
+        rightPanel.setTrace(null)
         if (target.selected !== null) {
           target.selected = null
+          // D-33. An answer asked for before the page went blank must not bring back what it left.
+          target.moved = target.asked || 0
           renderNavigation()
         }
         syncChrome()
@@ -3278,8 +3363,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (target === homePage()) notifyBundledCalendar({ calendarUpdated: true })
         return
       }
-      if (data?.panel && ['files','info','results'].includes(data.panel) && target === homePage() && target === active && !target.expired) {
-        rightPanel.openKind(data.panel)
+      if (data?.panel && isAllowedSandboxPanelSlot(data.panel) && target === homePage() && target === active && !target.expired) {
+        rightPanel.openKind(data.panel, data.panelOptions && typeof data.panelOptions === 'object' ? data.panelOptions : {})
         return
       }
       // R-23, D-96. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
@@ -3292,6 +3377,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           target.pane.querySelector('iframe')?.focus({preventScroll:true})
           target.port.postMessage({selection:{action:'focus'}})
         }
+        return
+      }
+      // D-142. An explicit null clears the panel, so the previous conversation never stays on show.
+      if (data && typeof data === 'object' && 'panelTrace' in data && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
+        rightPanel.setTrace(data.panelTrace)
         return
       }
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
@@ -3352,6 +3442,14 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         } catch { reply({value:false}) }
         return
       }
+      if (operation==='surfaceCopy') {
+        const current=()=>target===homePage() && !target.expired && (target===active || target===companion) &&
+          target.selected===data.text?.session
+        if (!current() || !userActed()) return reply({error:'DENIED'})
+        try { reply({value:await surfaceCopies.copy(data.text,current)}) }
+        catch (error) { reply({error:error.code||'UNAVAILABLE'}) }
+        return
+      }
       if (operation==='noteCapture') {
         if (target !== homePage() || target.expired) return reply({error:'DENIED'})
         const session = data.text?.session, answerSeq = data.text?.answerSeq
@@ -3361,7 +3459,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
         return
       }
-      if (operation==='calendarFootprint' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
         const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
@@ -3371,7 +3469,29 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
           return
         }
+        if (operation === 'calendarVibeStatus') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          try { reply({value:await api('calendar/vibe/status')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if (operation === 'calendarVibeQuery') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          const payload = data.text && typeof data.text === 'object' ? data.text : null
+          const date = typeof payload?.date === 'string' ? payload.date.trim() : ''
+          if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/query', payload)}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+          return
+        }
         if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        if (operation === 'calendarOpenGithubUrl') {
+          const url = typeof data.text?.url === 'string' ? data.text.url.trim() : ''
+          if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/open', { url })}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
         if (operation === 'calendarExportIcs') {
           const text = typeof data.text?.text === 'string' ? data.text.text : ''
           if (!text || text.length > 2 * 1024 * 1024 || !text.startsWith('BEGIN:VCALENDAR')) return reply({error:'BAD_INPUT'})
@@ -3415,6 +3535,39 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           reply({value:res})
         } catch (e) {
           reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+        }
+        return
+      }
+      if (operation==='noteSubanAgents' || operation==='saveNoteSubanAgent' || operation==='typesetNoteSuban') {
+        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
+        if (operation === 'noteSubanAgents') {
+          try { reply({value:await api('shiye/suban/agents')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')}) }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        try {
+          if (operation === 'saveNoteSubanAgent') {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const body = {}
+            if (typeof p.selectAgentId === 'string' && p.selectAgentId.trim()) body.selectAgentId = p.selectAgentId.trim()
+            if (p.clearRecent === true) body.clearRecent = true
+            if (typeof p.autoRunOnPick === 'boolean') body.autoRunOnPick = p.autoRunOnPick
+            reply({value:await api('shiye/suban/agent-preference', body)})
+          } else {
+            const p = data.text && typeof data.text === 'object' ? data.text : {}
+            const bookId = typeof p.bookId === 'string' ? p.bookId.trim() : ''
+            const noteId = typeof p.noteId === 'string' ? p.noteId.trim() : ''
+            if (!/^[A-Za-z0-9_-]{1,80}$/.test(bookId) || !/^[A-Za-z0-9_-]{1,80}$/.test(noteId))
+              return reply({error:'BAD_INPUT'})
+            const body = { bookId, noteId }
+            if (typeof p.agentId === 'string' && p.agentId.trim()) body.agentId = p.agentId.trim()
+            if (typeof p.profileHint === 'string' && p.profileHint.trim()) body.profileHint = p.profileHint.trim()
+            reply({value:await api('shiye/suban/typeset', body)})
+          }
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE', detail:typeof e.info === 'string' && e.info ? e.info : message(e.code || 'UNAVAILABLE')})
         }
         return
       }
@@ -3506,6 +3659,47 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
+      // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+      if (['githubAction','githubReconcile','githubPending','githubMergeCheck'].includes(operation) &&
+          !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
+        return reply({ error:'DENIED', detail:message('DENIED') })
+      if (operation==='githubAction') {
+        try {
+          const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision, target.networkAbort.signal)
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:error.detail || message(code), info:error.info })
+        }
+        return
+      }
+      if (operation==='githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('github/action/reconcile', { recordId })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
+      if (operation==='githubMergeCheck') {
+        try { reply({ value:await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error:error.code || 'DENIED', detail:message(error.code || 'DENIED') }) }
+        return
+      }
+      if (operation==='githubPending') {
+        try {
+          const value = await api('github/action/pending')
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'DENIED'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
       if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
       const edit = operation === 'data.write' ?
         { text:data.text, revision:data.revision, generation:target.generation } : null
@@ -3552,7 +3746,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port = null
   })
   const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
-  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity,app.key===snapshot.home?.key)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
@@ -3561,7 +3755,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
   return createStandardRegistry({
-    dengxiaPublisherFingerprint: developer.enabled && developer.fingerprint ? developer.fingerprint : ''
+    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : '',
+    // Host R-116. Only the copy that came with this build may open GitHub pointers.
+    githubPublisherFingerprint: snapshot?.applications?.find(app => app.id === 'ai.longe.github' &&
+      snapshot.bundled?.some(item => item.key === app.key))?.installation?.fingerprint ?? ''
   })
 }
 function deliverReference(target,reference) {
@@ -3591,7 +3788,7 @@ async function handleOpenReference(uri,sourcePage) {
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
   } else if (ref.kind === 'note') {
     requiredPkg = 'ai.longe.shiye'
-    requiredName = '拾页笔记'
+    requiredName = '笔记'
     // Shiye R-8. The bundled notes application comes first, whatever order the list arrives in.
     const named = apps.filter(a => a.id === 'ai.longe.shiye')
     const bundled = a => snapshot?.bundled?.some(item => item.key === a.key) === true
@@ -3631,13 +3828,8 @@ async function handleOpenReference(uri,sourcePage) {
   deliverReference(dest,refPayload)
   return { ok:true, opened:matched.id, reference:refPayload }
 }
-el('pickSide').onclick = () => {
-  sideRequest++
-  choosing = true
-  renderPages()
-  el('sideChoices').querySelector('button')?.focus()
-}
-el('promote').onclick = () => { if (companion) activate(companion) }
+el('pickSide').onclick = () => pickSide(el('pickSide'))
+el('promote').onclick = () => swapSideWithMain()
 el('detachSide').onclick = () => { if (companion && !companion.expired) detachPage(companion).catch(report) }
 window.addEventListener('longe:detach-help', event => {
   const { topic = 'cover', gap = null, done } = event.detail || {}
@@ -3654,6 +3846,17 @@ el('pagesMenu').addEventListener('toggle',() => {
 })
 // State changes require a fresh read, even if an earlier probe is in flight.
 function refresh() { return connection.refresh(true) }
+// R-98. Notify only the bundled editors that display local-only state. No container data crosses windows.
+function notifyAgentAccessChanged() {
+  for (const page of pages) {
+    if (page.expired || !page.port || !snapshot?.bundled?.some(b => b.key === page.key)) continue
+    const id = snapshot.applications.find(a => a.key === page.key)?.id
+    if (id === 'ai.longe.whiteboard' || id === 'ai.longe.shiye') page.port.postMessage({ agentAccessChanged: true })
+  }
+}
+changes.addEventListener('message', event => {
+  if (!connection.ended && event.data === 'agentAccess') notifyAgentAccessChanged()
+})
 function notifyWiringChanged() {
   for (const page of pages) {
     if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })
@@ -3721,14 +3924,14 @@ function confirmNoteCaptureDialog(prep, { needInstall, needEnable, needWire, nee
       content.push(ul)
     }
     if (needInstall) {
-      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '拾页笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
     } else if (needEnable) {
-      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '拾页笔记'}」，确认收进笔记接线，并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '笔记'}」，确认收进笔记接线，并立即收进这一条。`))
     } else if (needWire) {
-      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '拾页笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
+      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
     }
     const metaRows = [
-      ['目标应用', `${prep.shiyeName || '拾页笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
+      ['目标应用', `${prep.shiyeName || '笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
       ['归类笔记本', prep.targetBookLabel || '未归类']
     ]
     if (prep.sourceKey) metaRows.push(['来源书目键', prep.sourceKey])
@@ -4719,8 +4922,9 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
-      present, dismissAuthority, changes, storage,
+      present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
+      copyGeneratedUi:surfaceCopies.copy,
       onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
       syncTheme(mode) {
@@ -4767,6 +4971,233 @@ async function start() {
   el('retryOpen').onclick = () => openWindow(home).catch(stopped)
   await openWindow(home)
 }
+let mainPresenceId = null
+let mainLeaveDialog = null
+let mainRegistration = null
+let mainHidden = false
+let checkingMainClose = false
+let leavingMain = false
+let pendingLayoutSession = null
+let layoutWritable = false
+let layoutSaveRev = 0
+
+function sendMainPresenceCloseKeepalive() {
+  if (!token || !mainPresenceId) return
+  const id = mainPresenceId
+  mainPresenceId = null
+  try {
+    fetch('/api/windows/close', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'omit',
+      headers: {
+        'X-Longe-Client': 'ui',
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ windowId: id })
+    }).catch(() => {})
+  } catch { /* best-effort unload */ }
+}
+
+function registerMainPresence() {
+  if (mainPresenceId || mainRegistration) return
+  mainRegistration = api('windows/register?kind=main', {})
+    .then(res => {
+      mainPresenceId = res?.windowId || null
+      if (mainHidden) sendMainPresenceCloseKeepalive()
+    })
+    .catch(() => {})
+    .finally(() => { mainRegistration = null })
+}
+
+function hasMainLeaveWork() {
+  const sessions = homePage()?.sessions || []
+  const hasSessionWork = sessions.some(r => r.busy || r.pending)
+  const hasHostPending = (snapshot?.applications || []).some(a => a.installation?.pending)
+  return hasSessionWork || hasHostPending
+}
+
+// S-11. Selecting a session crosses the app message channel. Do not put its tabs in
+// the workspace that happened to be active before the matching snapshot came back.
+function restoreSessionReference(page) {
+  const entry = pendingLayoutSession
+  if (!entry || entry.opening || !page?.sessions || !page.port) return
+  const match = page.sessions.find(row => row.session === entry.objectId &&
+    (row.workspace || '') === entry.workspace && !row.broken && !row.archived && !row.tutorial)
+  if (!match) {
+    pendingLayoutSession = null
+    el('barBrand')?.focus({ preventScroll: true })
+    notice('上次的会话已不可用，请重新选择会话或前往应用管理。')
+    return
+  }
+  entry.opening = true
+  if (page.selected === entry.objectId) finishLayoutRestore(page)
+  else page.port.postMessage({ selection: { action: 'open', session: match.session } })
+}
+
+function finishLayoutRestore(page) {
+  const entry = pendingLayoutSession
+  const selected = page.layoutSelection
+  if (!entry?.opening || !selected || selected.session !== entry.objectId || page.selected !== entry.objectId) return
+  pendingLayoutSession = null
+  if (page.expired || selected.workspace !== entry.workspace ||
+      (entry.workspace && !selected.folder) || workbenchContext()?.workspace !== entry.workspace) {
+    el('barBrand')?.focus({ preventScroll: true })
+    notice('上次的工作区不可用，请重新选择目录或前往应用管理。', true)
+    return
+  }
+  if (entry.panel) rightPanel.restoreLayout(entry.panel)
+  if (page !== active || document.querySelector('dialog[open]')) return
+  if (entry.focusTarget === SLOTS.focusManagement) el('barBrand')?.focus({ preventScroll: true })
+  else if (entry.focusTarget === SLOTS.focusComposer) page.port.postMessage({ selection: { action: 'compose' } })
+  else if (rightPanel.open) el('projectPanel')?.querySelector('[role=tab][aria-selected=true]')?.focus({ preventScroll: true })
+}
+
+async function restoreBundledLayout() {
+  try {
+    const res = await api('layout/restore', {
+      scope: 'bundled',
+      displays: currentDisplays(),
+      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelTrace, SLOTS.panelInfo, SLOTS.panelResults]
+    })
+    layoutSaveRev = Number.isInteger(res?.revision) ? res.revision : 0
+    layoutWritable = !!res && !res.corrupted && !res.skippedCount && res.entries.every(e => e.slotId === SLOTS.windowMain)
+    if (res?.corrupted) {
+      notice('布局记录已损坏，已使用默认布局；原有会话和文件未被改动。应用管理入口仍可使用。', true)
+      return res
+    }
+    if (res?.skippedCount > 0) {
+      notice('已跳过 ' + res.skippedCount + ' 条无法识别的布局条目，其余已照常恢复。')
+    }
+    const mainEntry = (res?.entries || []).find(e => e.slotId === SLOTS.windowMain)
+    if (mainEntry) {
+      if (mainEntry.outcome === 'dropToManagement') {
+        navigate('library')
+        notice('上次保存的应用当前不可用，已回到应用管理，未恢复旧授权。')
+        return res
+      }
+      if (mainEntry.bounds && homePage() && !document.fullscreenElement) applyWindowBounds(mainEntry.bounds)
+      if (mainEntry.objectKind === 'session' && (mainEntry.outcome !== 'fallbackFocus' || mainEntry.reason === 'focus_missing') && homePage()) {
+        pendingLayoutSession = { ...mainEntry, opening: false }
+        restoreSessionReference(homePage())
+      }
+      if (mainEntry.outcome === 'fallbackFocus') {
+        const target = resolveFocusTarget(mainEntry.focusTarget, res.availableFocusTargets || [SLOTS.focusManagement])
+        if (target === SLOTS.focusManagement) el('barBrand')?.focus({ preventScroll: true })
+        else el('title')?.focus({ preventScroll: true })
+        if (mainEntry.reason === 'workspace_revoked' || mainEntry.reason === 'workspace_missing') {
+          notice('上次的工作区已失效或已撤回授权，请重新选择目录或前往应用管理；未重新授权或覆盖文件。', true)
+        }
+      }
+    }
+    return res
+  } catch {
+    return null
+  }
+}
+
+function saveMainLayoutSnapshot() {
+  if (!layoutWritable || pendingLayoutSession || !token || connection.ended || connection.unavailable || !homePage()) return
+  const page = homePage()
+  const row = page.sessions?.find(r => r.session === page.selected)
+  if (!row || row.tutorial || row.archived || row.broken) return
+  const ws = row.workspace || ''
+  const panel = rightPanel?.getLayoutState?.() || null
+  const focusTarget = document.activeElement === el('barBrand') ? SLOTS.focusManagement
+    : el('projectPanel')?.contains(document.activeElement) && panel?.activeSlot ? panel.activeSlot : SLOTS.focusComposer
+  const entry = buildLayoutEntry({
+    appIdentity: 'ai.longe.workbench',
+    slotId: SLOTS.windowMain,
+    objectKind: 'session',
+    objectId: page.selected,
+    bounds: { x: window.screenX, y: window.screenY, width: window.outerWidth, height: window.outerHeight },
+    workspace: ws,
+    focusTarget, panel
+  })
+  if (!entry) return
+  try {
+    fetch('/api/layout', {
+      method: 'POST', keepalive: true, credentials: 'omit', redirect: 'error',
+      headers: { 'X-Longe-Client': 'ui', Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: layoutSaveRev, entries: [entry] })
+    }).catch(() => {})
+  } catch { /* Non-fatal; layout persistence must never block work. */ }
+}
+
+// D-77. Unregister only on pagehide. Browsers may refuse to close a tab the user opened.
+function closeMainWindow() {
+  leavingMain = true
+  window.close()
+  setTimeout(() => {
+    if (mainHidden) return
+    leavingMain = false
+    notice('请用浏览器的关闭按钮关闭此窗口。')
+  }, 400)
+}
+
+async function requestCloseMainWindow() {
+  if (mainLeaveDialog?.open || checkingMainClose || leavingMain) return
+  checkingMainClose = true
+  try {
+    await mainRegistration
+    const page = homePage()
+    const selectedRow = page?.sessions?.find(row => row.session === page.selected)
+    const workspace = selectedRow?.workspace || ''
+    const workspaceName = selectedRow?.alias || selectedRow?.project || ''
+    const query = new URLSearchParams({ windowId: mainPresenceId || '', workspace })
+    const summary = await api('windows/leave-summary?' + query)
+    if (mainHidden) return
+    const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
+    if (summary?.isLastWindow && hasItems) {
+      mainLeaveDialog = renderLeaveDialog({
+        node,
+        summary,
+        onLeave: () => {
+          mainLeaveDialog = null
+          closeMainWindow()
+        },
+        onStay: () => { mainLeaveDialog = null },
+        resolveWorkspaceLabel: ws => (ws && workspace && ws === workspace ? (workspaceName || '当前工作区') : ''),
+        canStop: item => !!homePage()?.lease && item.workspace != null,
+        onStopTask: async item => {
+          const page = homePage()
+          if (!page?.lease) throw failure('STALE')
+          const result = await stopListedTask(item, input => api('service', {
+            key: page.key, generation: page.generation, token: page.lease.token, operation: 'stop', input
+          }))
+          changes.postMessage('sessions')
+          return result
+        }
+      })
+      return
+    }
+  } catch { /* Never block leaving if summary lookup fails (D-77). */ }
+  finally { checkingMainClose = false }
+  closeMainWindow()
+}
+
+if (!isDetachedWindow) {
+  el('closeMainWindow').onclick = () => {
+    closeRuntimeDialog(true)
+    requestCloseMainWindow()
+  }
+  window.addEventListener('longe:request-close', requestCloseMainWindow)
+  window.addEventListener('pagehide', () => {
+    mainHidden = true
+    saveMainLayoutSnapshot()
+    sendMainPresenceCloseKeepalive()
+  })
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return
+    mainHidden = leavingMain = false
+    registerMainPresence()
+  })
+  window.addEventListener('beforeunload', e => {
+    if (!leavingMain && hasMainLeaveWork()) e.preventDefault()
+  })
+}
+
 async function openWindow(home) {
   const retry = el('retryOpen')
   if (retry.disabled || connection.ended || snapshot) return
@@ -4775,7 +5206,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readDeveloper(),readAccounts(),remote.refresh()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readPacking(),readLoopback(),readAccounts(),remote.refresh()])
     if (connection.ended) return
     // R-61. This isolated Host has never held a profile lease. A damaged
     // existing profile has view=diagnostics and retains the recovery UI.
@@ -4785,6 +5216,7 @@ async function openWindow(home) {
       showGate('应用管理', '还没有本机档案。请先打开 Longe，再重新打开应用管理。')
       return
     }
+    registerMainPresence()
     // Preparing the home app can take longer than the read. Retire the
     // recovery action before the first launch or it could start a second one.
     if (!retry.hidden) showGate('正在打开 Longe…','')
@@ -4816,13 +5248,15 @@ async function openWindow(home) {
     windowPhase = 'ready'
   }
   if (hasLocalPending()) query().catch(report)
+  await restoreBundledLayout()
 }
-// R-46. Opening an application is the desk's work. This entry goes to application management.
-el('barBrand').onclick = el('openApps').onclick = () => {
+// R-46, D-124. Top-left Longe brand is the single top-bar entry to application management.
+function openManagement() {
   history.replaceState(null,'','/apps')
   navigate('library')
   refresh().catch(report)
 }
+el('barBrand').onclick = openManagement
 el('storageCleanup').onclick = e => openStorage(e.currentTarget,true)
 el('storageCheck').onclick = () => recheckStorage().catch(report)
 el('storageDetails').onclick = e => openStorage(e.currentTarget,false)
@@ -4845,7 +5279,7 @@ el('first').onclick = el('add').onclick = () => addApplication()
 el('bundled').onclick = el('firstBundled').onclick = async () => {
   if (isBusy() || storage.paused || connection.ended) return
   mutationPhase = 'previewing'
-  renderDeveloper()
+  renderPacking()
   let available = null
   try {
     if (snapshot?.home?.action==='prepare') {
@@ -4859,12 +5293,12 @@ el('bundled').onclick = el('firstBundled').onclick = async () => {
     if (!available.length) throw failure('UNAVAILABLE')
   } catch(e) {
     if (mutationPhase === 'previewing') mutationPhase = 'idle'
-    renderDeveloper()
+    renderPacking()
     report(e)
     return
   }
   if (mutationPhase === 'previewing') mutationPhase = 'idle'
-  renderDeveloper()
+  renderPacking()
   if (connection.ended) return
   expectedKey=null
   const select=row=>preview(new File([JSON.stringify(row.bundle)],row.name+' · 随附签名包'),
@@ -4917,11 +5351,12 @@ if (!isDetachedWindow) {
     if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
     if (event.data?.type === 'desk' && event.data.name === 'agents') { window.focus();deskband.addAgent().catch(report);return }
     if (event.data==='preferences') { readPreferences();return }
-    if (event.data==='developer') { readDeveloper().catch(report);return }
+    if (event.data==='packing') { readPacking().catch(report);return }
+    if (event.data==='loopback') { readLoopback().then(() => settingsPage.sync({reason:'state'})).catch(report);return }
     if (event.data==='rail') { readRail();return }
     if (event.data==='railGroups') { readRailGroups();return }
     if (event.data==='remote') { remote.refresh().catch(report);return }
-    if (event.data==='accounts') { readAccounts().catch(report);return }
+    if (event.data==='accounts') { readAccounts().then(() => notifyPagesAccountChanged(false)).catch(report);return }
     if (event.data==='sessions') { homePage()?.port?.postMessage({selection:{action:'refresh',reason:'sync'}});return }
     pollUsageBadges()
     autoRefresh(true)
@@ -4938,7 +5373,7 @@ window.addEventListener('longe:shell-event', async event => {
     return
   }
   if (capability === 'menu' && action === 'apps') {
-    if (!connection.ended && !isDetachedWindow) el('openApps')?.click()
+    if (!connection.ended && !isDetachedWindow) openManagement()
     return
   }
   if (capability === 'menu' && action === 'settings') {

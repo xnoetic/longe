@@ -82,12 +82,15 @@ async function currentVersion(){
   await fresh()
   return state.seq
 }
+// True once the change is on record. A change belongs to the conversation it was asked for, never to one opened meanwhile.
 async function editSession(action,fields={}){
   if(spacePaused())throw Error('STORAGE_PAUSED')
+  const own=session
   const expected=await currentVersion()
-  if(expected==null||state.readOnly)return
+  if(expected==null||own&&session!==own||state.readOnly)return false
   await call('organize',{session,expected,action,...fields})
   await fresh();await list()
+  return true
 }
 // R-12, D-33, D-106. One unsent conversation per (workspace, agent, pendingGroupId) is enough.
 // Different groups and standalone sessions never share or bleed unsent drafts.
@@ -184,10 +187,10 @@ async function changeSession(selection){
   if(verb==='fork')return forkSession(row.session,row.boundary)
   const commit=async(text,expected=row.seq)=>{
     await call('organize',{session:row.session,expected,action:verb,text})
-    await list()
+    const rows=await list()
     if(verb==='archive'){
       const active=row.session===session
-      if(active)await resumeWork()
+      if(active)await resumeWork(rows)
       toast(row.busy?'已停止并归档':'会话已归档','撤销',()=>undoArchive(row.session,active))
     }
     else if(verb==='restore')await choose(row.session)
@@ -273,7 +276,7 @@ async function batchChange({verb,sessions}) {
     }finally{
       if(!aborted){
         const updated=await list()
-        if(updated.find(r=>r.session===session)?.archived&&verb==='archive')await resumeWork()
+        if(updated.find(r=>r.session===session)?.archived&&verb==='archive')await resumeWork(updated)
         else if(session)await fresh()
         toast('已'+title+' '+done+' / '+targets.length+' 个会话')
       }
@@ -415,7 +418,12 @@ function renderGroupBar(){
   },'gbIconBtn','more')
   moreBtn.setAttribute('aria-haspopup','menu')
   acts.append(addBtn,moreBtn)
-  bar.replaceChildren(head,track,acts)
+  // This runs with every step of a running task. A press on a bar that is drawn anew meanwhile would be lost.
+  const next=bar.cloneNode(false)
+  next.append(head,track,acts)
+  if(bar.dataset.group===group.id&&bar.innerHTML===next.innerHTML)return
+  bar.dataset.group=group.id
+  bar.replaceChildren(...next.childNodes)
 }
 async function newInGroup(groupId){
   await list()
@@ -671,7 +679,8 @@ async function archiveGroupDialog(groupId){
     catch(e){if(e?.message==='BUSY'&&showBusy())return;throw e}
     const versions=new Map(payloadMembers.map(m=>[m.session,m.expected+1]))
     const archived=res.archived||[],failed=res.failed||[],remaining=res.remaining||[]
-    if(session&&archived.includes(session))await resumeWork()
+    // D-33. saveOrg has just read the list. Reading it again would leave time for a click that this would then undo.
+    if(session&&archived.includes(session))await resumeWork(directory)
     else if(session)await fresh()
     if(failed.length||res.stopped||remaining.length){
       const reason=msg(res.stopped||failed[0]?.code||'STORAGE')
@@ -761,7 +770,18 @@ async function workspaceAction(selection){
       if(row)locateTrace(row)
       return
     }
-    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq)
+    if(selection.kind==='scrollMessage'&&selection.seq)return scrollMessageTo(selection.seq)
+    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq,selection.focus!==false)
+    if(selection.kind==='openAttachment'&&selection.file)return openAttachment(selection.file)
+    if(selection.kind==='presentMaterial'&&selection.id)return present('material',selection.id)
+    if(selection.kind==='openTypesetSetup'&&selection.manuscriptId&&typeof window.Longe?.openTypesetSetup==='function'){
+      return window.Longe.openTypesetSetup(selection.manuscriptId,selection.action)
+    }
+    if(selection.kind==='openReference'&&selection.uri&&typeof window.Longe?.openReference==='function'){
+      const res=await window.Longe.openReference(selection.uri)
+      if(res?.code==='DETACHED_WINDOW')toast(res.message)
+      return
+    }
     if(selection.kind==='receipt'&&selection.seq){
       goMessage(selection.seq)
       const box=$('event-'+selection.seq)?.querySelector('details')
@@ -818,7 +838,7 @@ function sessionOptions(){
     session&&['下载会话日志',()=>present('export')],
     can&&['反馈',feedback],
     sent&&!state.tutorial&&['归档会话',()=>change('archive')],
-    ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['交付物',()=>openPanel('results')],
+    ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['轨迹',()=>openPanel('trace')],['交付物',()=>openPanel('results')],
     ['快捷键',()=>runCommand('help')]
   ])
 }

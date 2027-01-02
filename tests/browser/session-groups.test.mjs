@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { until } from './apps-harness.mjs'
 
 const report = join(root, 'artifacts/verification')
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -147,6 +148,16 @@ async function startHost(t, size = { width: 1024, height: 768 }) {
     } finally { down(); rmSync(dir, { recursive: true, force: true }) }
   })
   return { launch, down, home, projA, projB, context, errors, outside, getOrigin: () => origin }
+}
+
+async function secondWindow(host, page) {
+  const other = await host.context.newPage()
+  await other.goto(host.getOrigin() + '/apps')
+  await other.evaluate(tok => sessionStorage.setItem('longe:session', tok), await page.evaluate(() => sessionStorage.getItem('longe:session')))
+  await other.goto(host.getOrigin() + '/apps?home')
+  await other.locator('#layout:not([hidden])').waitFor()
+  await app(other).locator('#input').waitFor()
+  return other
 }
 
 async function selectLoopbackModel(page) {
@@ -546,7 +557,14 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   // 4. Busy member blocks archiveGroup; once idle, archiveGroup succeeds and Undo restores exact members
   await sendAndFinish(page, '慢一点回答，用来测忙拦截', { waitDone: false })
   await desk.locator('#stop').waitFor({ state: 'visible' })
-  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await until(() => model.waiting(), 'the held answer')
+  // The page reads its progress several times a second. The bar stays as it is meanwhile, or a press on it is lost.
+  await desk.locator('#groupBar .gbDot.active').waitFor()
+  const more = await desk.locator('#groupBar button[aria-label="会话组操作"]').elementHandle()
+  for (let i = 0; i < 4; i++) await page.waitForResponse(r => new URL(r.url()).pathname === '/api/service' &&
+    r.request().postDataJSON().operation === 'snapshot')
+  assert.equal(await more.evaluate(el => el.isConnected), true)
+  await more.click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
   await desk.locator('#banner').filter({ hasText: '正在执行' }).waitFor()
   model.release()
@@ -562,14 +580,40 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
   await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
 
+  // D-27. Once the rail has dropped the group, 新会话 counts. Choosing where to go next must not overrule it.
+  await sgHead.locator('.sgToggle[aria-expanded=false]').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).click()
+  await desk.locator('#groupBar').waitFor()
+  await desk.locator('#input:not([readonly])').waitFor()
+  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
+  await orgDlg.waitFor()
+  // The list read after the one that drops the group answers late, with what it read before the click.
+  let lists = -1
+  const slowly = async route => {
+    const { operation, input } = route.request().postDataJSON()
+    if (operation === 'organization' && input.action === 'archiveGroup') lists = 0
+    if (lists < 0 || operation !== 'list' || ++lists !== 2) return route.fallback()
+    const response = await route.fetch()
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    await route.fulfill({ response })
+  }
+  await page.route(url => url.pathname === '/api/service', slowly)
+  await button(orgDlg, '归档整组').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).waitFor({ state: 'hidden' })
+  await page.locator('#newSession').click()
+  await page.locator('#projects .blankSession[aria-current=page]').waitFor()
+  await desk.locator('#toast').filter({ hasText: '已归档整组' }).waitFor()
+  await page.waitForTimeout(3000)
+  assert.equal(await page.locator('#projects .blankSession[aria-current=page]').count(), 1)
+  assert.equal(await desk.locator('#input').inputValue(), '')
+  await page.unrouteAll({ behavior: 'wait' })
+  await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
+  await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
+
   // 5. Concurrent two-window STALE check (two tabs reading same orgRevision; 2nd write gets STALE)
-  const page2 = await host.context.newPage()
-  await page2.goto(host.getOrigin() + '/apps')
-  await page2.evaluate(tok => sessionStorage.setItem('longe:session', tok), await page.evaluate(() => sessionStorage.getItem('longe:session')))
-  await page2.goto(host.getOrigin() + '/apps?home')
-  await page2.locator('#layout:not([hidden])').waitFor()
+  const page2 = await secondWindow(host, page)
   const desk2 = app(page2)
-  await desk2.locator('#input').waitFor()
   const revBefore = (await listCall(desk)).orgRevision
   const w1 = await orgCall(desk, { action: 'renameGroup', expectedOrgRevision: revBefore, groupId: gid, name: '窗口一改名' })
   assert.equal(w1.ok, true)
@@ -594,6 +638,193 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
     catch (e) { return e.message }
   }, { a: sidA, u: sidU })
   assert.equal(brokenRef, 'DENIED')
+
+  assert.deepEqual(host.errors, [])
+  assert.deepEqual(host.outside, [])
+})
+
+test('S-93 / D-106 a half-typed tag name outlives what another window changes', { timeout: 120000 }, async t => {
+  const host = await startHost(t)
+  const page = await host.launch()
+  const other = await secondWindow(host, page)
+  for (const p of [page, other]) {
+    await p.locator('#openSettings').click()
+    await p.locator('#newSessionTagInput:enabled').waitFor()
+  }
+  const box = page.locator('#newSessionTagInput')
+  const listed = name => page.locator('#settingsPage .spTagRow').filter({ hasText: name })
+  // Once the new tag is on this window's list, this window has redrawn the page.
+  const addElsewhere = async name => {
+    await other.locator('#newSessionTagInput').fill(name)
+    await other.locator('#addSessionTagBtn').click()
+    await listed(name).waitFor()
+    // The other window adds the next one from its own list, which catches up separately.
+    await other.locator('#settingsPage .spTagRow').filter({ hasText: name }).waitFor()
+    await other.locator('#addSessionTagBtn:enabled').waitFor()
+  }
+
+  // The text, the caret in the middle of it and the focus: typing simply goes on.
+  await box.pressSequentially('设计稿')
+  await box.press('ArrowLeft')
+  await addElsewhere('实现')
+  await page.keyboard.type('初')
+  assert.equal(await box.inputValue(), '设计初稿')
+
+  // Pinyin the input method has not committed yet. Esc only puts its candidates away.
+  const ime = await host.context.newCDPSession(page)
+  const compose = text => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+  const commit = text => ime.send('Input.insertText', { text })
+  await compose('ping')
+  await addElsewhere('Review')
+  await page.keyboard.press('Escape')
+  await commit('评')
+  assert.equal(await box.inputValue(), '设计初评稿')
+  assert.equal(await page.locator('#settingsPage').isVisible(), true)
+
+  // A refused name stays to be corrected, including when submitted with the mouse.
+  await box.fill('实现')
+  await page.locator('#addSessionTagBtn').click()
+  await page.locator('#settingsPage').getByText('已存在同名标签').waitFor()
+  assert.equal(await box.inputValue(), '实现')
+  assert.ok(await box.evaluate(el => el === document.activeElement))
+  await box.fill('设计')
+  await box.press('Enter')
+  await listed('设计').waitFor()
+  assert.equal(await box.inputValue(), '')
+
+  // The rename box keeps its text too, and does not pull the cursor back to itself.
+  await button(listed('Review'), '重命名').click()
+  const rename = page.getByLabel('重命名标签')
+  await rename.and(page.locator(':focus')).waitFor()
+  await rename.fill('实现')
+  await button(page.locator('.spTagEditBar'), '保存').click()
+  await page.locator('#settingsPage').getByText('已存在同名标签').waitFor()
+  assert.equal(await rename.inputValue(), '实现')
+  assert.ok(await rename.evaluate(el => el === document.activeElement))
+  await rename.fill('复')
+  await compose('he')
+  await page.keyboard.press('Escape')
+  await commit('核')
+  await box.pressSequentially('验')
+  await addElsewhere('发布')
+  await page.keyboard.type('证')
+  assert.equal(await box.inputValue(), '验证')
+  assert.equal(await rename.inputValue(), '复核')
+
+  // Reordering and even opening deletion controls for a different tag must leave both drafts alone.
+  await button(listed('实现'), '删除').click()
+  await button(listed('实现'), '取消').click()
+  assert.equal(await rename.inputValue(), '复核')
+  await button(listed('实现'), '下移标签「实现」').click()
+  await page.locator('.spTagRow').first().getByLabel('重命名标签').waitFor()
+  assert.equal(await rename.inputValue(), '复核')
+
+  // Another category and back, settings closed and opened again.
+  await page.locator('#settingsTab-appearance').click()
+  await box.waitFor({ state: 'detached' })
+  await page.locator('#settingsTab-general').click()
+  assert.equal(await box.inputValue(), '验证')
+  await page.locator('#settingsBack').click()
+  await page.locator('#settingsPage').waitFor({ state: 'hidden' })
+  await page.locator('#openSettings').click()
+  assert.equal(await box.inputValue(), '验证')
+  assert.equal(await rename.inputValue(), '复核')
+
+  // The editor is local to this window and never writes a draft to storage.
+  await page.reload()
+  await app(page).locator('#input').waitFor()
+  await page.locator('#openSettings').click()
+  await listed('Review').waitFor()
+  assert.equal(await box.inputValue(), '')
+  assert.equal(await rename.count(), 0)
+
+  assert.deepEqual(host.errors, [])
+  assert.deepEqual(host.outside, [])
+})
+
+test('S-93 / D-106 rename needs confirmation for the latest name, never a stale one', { timeout: 120000 }, async t => {
+  const host = await startHost(t)
+  const page = await host.launch()
+  const other = await secondWindow(host, page)
+  const card = p => p.locator('[data-setting-id="session-tags"]')
+  const listed = (p, name) => card(p).locator('.spTagRow').filter({ hasText: name })
+  const edit = p => card(p).getByLabel('重命名标签')
+  for (const p of [page, other]) {
+    await p.locator('#openSettings').click()
+    await p.locator('#newSessionTagInput:enabled').waitFor()
+  }
+  await page.locator('#newSessionTagInput').fill('Review')
+  await page.locator('#newSessionTagInput').press('Enter')
+  await button(listed(page, 'Review'), '重命名').click()
+  const draft = edit(page)
+  await draft.and(page.locator(':focus')).waitFor()
+  await draft.fill('复核')
+  await draft.press('ArrowLeft')
+  const renameElsewhere = async (from, to) => {
+    await button(listed(other, from), '重命名').click()
+    await edit(other).and(other.locator(':focus')).waitFor()
+    await edit(other).fill(to)
+    await edit(other).press('Enter')
+    await listed(other, to).waitFor()
+    await card(page).locator('[role="status"]').filter({ hasText: '已改为「' + to + '」' }).waitFor()
+  }
+  await renameElsewhere('Review', '评审')
+  assert.equal(await draft.inputValue(), '复核')
+  assert.deepEqual(await draft.evaluate(el => [el === document.activeElement, el.selectionStart]), [true, 1])
+  // Holding Enter to submit the draft must not also accept the newly opened confirmation.
+  await page.keyboard.down('Enter')
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await sheet(page).getByText(/评审.*复核/).waitFor()
+  await button(sheet(page), '取消').click()
+  assert.equal(await draft.inputValue(), '复核')
+  await listed(other, '评审').waitFor()
+
+  // An intervening rename while the confirmation is open invalidates this confirmation.
+  await button(card(page), '保存').click()
+  await sheet(page).getByText(/评审.*复核/).waitFor()
+  await renameElsewhere('评审', '审核')
+  await button(sheet(page), '确认保存').click()
+  await draft.and(page.locator(':read-write')).waitFor()
+  assert.equal(await draft.inputValue(), '复核')
+  await listed(other, '审核').waitFor()
+
+  // The complete proposed name must be readable before confirmation, even in a narrow window.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const longest = 'W'.repeat(24)
+  await draft.fill(longest)
+  await draft.press('Enter')
+  const body = sheet(page).locator('.uiDialogBody')
+  await body.getByText(longest).waitFor()
+  assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth))
+  await button(sheet(page), '取消').click()
+  await draft.fill('复核')
+  await draft.press('Enter')
+  await sheet(page).getByText(/审核.*复核/).waitFor()
+
+  // The real write is held at the network boundary, without replacing the Host implementation.
+  const release = Promise.withResolvers()
+  const isRename = request => request.url().includes('/api/service') && request.postDataJSON()?.input?.action === 'renameTag'
+  let writes = 0
+  await page.route('**/api/service**', async route => {
+    if (isRename(route.request())) {
+      writes++
+      await release.promise
+    }
+    await route.continue()
+  })
+  try {
+    await Promise.all([page.waitForRequest(isRename), button(sheet(page), '确认保存').click()])
+    assert.equal(await draft.isEditable(), false)
+    assert.equal(await button(card(page), '保存').isEnabled(), false)
+    await page.keyboard.type('X')
+    await page.keyboard.press('Enter')
+    assert.equal(await draft.inputValue(), '复核')
+  } finally { release.resolve() }
+  await listed(page, '复核').waitFor()
+  await listed(other, '复核').waitFor()
+  assert.equal(writes, 1)
+  assert.equal(await draft.count(), 0)
 
   assert.deepEqual(host.errors, [])
   assert.deepEqual(host.outside, [])

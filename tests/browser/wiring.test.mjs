@@ -233,7 +233,7 @@ test('S-28, S-30, S-36, S-37 / the owner agrees, withdraws and changes the provi
   await wireAct(page,'接线待办','接线').click()
   await modal(page).getByRole('heading',{ name:'让「接线待办」用「接线随记」？' }).waitFor()
   const facts = await modal(page).locator('#body').innerText()
-  for (const word of ['使用方','提供方','本机开发者',lines,'find','只读','读不到「接线随记」的其他内容']) assert.ok(facts.includes(word),word)
+  for (const word of ['使用方','提供方','本机打包',lines,'find','只读','读不到「接线随记」的其他内容']) assert.ok(facts.includes(word),word)
   await shots(page,'wiring-confirm','#modal')
   await act(page,'取消')
   await stands(page,'接线待办','还没有接线')

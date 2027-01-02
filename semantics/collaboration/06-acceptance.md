@@ -50,7 +50,15 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | CA-28 | CR-22 | 技能候选提交 → 独立验收 → 人类批准 → 撤回；新任务不再发现已撤版本，旧任务保留历史证据引用但不可复用已撤授权；显式标注 R-13 修订前提 | `CollaborationPr3Tests` |
 | CA-29 | CR-23 | 影子/异构成本对比账本固定模型（禁静默换源），零真实支出与零虚假收入，按验收通过产出核算总成本（含失败、重跑、监督、人工时间）与工期 | `CollaborationPr3Tests` |
 
-> 注：M9-B 真实狗粮任务（`#68`）、异构外部执行端对接（`#70` 需 M7）、组织涌现与经济闭环实验（`#70`）及工作台面板槽位接线（`#72` UI 槽位）均不在 PR 3 宣称完成。
+## M9 06 能力账本、异构双向对照与独立实验验收项（#70）
+
+| 编号 | 规则 | 场景与反例 | 验证方式 |
+| --- | --- | --- | --- |
+| CA-52 | CR-21、CR-23 | 能力图谱边永不赋权、撤权后全量重建绝不恢复已撤能力；异构试验运行器（`HeterogeneousExperimentRunner`）在关闭智能路由与固定提供方/模型下对同批冻结样本运行单模型 vs 异构分工，并列输出误放行数（`MissedDefectCount`/`FalseAcceptanceRate`）、误拒数（`FalseRejectionCount`/`FalseRejectionRate`）、误拒浪费 Token、用户绕过次数与净有效交付比；全拒流程净有效交付比为 0；比率分母正确，与样本真值矛盾的结果被拒；被改动的快照拒绝重建 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-53 | CR-23 | 组织涌现沙箱（`OrganizationEmergenceSandbox`）拦截自行任命、角色合并/扩权与超基线预算提案；在相同预算与同批样本上比较固定分工与建议分工，无净提升时显式返还 `NoGainDiscard` 结束实验；评审者改为可写、更换批准者、单样本多次请求超预算、以更多漏放换交付量均被拦下 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+| CA-54 | CR-23 | 影子经济账本（`ShadowEconomyLedger`）严格分列 `ActualSpend = 0`、`TotalQuotedShadowCost`、`TotalEstimatedSavings` 与 `RealRevenue = 0`，禁用真实钱包；超预算上限确定性停机（`SHADOW_BUDGET_HALT`），篡改历史影子回执导致哈希链对账失配确定性停机（`SHADOW_RECONCILE_MISMATCH`）；重复入账被拒，极大金额不使账本出错 | Lean 定理 + `CapabilityEconomyFormalVectorTests` + `CapabilityEconomyTests` |
+
+> 注：M9-B 真实狗粮任务（`#68`）、真实在线异构外部模型对照（`#70` 需外部在线提供方）及工作台面板槽位接线（`#72` UI 槽位）均不宣称已做真实在线实测。
 
 ## TaskBoard 四列后端驱动任务看板验收项（#234）
 
@@ -70,19 +78,21 @@ M9 · [词表](01-glossary.md) · [场景](02-scenarios.md) · [规则](03-rules
 | 编号 | 规则 | 场景与反例 | 验证方式 |
 | --- | --- | --- | --- |
 | CA-38 | CR-30 | Lead 工具目录物理仅含 5 项协调工具，不含 `write_file`/`edit_file`/`run_command`/`git_push` | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
-| CA-39 | CR-31 | Lead 传参将子线程设为高于用户天花板（如 `acceptEdits` 下请求 `full`）或未预授外部目的地时被宿主确定性拒绝；放行时生效档位恒为 `min(ceiling, requested)`；预授的请求数与 Token 为子线程共用总额，累计超出即拒绝；重新授权后恢复派发并重新计额 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
-| CA-40 | CR-32 | 两个以上并发写子线程同目录无租约被拒；分配独立托管 Worktree（`#230`）或 `#71` 非重叠路径租约时放行且无 `WorkspaceAudit` 兄弟写入误报 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
-| CA-41 | CR-33 | 派发简报在 UI 与 `Journal` 对人可见；`longe://session/<id>` 指针与 ≤ 600 字摘要截断正确；无真实命令与观测结果的口头完工被标为未核验/打回；验证命令非零退出记为出错 | `LeadCoordinatorTests` + `lead-legion.test.mjs` |
-| CA-42 | CR-34 | Lead Stop / `#71` 预算熔断 / `#72` 看门狗停机时原子级联取消全部在途子线程（含真实隔离子进程树收割 `#231`）并撤回未决 `needs_you` 审批，保留已完工 `done` 终态；没有进行中的子线程时停止按钮不可用 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-39 | CR-31 | Lead 传参将子线程设为高于用户天花板（如 `acceptEdits` 下请求 `full`）或未预授外部目的地时被宿主确定性拒绝；放行时生效档位恒为 `min(ceiling, requested)`；预授的请求数与 Token 为子线程共用总额，累计超出即拒绝；单个子线程到达自身上限即停；只读子线程以计划档运行；重新授权后恢复派发并重新计额 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-40 | CR-32 | 两个以上并发写子线程同目录无租约被拒；分配独立托管 Worktree（`#230`）或 `#71` 非重叠路径租约时放行且无 `WorkspaceAudit` 兄弟写入误报；写入落在指定工作树而非项目主目录；未知工作树与已有会话被拒 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
+| CA-41 | CR-33 | 派发简报在 UI 与 `Journal` 对人可见；`longe://session/<id>` 指针与 ≤ 600 字摘要截断正确；无真实命令与观测结果的口头完工被标为未核验/打回；最后一次写入之前的命令不算证据，失败命令不被后续命令掩盖；验证命令非零退出或启动失败记为出错 | `LeadCoordinatorTests` + `lead-legion.test.mjs` |
+| CA-42 | CR-34 | Lead Stop / `#71` 预算熔断 / `#72` 看门狗停机时原子级联取消全部在途子线程（含真实隔离子进程树收割 `#231`）并撤回未决 `needs_you` 审批，保留已完工 `done` 终态；普通停止 Lead 本轮时同样级联；没有进行中的子线程时停止按钮不可用 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
 | CA-43 | CR-33 | 单条实时分组摘要正确归类「需要你介入 / 已完成 / 进行中 / 级联中止 / 未核验」，并通过离线狗粮拆解 → 派发 → 人工介入审批 → 证据汇总闭环 | `LeadCoordinatorTests` + `lead-legion.test.mjs` |
+| CA-50 | CR-30、CR-31、CR-32 | 声明 `DependsOnChildIds` 时，上游未完工或成环的提前派发被宿主确定性拒绝；上游 `follow_up` 返工产生新改动后，依赖它的下游自动降为 `stale_upstream`（归入未核验），无关独立分支保留 `done` 回执；返工期间在执行的下游完工时被判过期；重启后状态与依赖一致；Lead 模式真实模型会话仅暴露 5 项协调工具并能驱动真实子会话执行、审批映射与原子级联停止 | Lean 定理 + 向量回放 + `LeadCoordinatorTests` |
 
 ## M9 09 Legion 常备小队验收项（#233）
 
 | 编号 | 规则 | 场景与反例 | 验证方式 |
 | --- | --- | --- | --- |
 | CA-44 | CR-35 | 项目扫描脚手架仅只读产出预览建议并默认分配异构 `rev`，未经用户确认不生效；同一项目的新会话可复用最新确认的编制，其他项目和隐身会话不共享；词表与权限矩阵清晰区分 `rev`（零历史知情 diff 评审）与 `#68`（独立盲测） | Lean 定理 + 向量回放 + `LegionSquadTests` + `lead-legion.test.mjs` |
-| CA-45 | CR-36 | `relay`/`pincer`/`race`/`cover` 四阵型可用；`race` 开工前按路数向 `#71` 原子预留 N 倍预算（不足即拒），结算后落选 Worktree 交 `#230` 非强制安全清理 | Lean 定理 + 向量回放 + `LegionSquadTests` |
+| CA-45 | CR-36 | `relay`/`pincer`/`race`/`cover` 四阵型可用；`race` 开工前按路数向 `#71` 原子预留 N 倍预算（不足即拒）；返工前后的核验结论不混用；结算后落选 Worktree 交 `#230` 非强制安全清理 | Lean 定理 + 向量回放 + `LegionSquadTests` |
 | CA-46 | CR-37 | 受信窗口仅供选择当前项目有效的托管工作树，无目标时提示先准备工作树；宿主复核选择后以 `set -o pipefail` 在目标隔离 Worktree 执行冻结命令；工兵口头宣称或 `|| true` 伪绿无效；验收在后台运行，可停止且停止后不记录结果，期间工作台可用 | Lean 定理 + 向量回放 + `LegionSquadTests` |
 | CA-47 | CR-37 | 合成故障探针修改受保护门禁脚本、测试预期或小队军令配置后，机械 diff 核验强制标「门禁被修改，需人工单审」，绝不自动放行 | Lean 定理 + 向量回放 + `LegionSquadTests` |
 | CA-48 | CR-38 | 「禁止直推 `main`」探针覆盖 `git push origin HEAD:main`、`+HEAD:refs/heads/main`、远端 `HEAD`、`--no-verify`、子脚本封装推送与跨目录写 `.git/config`，全部在执行端确定性阻断 | Lean 定理 + 向量回放 + `LegionSquadTests` |
-| CA-49 | CR-39 | 同一会话中小队与行动标识绑定验收目标工作树，跨目标复用或旧目标不明时须换行动标识；结算报告从单一 `Journal` 并列呈现宿主客观命令结果、总成本/失败重试开销与用户采纳状态，无军衔或模型自评分 | `LegionSquadTests` + `lead-legion.test.mjs` |
+| CA-49 | CR-39 | 同一会话中小队与行动标识绑定验收目标工作树，跨目标复用或旧目标不明时须换行动标识；结算报告从单一 `Journal` 并列呈现宿主客观命令结果、总成本/失败重试开销、审查误拦打回数与用户采纳状态，无军衔或模型自评分 | `LegionSquadTests` + `lead-legion.test.mjs` |
+| CA-51 | CR-36、CR-37 | `pincer` / `relay` 局部返工测试验证：打回单路工兵重改后仅该路及其下游合拢/复验结论失效重算，其余独立路有效候选保留；候选 SHA 或上游输入版本变化后旧绿勾被确定性拒绝（`stale_version`），不可跨版本复用 | Lean 定理 + 向量回放 + `LegionSquadTests` |

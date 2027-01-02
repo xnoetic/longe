@@ -49,6 +49,7 @@ html:has(#helpReader[open]:not(.embeddedHelp)) { overflow:hidden }
 #helpReader.detachedHelp {
   inset:var(--bar,48px) 0 0 0;margin:0;border:0;border-radius:0;box-shadow:none;
   width:100%;height:calc(100dvh - var(--bar,48px));
+  --paper:#faf8f5;--focus:var(--red,#a22626);--link:var(--red,#a22626);
   --side:226px;--space:clamp(24px,3.8vw,56px);--columns:var(--side) minmax(0,1fr) 172px;
 }
 #helpReader.detachedHelp .helpEnd { display:none }

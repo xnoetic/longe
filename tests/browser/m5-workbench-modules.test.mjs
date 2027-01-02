@@ -56,7 +56,7 @@ async function startM5(t) {
   })
   own.page = await own.context.newPage()
   await own.page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await own.page.locator('#developerBadge').waitFor()
+  await own.page.locator('#pack:not([hidden])').waitFor({state:'attached'})
   const seeded = run('./lg', 'data', 'seed', 'm5', '--write')
   t.after(() => rmSync(seeded.folder, { recursive: true, force: true }))
   own.file = name => seeded.packages.find(p => p.name === name).file
@@ -86,7 +86,7 @@ async function installBundledWorkbench(page) {
   await trigger.click()
   if (label === '打开工作台') {
     await page.locator('#surface iframe[title="Agent 工作台"]').waitFor({ timeout: 60000 })
-    await page.locator('#openApps').click()
+    await page.locator('#barBrand').click()
     await row(page, 'Agent 工作台').getByText('运行中').waitFor()
     return
   }
@@ -200,6 +200,7 @@ test('M5 S-85..S-89 / replaceable workbench modules takeover, fallback, zero-sec
   await row(page, '测试模型面板乙').getByRole('button', { name: '管理测试模型面板乙' }).click()
   await act(page, '停用')
   await act(page, '确认停用')
+  await modal(page).waitFor({ state: 'hidden' })
   const fb = byKind(await trusted(page, '/api/workbench/modules'), 'models')
   await observed.locator('iframe.spModuleFrame').waitFor({ state: 'detached' })
   await observed.locator('.spModuleBanner').getByText('已自动回到工作台自带的「模型配置」').waitFor()
@@ -215,6 +216,7 @@ test('M5 S-85..S-89 / replaceable workbench modules takeover, fallback, zero-sec
   await row(page, '测试模型面板乙').getByRole('button', { name: '管理测试模型面板乙' }).click()
   await act(page, '卸载')
   await act(page, '确认卸载')
+  await modal(page).waitFor({ state: 'hidden' })
   const afterRemove = byKind(await trusted(page, '/api/workbench/modules'), 'models')
   assert.equal(afterRemove.own, true)
   assert.equal(afterRemove.status, 'builtin')

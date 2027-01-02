@@ -16,6 +16,7 @@ import {
   openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
+import { until } from './apps-harness.mjs'
 
 test('S-63 S-64 S-65 / D-43 token usage sidebar entry, modal centre, exhausted countdown, linking and revocation',
   {timeout:120000},async t=>{
@@ -595,10 +596,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await sp.waitFor()
   await shot(page,'settings-general-light')
 
-  // D-67, M15 #331, #310. Check the complete navigation, including the trusted accounts page and web access.
+  // D-67, M15 #331, #310, D-130. Check the complete navigation, including Agent access, trusted accounts and web access.
   assert.deepEqual(await sp.locator('.spNavItem[role=tab]').evaluateAll(items => items.map(item => item.dataset.tab)),[
-    'general','appearance','providers','web','usage','terminal','shortcuts','apps','accounts','help','about'
+    'general','appearance','providers','web','usage','terminal','shortcuts','agent-access','apps','accounts','help','about'
   ])
+  assert.equal(await sp.locator('#settingsTab-agent-access').isVisible(),true)
   assert.equal(await sp.locator('#settingsTab-web').isVisible(),true)
   assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)
@@ -661,9 +663,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
 
   // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
   await sp.locator('#settingsTab-apps').click()
-  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  const workbenchRow = sp.locator('.spAppRow',{hasText:appName})
+  await workbenchRow.waitFor()
+  assert.equal(await workbenchRow.locator('.glyph.ofApp svg.appMark[data-app="workbench"]').count(),1)
   await shot(page,'settings-apps')
-  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await workbenchRow.getByRole('button',{name:'管理'+appName}).click()
   await page.locator('#modal[open]').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('#modal').waitFor({state:'hidden'})
@@ -808,7 +812,9 @@ test('S-26 S-27 / one storage state everywhere, a paused workbench keeps the dra
   assert.doesNotMatch(await details.innerText(),new RegExp(temp.split('/').at(-1)))
   await shot(held,'storage-settings-dark')
   await checkGeometry(held,390,760,heldSettings)
-  await details.scrollIntoViewIfNeeded()
+  // Settings draws its parts again when something behind it changes. A trial click scrolls there without pressing, and starts
+  // over on the new part; a plain scroll stays tied to the one it found.
+  await details.click({trial:true})
   await shot(held,'storage-settings-390')
   await checkGeometry(held,1280,800)
 
@@ -963,7 +969,8 @@ test('S-26 / #225 settings about page previews and exports 4-column rearview fre
   await rv.waitFor()
   await sp.locator('[data-setting-id="storage-cleanup"]').getByText('倒后镜足迹',{exact:false}).waitFor()
   assert.match(await rv.innerText(),/不会自动上传/)
-  assert.match(await rv.innerText(),/4\.2 MB|4 MB/)
+  // The figures arrive in a request of their own; until then the card says 正在读取….
+  await rv.getByText(/4\.2 MB|4 MB/).waitFor()
 
   const save=rv.locator('#settingsRearviewExport')
   assert.equal(await save.isDisabled(),true)
@@ -1181,13 +1188,62 @@ test('S-90 / retained branch, ignored files and per-session recovery after pause
   await prompt.waitFor({state:'hidden'})
   assert.equal(existsSync(trees[0].worktreePath),true)
   assert.equal(await desk.locator('#input').inputValue(),next)
-  // Restoring the directory does not implicitly renew a model's consent after restart.
-  await desk.locator('#send:enabled').click()
-  await choose(page,'回环模型')
-  await models(page).waitFor({state:'hidden'})
-  assert.equal(await desk.locator('#input').inputValue(),next)
+  // D-136, S-12. The project still needed recovery. The unchanged model did not.
+  assert.equal(await desk.locator('#label').innerText(),'回环模型')
+  assert.equal(await desk.locator('#model.again').count(),0)
+  assert.equal(model.bodies.length,1)
   await desk.locator('#send:enabled').click()
   await desk.locator('#record [data-kind=accepted]').filter({hasText:next}).waitFor()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.equal(model.bodies.length,2)
+  assert.ok(model.bodies[1].messages.some(m=>m.role==='user' && JSON.stringify(m.content).includes('独立工作树测试')))
+  assert.equal(await models(page).isVisible(),false)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
+// D-136 / S-12. Do not use say() for the follow-up. It selects a model on behalf of the user.
+test('S-12 / restart keeps the same chat model, effort and prior conversation without a second send',
+  {timeout:120000},async t=>{
+  const {launch,down,errors,outside}=await entry(t)
+  const model=await loopbackModel(t)
+  const first=await launch(),before=await openApp(first)
+  await model.connect(first,[{id:'daily',name:'日常模型',reasoningEfforts:['low','high'],defaultReasoningEffort:'high'}])
+  await before.locator('#model:enabled').click()
+  await choose(first,'日常模型')
+  await models(first).waitFor({state:'hidden'})
+  const prompt='记下本周交付日是周三'
+  await before.locator('#input').fill(prompt)
+  await before.locator('#send:enabled').click()
+  await before.locator('#record [data-kind=answer]').waitFor()
+  await before.locator('#model:enabled').waitFor()
+  const draft='交付日是哪一天？'
+  await before.locator('#input').fill(draft)
+  await before.getByText('草稿已保存',{exact:true}).waitFor()
+  await first.close()
+  down()
+  const page=await launch(),desk=await openApp(page)
+  await page.locator('#projects .session').filter({hasText:prompt}).first().click()
+  await desk.locator('#record [data-kind=answer]').waitFor()
+  await desk.locator('#model:enabled').waitFor()
+  assert.equal(await desk.locator('#label').innerText(),'日常模型')
+  assert.equal(await desk.locator('#effort').innerText(),'高')
+  assert.equal(await desk.locator('#input').inputValue(),draft)
+  assert.equal(model.bodies.length,1)
+  await shot(page,'model-resumed')
+  await desk.locator('#send:enabled').click()
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+  assert.equal(await models(page).isVisible(),false)
+  assert.equal(model.bodies.length,2)
+  const body=model.bodies[1]
+  assert.equal(body.model,'daily')
+  assert.equal(body.reasoning_effort,'high')
+  // R-9: local time context can precede each real user message in its own user row.
+  const conversation=body.messages.filter(m=>m.role!=='system')
+  const prior=conversation.findIndex(m=>m.role==='user' && JSON.stringify(m.content).includes(prompt))
+  const reply=conversation.findIndex(m=>m.role==='assistant' && JSON.stringify(m.content).includes('已记下。'))
+  assert.ok(prior>=0 && reply>prior && reply<conversation.length-1)
+  assert.equal(conversation.at(-1).role,'user')
+  assert.ok(JSON.stringify(conversation.at(-1).content).includes(draft))
   assert.deepEqual([errors,outside],[[],[]])
 })
 
@@ -1245,10 +1301,54 @@ test('D-108 / Advanced settings guard bounds, keyboard adjustment and reset',
   await sp.locator('#resetAdvancedGuards').click()
   await sp.locator('#resetAdvancedGuards:disabled').waitFor()
   assert.equal(await idle.inputValue(),'60')
+  await sp.getByText('已恢复高级设置的默认阈值。').waitFor()
+  // D-108. Saving the first number must not commit, reject or reset a half-typed second number.
+  let land
+  const landed=new Promise(done=>{land=done})
+  await page.route('**/api/preferences**',async route=>{await landed;await route.continue()})
+  await repeated.fill('25')
+  await repeated.press('Tab')
+  assert.ok(await sp.locator('#guardReasoningSpanInput').evaluate(el=>el===document.activeElement))
+  await idle.fill('3')
+  land()
+  await sp.getByText('已保存同调用同结果阈值。').waitFor()
+  assert.equal(await idle.inputValue(),'3')
+  assert.ok(await idle.evaluate(el=>el===document.activeElement))
+  assert.equal(await sp.locator('#advancedSettingsNotice[role=alert]').isVisible(),false)
+  await idle.press('Enter')
+  await sp.locator('#advancedSettingsNotice[role=alert]').filter({hasText:'基础分片静默阈值'}).waitFor()
+  await page.unroute('**/api/preferences**')
+  assert.equal(await repeated.inputValue(),'25')
+  assert.deepEqual(errors,[])
   await shot(page,'settings-advanced-light')
   await page.setViewportSize({width:390,height:844})
-  await idle.scrollIntoViewIfNeeded()
+  await idle.click({trial:true})
   await shot(page,'settings-advanced-mobile')
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+// A running task reports something all the time. That is no reason to draw the tab anew under the owner's hands.
+test('D-106 / what is being typed in Settings stays there while a task goes on',{timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch()
+  await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  await say(page,'慢慢整理',false)
+  const running=page.locator('#rail').getByText('执行中').first()
+  await running.waitFor()
+  await page.locator('#openSettings').click()
+  const name=page.locator('#newSessionTagInput'),tag=page.locator('.spTagRow').filter({hasText:'实现'})
+  await name.fill('实现')
+  await until(()=>model.waiting(),'the answer in progress')
+  model.release()
+  await running.waitFor({state:'detached'})
+  assert.equal(await name.inputValue(),'实现')
+  await name.press('Enter')
+  await tag.waitFor()
+  // The card itself still follows what changes the tags.
+  assert.match(await tag.innerText(),/尚未贴在会话上/)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

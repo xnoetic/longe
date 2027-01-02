@@ -25,6 +25,7 @@ public static class WorkerDeploymentConfiguration
         ApplyAuth(options, configuration, isDevelopment);
         ApplyTokenExchange(options, configuration, isDevelopment);
         ApplyModels(options, configuration);
+        ApplyAgUi(options, configuration);
     }
 
     private static void ApplyStorageAndKeys(WorkerOptions options, IConfiguration configuration, bool isDevelopment)
@@ -113,6 +114,15 @@ public static class WorkerDeploymentConfiguration
             var name = $"ByokTemplates:{template.Key}";
             options.Models.ByokTemplates[template.Key] = Endpoint(name, template.Value?.Trim()) ?? throw Invalid(name, "端点不能为空");
         }
+    }
+
+    private static void ApplyAgUi(WorkerOptions options, IConfiguration configuration)
+    {
+        // M17 (#400, R-15): AG-UI entry is strictly opt-in (default false).
+        if (Boolean(configuration, "AgUi:Enabled") is { } enabled)
+            options.AgUi.Enabled = enabled;
+        if (Boolean(configuration, "AgUi:AllowBaiciActivity") is { } allowBaici)
+            options.AgUi.AllowBaiciActivity = allowBaici;
     }
 
     private static string? Text(IConfiguration configuration, string name)

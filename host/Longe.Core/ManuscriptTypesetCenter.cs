@@ -164,8 +164,7 @@ public sealed partial class ApplicationCenter
     private readonly List<(PersistedManuscriptTypesetConsent Consent, CancellationTokenSource Stop)> typesetFlights = [];
 
     /// <summary>Dev/test-only canonical-origin -> loopback-origin transport rewrite map.
-    /// ALWAYS <see langword="null"/> in production mode (<c>--production</c>); active ONLY when developer mode
-    /// is enabled AND the mapped target is an explicit loopback origin in <c>LoopbackOrigins</c>.
+    /// ALWAYS <see langword="null"/> in production mode (<c>--production</c>); active ONLY when the mapped target is an explicit loopback origin in <c>LoopbackOrigins</c>.
     /// All consent bindings, audiences, and ledgers stay keyed to canonical HTTPS origins.</summary>
     internal IReadOnlyDictionary<string, string>? DevOriginMap { get; init; }
 
@@ -198,7 +197,7 @@ public sealed partial class ApplicationCenter
         var map = DevOriginMap;
         if (map == null || !map.TryGetValue(canonicalOrigin, out var target)) return null;
         var hostFacts = Facts();
-        if (!hostFacts.Mode || !AppNetworkPolicy.IsLoopbackOrigin(target)) return null;
+        if (!AppNetworkPolicy.IsLoopbackOrigin(target)) return null;
         return hostFacts.LoopbackOrigins.Contains(target, StringComparer.Ordinal) ? target : null;
     }
 
@@ -368,13 +367,13 @@ public sealed partial class ApplicationCenter
             else
             {
                 accountConsent = FindValidConsentLocked(resolvedShiyeKey, shiyeId, lease.KeyFingerprint, accountSlot);
-                master = accountLedger.Masters.FirstOrDefault(m =>
+                master = accountLedger.Masters.FirstOrDefault(m => !m.Dormant &&
                     string.Equals(m.Issuer, accountSlot.Issuer, StringComparison.Ordinal) &&
                     string.Equals(m.ClientId, accountSlot.ClientId, StringComparison.Ordinal));
             }
         }
 
-        var triple = TripleFor(accountSlot.Issuer, accountSlot.ClientId);
+        var triple = TripleFor(accountSlot.Issuer, accountSlot.ClientId, master?.CredentialId);
         var hasMaster = master != null && TokenExchange().HasMasterSecret(triple);
         var coveredByMaster = hasMaster &&
             master!.ApprovedAudiences.Contains(accountSlot.Audience, StringComparer.Ordinal) &&
@@ -807,6 +806,7 @@ public sealed partial class ApplicationCenter
                 var errCode = acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED";
                 throw new HostError(errCode, StatusForNetworkError(errCode));
             }
+            RequireCurrentConsent(authConsent);
             var currentToken = acquired.AccessToken;
 
             var allIssues = new List<ManuscriptTypesetIssue>();
@@ -849,6 +849,7 @@ public sealed partial class ApplicationCenter
                         var errCode = refreshed.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED";
                         throw new HostError(errCode, StatusForNetworkError(errCode));
                     }
+                    RequireCurrentConsent(authConsent);
                     currentToken = refreshed.AccessToken;
                     RequireStillAllowed();
                     sent = await client.SendAsync(
@@ -872,6 +873,7 @@ public sealed partial class ApplicationCenter
             }
 
             // A result obtained under a withdrawn consent or an old generation is not kept.
+            RequireCurrentConsent(authConsent);
             if (IsUnavailable || linkedCts.IsCancellationRequested ||
                 !StillLiveForDelivery(target.AppKey, target.Slot, target.Generation, target.Destination.Origin))
             {
