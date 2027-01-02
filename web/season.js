@@ -170,24 +170,29 @@ export function createSeason(root) {
   // Explicit mist animation phase ('pending' | 'playing' | 'settled') and dial phase ('closed' | 'open' | 'dragging')
   let mistState='pending',dialState='closed'
 
+  // Only an untouched, visible window gets one short movement in the empty
+  // margin. No restart on a theme change, a fresh project list or re-entry.
   function settle() {
     mistState='settled'
     mist.hidden=true
   }
   for (const event of ['pointerdown','keydown','wheel'])
     window.addEventListener(event,settle,{once:true,passive:true})
+  // Initial focus goes into the signed composer and blurs the parent window.
+  // That hand-off is not a user gesture and must not cancel the first frame.
   window.addEventListener('blur',()=>{ if (!document.hasFocus()) settle() })
   mist.addEventListener('animationend',settle,{once:true})
 
   // D-34. One painter serves the day's term and the demonstration. The dial
   // only lends a term to the window: nothing is stored, the machine's date is
   // untouched, and closing repaints the day's own term.
-  let today,shown,frame
+  let today,shown,shownDark,frame
   const still=matchMedia('(prefers-reduced-motion:reduce)')
 
   function show(term,dissolve=false) {
     cancelAnimationFrame(frame)
     shown=term
+    shownDark=dark
     root.dataset.term=term.name
     let tone
     for (const [id,view] of [['#terrain','terrain'],['#railPainting','rail'],['#horizon canvas','view'],['#termFan canvas','view']]) {
@@ -198,6 +203,8 @@ export function createSeason(root) {
     root.style.setProperty('--tone',tone || '#7b919b')
   }
 
+  // The outgoing print lingers on a copy laid over the canvas. A quicker hand
+  // gets plain cuts, so copies never pile up.
   const fading=new Set()
   function fade(canvas) {
     if (fading.has(canvas) || !canvas.getClientRects().length) return
@@ -237,24 +244,22 @@ export function createSeason(root) {
     progressNodes.rimBead.setAttribute('cy',ry.toFixed(2))
   }
 
-  function setProgressText(span,isTodayTerm,inspectDay=null) {
-    dialProgress.textContent=''
-    if (inspectDay!==null) {
-      if (inspectDay===span.totalDays) {
-        const strong=document.createElement('strong')
-        strong.textContent=span.nextShort
-        const nextName=document.createElement('strong')
-        nextName.textContent=span.nextName
-        dialProgress.append(strong,' · 交节 ',nextName)
-        return
-      }
-      const d=new Date(span.start.getFullYear(),span.start.getMonth(),span.start.getDate()+inspectDay)
-      const pIdx=Math.min(2,Math.floor(inspectDay/5))
-      const strong=document.createElement('strong')
-      strong.textContent=dateLabel(d)
-      dialProgress.append(strong,` · ${pentadLabels[pIdx]} ${span.pentads[pIdx]} · 第 ${inspectDay+1}/${span.totalDays} 天`)
+  // Pointing at a day borrows the date line, the one row wide enough for the longest
+  // pentad. The line inside the arc only counts days.
+  function inspect(span,day) {
+    if (day===span.totalDays) {
+      dialDates.textContent=`${span.nextShort} · 交节 ${span.nextName}`
       return
     }
+    const date=new Date(span.start.getFullYear(),span.start.getMonth(),span.start.getDate()+day)
+    const rank=Math.min(2,Math.floor(day/5))
+    dialDates.textContent=`${dateLabel(date)} · ${pentadLabels[rank]} ${span.pentads[rank]}`
+    dialProgress.textContent=`第 ${day+1}/${span.totalDays} 天`
+  }
+
+  function setProgressText(span,isTodayTerm) {
+    dialDates.textContent=span.dates
+    dialProgress.textContent=''
     if (!isTodayTerm) {
       dialProgress.textContent=`共 ${span.totalDays} 天`
       return
@@ -302,9 +307,9 @@ export function createSeason(root) {
         svgEl(dialArc,'line',{x1:x1.toFixed(2),y1:y1.toFixed(2),x2:x2.toFixed(2),y2:y2.toFixed(2),class:cls})
       }
       const [hx,hy]=arcPoint(ARC_R,a)
-      const hit=svgEl(dialArc,'circle',{cx:hx.toFixed(1),cy:hy.toFixed(1),r:7.5,class:'arcHit arcInteractive'})
-      hit.addEventListener('pointerenter',()=>setProgressText(span,isTodayTerm,d))
-      hit.addEventListener('pointerleave',()=>setProgressText(span,isTodayTerm,null))
+      const hit=svgEl(dialArc,'circle',{cx:hx.toFixed(1),cy:hy.toFixed(1),r:7.5,class:d===span.totalDays?'arcHit arcInteractive':'arcHit'})
+      hit.addEventListener('pointerenter',()=>inspect(span,d))
+      hit.addEventListener('pointerleave',()=>setProgressText(span,isTodayTerm))
       if (d===span.totalDays) {
         hit.addEventListener('click',event=>{ event.stopPropagation(); stepBy(1) })
       }
@@ -343,9 +348,8 @@ export function createSeason(root) {
       if (animateSweep && !still.matches) {
         const arcLen=fillPath.getTotalLength ? fillPath.getTotalLength() : 160
         fillPath.setAttribute('stroke-dasharray',arcLen)
-        fillPath.setAttribute('stroke-dashoffset',arcLen)
         fillPath.animate([{strokeDashoffset:arcLen},{strokeDashoffset:0}],
-          {duration:500,delay:90,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'forwards'})
+          {duration:500,delay:90,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'backwards'})
         for (const node of [gnomon,halo,bead,caption]) {
           node.animate([{opacity:0},{opacity:1}],
             {duration:340,delay:150,easing:'cubic-bezier(0.22, 1, 0.36, 1)',fill:'both'})
@@ -353,9 +357,11 @@ export function createSeason(root) {
       }
     }
 
-    setProgressText(span,isTodayTerm,null)
+    setProgressText(span,isTodayTerm)
     if (dialArcMeta) dialArcMeta.classList.toggle('hasBack',!isTodayTerm)
     if (backTodayBtn) {
+      // Hiding the focused button would drop focus to the page, and the dial's keys with it.
+      if (isTodayTerm && document.activeElement===backTodayBtn) wheel.focus({preventScroll:true})
       backTodayBtn.hidden=isTodayTerm
       backTodayBtn.textContent='回今日 · '+today.name
     }
@@ -364,19 +370,27 @@ export function createSeason(root) {
   // The position counts terms from January of the current year and never wraps,
   // so the ring keeps its direction when the year turns.
   let position=0,chosen,grip
-  function turn(to,{exactToday=false,animateArc=false}={}) {
+  const todayAt=()=>today.index+today.progress
+  // D-141. Every term rests on its opening tick, except today's, which rests on the
+  // day itself. The disc previews the nearest resting place, so letting go of a drag
+  // always lands on the term already shown.
+  function nearest(to) {
+    let at=Math.round(to)
+    if (at===today.index) at+=to<at ? -1 : 1
+    return Math.abs(to-todayAt())<=Math.abs(to-at) ? today.index : at
+  }
+  const termAt=at=>at===today.index ? today : termInYear(today.year+Math.floor(at/24),((at%24)+24)%24)
+  function turn(to,{animateArc=false,refresh=false}={}) {
     position=to
     ring.style.transform='rotate('+-position*15+'deg)'
-    const at=exactToday ? today.index : Math.round(position),index=((at%24)+24)%24
-    const isTodayTerm=at===today.index
-    if (at===chosen && !animateArc) return
+    const at=nearest(to)
+    if (at===chosen && !animateArc && !refresh) return
     const changedTerm=at!==chosen
     chosen=at
-    const term=isTodayTerm ? today : termInYear(today.year+Math.floor(at/24),index)
+    const isTodayTerm=at===today.index,term=termAt(at),index=term.index
     dialName.textContent=term.name
-    dialDates.textContent=term.dates
     if (pentadRank && pentadText) {
-      pentadRank.textContent=isTodayTerm ? today.pentadLabel : '三候'
+      pentadRank.textContent=isTodayTerm ? today.pentadLabel : pentadLabels[0]
       pentadText.textContent=isTodayTerm ? today.pentadName : term.pentads[0]
     }
     const progressNote=isTodayTerm ? `，第 ${today.dayOfTerm}/${today.totalDays} 天，距${today.nextName} ${today.daysLeft} 天` : ''
@@ -394,16 +408,11 @@ export function createSeason(root) {
     }
   }
 
-  function stepBy(step) {
-    const base=chosen ?? Math.round(position)
-    const nextAt=base+step
-    if (nextAt===today.index) turn(today.index+today.progress,{exactToday:true,animateArc:true})
-    else turn(nextAt)
+  function land(at,animateArc=false) {
+    turn(at===today.index ? todayAt() : at,{animateArc:animateArc && at===today.index})
   }
 
-  function snapToToday() {
-    turn(today.index+today.progress,{exactToday:true,animateArc:true})
-  }
+  function stepBy(step) { land(chosen+step,true) }
 
   // Spawn an ink-vermilion double ripple over #termTop without mutating #termTop children.
   function spawnCornerRipple() {
@@ -459,7 +468,7 @@ export function createSeason(root) {
     chosen=undefined
     // Snap directly to today's exact between-terms position without unwinding prior revolutions.
     ring.style.transition='none'
-    turn(today.index+today.progress,{exactToday:true,animateArc:true})
+    land(today.index,true)
     ring.getBoundingClientRect()
     ring.style.transition=''
     corner.setAttribute('aria-expanded','true')
@@ -471,7 +480,7 @@ export function createSeason(root) {
   }
 
   corner.onclick=event=>openDial(event)
-  if (backTodayBtn) backTodayBtn.onclick=event=>{ event.stopPropagation(); snapToToday() }
+  if (backTodayBtn) backTodayBtn.onclick=event=>{ event.stopPropagation(); land(today.index,true) }
 
   dial.addEventListener('close',()=>{
     dialState='closed'
@@ -545,32 +554,20 @@ export function createSeason(root) {
     grip=undefined
     dialState=dial.open ? 'open' : 'closed'
     wheel.classList.remove('held')
-    const todayPos=today.index+today.progress
-    if (cancelled) {
-      const snap=Math.round(position)
-      turn(snap===today.index ? todayPos : snap,{exactToday:snap===today.index})
-      return
-    }
     // A plain click on a ring name brings that name under the needle.
-    if (!moved && reach>.27) {
-      const target=Math.round(position+angle/15)
-      turn(target===today.index ? todayPos : target,{exactToday:target===today.index,animateArc:target===today.index})
+    if (!cancelled && !moved) {
+      if (reach>.27) land(Math.round(position+angle/15),true)
       return
     }
-    if (moved) {
-      if (Math.abs(position-todayPos)<.55) turn(todayPos,{exactToday:true})
-      else {
-        const snap=Math.round(position)
-        turn(snap===today.index ? todayPos : snap,{exactToday:snap===today.index})
-      }
-    }
+    land(nearest(position))
   }
   wheel.onpointerup=event=>finishDrag(event,false)
   wheel.onpointercancel=wheel.onlostpointercapture=event=>finishDrag(event,true)
 
   let wheelStepAt=0
   wheel.addEventListener('wheel',event=>{
-    if (dialState!=='open') return
+    // A pinch arrives as a wheel event with Ctrl held. Leave zooming alone.
+    if (dialState!=='open' || event.ctrlKey) return
     event.preventDefault()
     const now=performance.now()
     if (now-wheelStepAt<110) return
@@ -589,7 +586,6 @@ export function createSeason(root) {
     const key=term.dateFull+'-'+dark
     if (last===key) return
     const termChanged=!today || today.dates!==term.dates
-    const themeChanged=last.endsWith('-'+!dark)
     last=key
     today=term
     if (dial.open && termChanged) dial.close()
@@ -597,17 +593,19 @@ export function createSeason(root) {
     const pct=Math.max(4,Math.min(96,term.progress*100)).toFixed(1)+'%'
     corner.style.setProperty('--term-progress',pct)
     const hint=term.offset===0
-      ? `${term.name} · 今日交节 · 距${term.nextName} ${term.daysLeft} 天`
+      ? `今日交节 · 距${term.nextName} ${term.daysLeft} 天`
       : term.daysLeft===1
-        ? `${term.name} · 第 ${term.dayOfTerm}/${term.totalDays} 天 · 明日${term.nextName}`
-        : `${term.name} · 第 ${term.dayOfTerm}/${term.totalDays} 天 · 距${term.nextName} ${term.daysLeft} 天`
-    corner.title=hint
+        ? `第 ${term.dayOfTerm}/${term.totalDays} 天 · 明日${term.nextName}`
+        : `第 ${term.dayOfTerm}/${term.totalDays} 天 · 距${term.nextName} ${term.daysLeft} 天`
+    corner.title=`${term.name} · ${hint}`
     corner.setAttribute('aria-label',`${term.name} ${term.range}，${hint}，二十四节气`)
     updateRingTodayArcs()
-    if (dial.open && !termChanged) {
-      renderArc(chosen===today.index ? today : shown,chosen===today.index,false)
-    }
-    if (termChanged || themeChanged || !shown) show(today)
+    // Same term, new day or new theme: the dial stays open on what it shows. Resting
+    // on today, it moves to the new day. A drag in progress keeps the hand's position.
+    const staying=dial.open && !termChanged
+    if (staying) turn(dialState==='open' && chosen===today.index ? todayAt() : position,{refresh:true})
+    if (termChanged || shownDark!==dark) show(staying ? termAt(chosen) : today)
+    else if (shown.dates===today.dates) shown=today
     if (mistState==='pending') { mistState='playing'; mist.hidden=false }
   }
 

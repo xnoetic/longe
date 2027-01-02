@@ -1078,7 +1078,7 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
 #dialArc .arcTick { stroke:var(--ink);stroke-opacity:.22;stroke-width:.8;stroke-linecap:round }
 #dialArc .arcTick.pentad { stroke-opacity:.4;stroke-width:1.15 }
 #dialArc .arcTick.passed { stroke:var(--red);stroke-opacity:.6 }
-#dialArc .arcHit { fill:transparent }
+#dialArc .arcHit { fill:transparent;pointer-events:auto }
 #dialArc .arcNode.start { fill:var(--ink) }
 #dialArc .arcNode.start.today { fill:var(--red) }
 #dialArc .arcNode.end { fill:var(--paper);stroke:var(--muted);stroke-width:1.25 }
@@ -1116,10 +1116,16 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
 }
 #dialBackToday:hover { background:var(--rose);color:var(--red) }
 #dialBackToday:active { transform:scale(.96) }
+/* On a smaller disc the type keeps its size while the arc shrinks. Count the days
+   above the mouth of the arc, and drop what the other lines already say. */
+@container (max-width:300px) {
+  #dialPentad,#dialArc .arcEndLabel,#dialArcMeta.hasBack #dialProgress { display:none }
+  #dialArcMeta,#dialArcMeta.hasBack { top:64% }
+}
 @container (max-width:235px) {
-  #dialPentad { display:none }
-  #dialArc .arcEndLabel { display:none }
-  #dialArcMeta { top:71% }
+  #dialArc .arcTodayLabel { display:none }
+  #dialDates { top:54% }
+  #dialArcMeta,#dialArcMeta.hasBack { top:62.5% }
 }
 .termRipple {
   position:fixed;width:36px;height:36px;border-radius:50%;pointer-events:none;z-index:1;
