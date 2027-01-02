@@ -336,7 +336,7 @@ export function mountAgentAccess({
     const appMap = new Map()
     for (const e of entries) {
       if (!appMap.has(e.appKey)) {
-        appMap.set(e.appKey, { id: e.appKey, label: appLabel(e), weight: 0 })
+        appMap.set(e.appKey, { id: e.appKey, packageId: e.packageId, label: appLabel(e), weight: 0 })
       }
       appMap.get(e.appKey).weight += Math.max(1, e.containerCount > 0 ? Math.min(3, 1 + e.containerCount * 0.25) : 1)
     }
@@ -608,7 +608,7 @@ export function mountAgentAccess({
         if (hasDot) {
           const dotColor = colKind === 'cap'
             ? `var(--aa-${n.id in { read: 1, write: 1, remind: 1, skills: 1 } ? n.id : 'read'}-3)`
-            : `var(--glyph-${appTone(n.id)}-fg)`
+            : `var(--glyph-${appTone(n.packageId || n.id)}-fg)`
           g.append(svgEl('circle', {
             cx: (chipX + 11).toFixed(1),
             cy: n.ym.toFixed(1),
