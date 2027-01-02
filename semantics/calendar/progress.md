@@ -30,4 +30,4 @@ D-129 换了三个页面的界面：柔雕白瓷，一页只浮起一块瓷面�
 | S-8 | 完成 | 本地提醒、公历/农历每年重复、RFC 5545 `.ics` 受信下载导出与零拉起顶栏提醒徽章（`CalendarHostTests` 与 `calendar.test.mjs` 通过）。 |
 | S-9 | 完成 | `longe.calendar.reminder@1` 与 `propose_calendar_reminder` 待收收件箱（上限 50、幂等去重、防 `autoAccept` 冒充、磁盘满仍允许忽略清理）及工作台轻量确认卡（`CalendarHostTests` 与 `CalendarAgentTests` 通过；真实云模型触发对话卡片未实测）。 |
 | S-10 | 完成 | D-138 宿主 `gh` CLI 按需采集、双通道去重、人物别名配置（`vibe-config.json`）、两级缓存与柔雕白瓷「Vibe 痕迹」视图已贯通（`CalendarVibeTests`、`CalendarHostTests`、`RouteContractTests` 与 `calendar.test.mjs` 亮/暗/窄屏目检通过；Linux x64 已验证，采集另用真实 `gh` 核对；端到端用本地 `gh` 桩，Windows 未验证）。 |
-| S-11 | 进行中 | D-144 Q4、#435、#441　`ai.longe.github.activity@1` 无 `gh` 关窗缓存读取与双源去重语义定稿并完成 Lean 4 证明，待 #441 接入。 |
+| S-11 | 进行中 | D-144 Q4、#435、#441、#443　无 `gh` 时自动降级读 `Longe.GitHub.Worker` 关窗活动快照（跳过待擦除分区并明示只含已授权仓库），有 `gh` 时优先 `gh` 并按 `(host, repo, sha)` 与 `(host, repo, kind, number)` 双源去重合并，已在 macOS arm64 通过 Lean 回放、`GitHubEcosystemTests` 与 `CalendarVibeTests`；待完整 `build/verify.sh` 终验。 |

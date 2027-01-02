@@ -56,5 +56,21 @@ internal static class GitHubActionRoutes
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             return Results.Json(center.GetGitHubDraftCount(input), HostJsonContext.Strict.GitHubDraftCountView);
         });
+
+        // M19 #441 (Workbench R-77, D-144 Q8). Authoritative Host repo-visibility lookup + sensitivity watermark gate + <= 64 KiB fenced material.
+        app.MapPost("/api/github/material/prepare", async (GitHubMaterialPrepareRequest input, HttpRequest request, CancellationToken token) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(await center.PrepareGitHubMaterialAsync(input, token).ConfigureAwait(false),
+                HostJsonContext.Strict.GitHubMaterialPrepareView);
+        });
+
+        // M19 #441 (D-144 Q3). On-demand local `gh` CLI availability & account-mismatch check (only probed on click).
+        app.MapGet("/api/github/merge/gh-check", async (string? owner, string? repo, int? number, string? headSha, HttpRequest request, CancellationToken token) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(await center.CheckGitHubMergeGhAsync(owner, repo, number, headSha, token).ConfigureAwait(false),
+                HostJsonContext.Strict.GitHubMergeGhCheckView);
+        });
     }
 }

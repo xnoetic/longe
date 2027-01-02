@@ -35,6 +35,7 @@
 | 生成技能库样例 | 先预览 `./lg data seed skills`，确认后加 `--write`。在全新临时目录写出能导入的「写周报」、改过以后的同一份、另一份同名的和「评审清单」，再加十一份各有一处毛病、应当拒收的文件夹。把 `samples` 里的路径粘贴进技能库的「发现」，页面应出现同一项的 `says`。试更新时先导入 `update.of`，再把它的内容换成 `update.with` 的，然后点「检查更新」。不读写 `~/.claude/skills` 这类用户目录，不安装、不启动、不发模型请求。 |
 | 生成思维白板样例 | 先预览 `./lg data seed whiteboard`，确认后加 `--write`。在全新临时目录写出 Word、Excel、PowerPoint、CSV 和网页各一份，三份应当拒收的，再加一份别处来的白板。把 `samples` 里的文件拖进思维白板：带 `shows` 的点「打开看看」能看到那句话，带 `refused` 的不收并写明原因，带 `opens` 的开出一块叫这个名字的新白板。不安装、不启动、不联网。 |
 | 生成个人远程守护合成样例 | 先预览 `./lg data seed remote-daemon`，确认后加 `--write`。在全新临时目录写出脱敏的 `host-identity-sample.json`、`remote-devices-sample.json`（含 `viewer` / `operator` / `revoked` 角色样例）与三路径配对链接格式演示 `pairing-paths-sample.json`，不含任何真实私钥、API Key 或活跃会话令牌，不启动监听也不改动当前档案。 |
+| 生成白瓷 GitHub 回环合成样例 | 先预览 `./lg data seed github`，确认后加 `--write`。在当前开发档案的 `samples/github/` 下幂等写出确定性回环假 GitHub 服务 `mock-github-server.mjs`（覆盖 RFC 8628 设备流、ETag 304、只读 GraphQL 与公私仓样例）及合成数据集 `dataset.json`，零真实凭据、零外网请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

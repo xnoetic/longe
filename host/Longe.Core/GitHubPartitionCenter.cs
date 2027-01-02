@@ -227,4 +227,12 @@ public sealed partial class ApplicationCenter
         var count = Directory.Exists(draftsDir) ? Directory.GetFiles(draftsDir, "*.json").Length : 0;
         return new GitHubDraftCountView(count, target.DisplayName);
     }
+
+    /// <summary>M19 #441 (D-144 Q4). Returns the bundled GitHub app worker's private directory so Host-trusted
+    /// CalendarVibeService can read closed-window activity snapshots without opening the GitHub app window.</summary>
+    public string? GitHubWorkerHome()
+    {
+        var slot = FindGitHubAppSlot();
+        return slot != null && Directory.Exists(slot.Worker.Home) ? slot.Worker.Home : null;
+    }
 }

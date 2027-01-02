@@ -535,6 +535,7 @@ def sample_body(path: str) -> bytes:
         "/api/github/action/confirm": {"ticketId": "missing", "expectedDigest": "0" * 64},
         "/api/github/action/cancel": {"ticketId": "missing"},
         "/api/github/action/reconcile": {"recordId": "missing"},
+        "/api/github/material/prepare": {"pointer": "longe://github/xnoetic/longe/pull/1"},
         "/api/accounts/revoke-app": {"appKey": "not-a-key", "slotId": "missing"},
         "/api/accounts/sign-out": {"issuer": "not-an-origin", "clientId": "missing"},
         "/api/accounts/status": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "slot": "missing"},

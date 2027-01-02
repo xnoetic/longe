@@ -106,6 +106,7 @@ public sealed class ReferenceRegistry
         ["minute", "id", "chain", "mark"];
 
     public const string DengxiaPackageId = "ai.dengxia.reader";
+    public const string GitHubPackageId = "ai.longe.github";
 
     public static readonly IReadOnlyList<ReferenceKindSpec> BuiltInKinds =
     [
@@ -146,12 +147,26 @@ public sealed class ReferenceRegistry
 
     public static readonly ReferenceKindSpec DengxiaKind = CreateDengxiaKind("");
 
+    /// <summary>M19 #441 (R-87, R-115). Registered extension kind for GitHub PR/Issue pointers
+    /// <c>longe://github/&lt;owner&gt;/&lt;repo&gt;/(pull|issues)/&lt;n&gt;</c>. Bound strictly to official
+    /// <c>ai.longe.github</c> + publisher fingerprint (empty fingerprint fails closed).</summary>
+    public static ReferenceKindSpec CreateGitHubKind(string publisherFingerprint = "") => new(
+        "github", "GitHub", "longe://github/", ReferenceScope.Session,
+        "GitHub PR/Issue 指针；longe://github/<owner>/<repo>/pull/<n> 或 issues/<n>，仅官方随附 ai.longe.github（发布者指纹匹配）可解析与打开。",
+        BuiltIn: false, PublicOnly: false, AllowItemPath: true, RequireItemPath: true, AllowSpanSuffix: false,
+        Owner: new ReferenceKindOwner(GitHubPackageId, publisherFingerprint ?? "", "GitHub"),
+        UsesResourceGrant: false);
+
+    public static readonly ReferenceKindSpec GitHubKind = CreateGitHubKind("");
+
     public static ReferenceRegistry Default { get; } = new(BuiltInKinds);
     public static ReferenceRegistry WithNoteExtension { get; } = Default.WithExtensions([NoteKind]);
-    public static ReferenceRegistry Standard { get; } = WithStandardExtensions("");
+    public static ReferenceRegistry Standard { get; } = WithStandardExtensions("", "");
 
-    public static ReferenceRegistry WithStandardExtensions(string dengxiaPublisherFingerprint = "") =>
-        Default.WithExtensions([NoteKind, CreateDengxiaKind(dengxiaPublisherFingerprint)]);
+    public static ReferenceRegistry WithStandardExtensions(
+        string dengxiaPublisherFingerprint = "",
+        string githubPublisherFingerprint = "") =>
+        Default.WithExtensions([NoteKind, CreateDengxiaKind(dengxiaPublisherFingerprint), CreateGitHubKind(githubPublisherFingerprint)]);
 
     private readonly Dictionary<string, ReferenceKindSpec> specs;
 
@@ -301,7 +316,7 @@ public static class ReferenceParser
         {
             if (part.Length == 0) return new(false, null, "EMPTY_SEGMENT");
         }
-        if (parts.Length is not (2 or 3 or 4))
+        if (parts.Length is not (2 or 3 or 4 or 5))
             return new(false, null, "INVALID_PATH");
 
         var kind = parts[0];
@@ -311,6 +326,22 @@ public static class ReferenceParser
         var reg = registry ?? ReferenceRegistry.Default;
         if (!reg.TryGet(kind, out var spec) || spec is null)
             return new(false, null, "UNKNOWN_KIND");
+
+        // R-115: longe://github/<owner>/<repo>/(pull|issues)/<n> (strictly 5 segments, positive canonical integer)
+        if (kind == "github")
+        {
+            if (parts.Length != 5) return new(false, null, "INVALID_PATH");
+            var ownerErr = ValidateIdSegment(parts[1]);
+            if (ownerErr is not null) return new(false, null, ownerErr);
+            var repoErr = ValidateIdSegment(parts[2]);
+            if (repoErr is not null) return new(false, null, repoErr);
+            if (parts[3] is not ("pull" or "issues")) return new(false, null, "INVALID_PATH");
+            if (!TryParseCanonicalNat(parts[4], out var num) || num <= 0) return new(false, null, "INVALID_ID");
+            return new(true, new ParsedReference(raw, kind, $"{parts[1]}/{parts[2]}", SlotId: null, ItemId: $"{parts[3]}/{num}", Span: null), null);
+        }
+
+        if (parts.Length == 5)
+            return new(false, null, "INVALID_PATH");
 
         var idError = ValidateIdSegment(parts[1]);
         if (idError is not null)
