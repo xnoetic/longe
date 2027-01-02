@@ -723,7 +723,7 @@ test('S-1..S-9 / real browser and launcher, synthetic local data, no outside req
   assert.equal((await late(cut)).phase,'voided')
   assert.equal(run('./lg','api','state').applications.some(item => item.id === 'dev.longe.journal'),false)
   await selectFile(last,journal,'安装「日记」',last.locator('#modal').getByRole('button',{name:'选择安装包'}))
-  await text(last,'#body','签名验证通过')
+  await text(last,'#body','这份是在这台电脑上打包的，没有别人核过里面的内容。')
   await approve(last,'安装')
   await text(last,'#note','「日记」已安装')
   assert.equal((await late(cut)).phase,'voided')
