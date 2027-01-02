@@ -272,8 +272,8 @@ theorem malformed_pair_stays_invalid (key : Nat) (events : List Edge) :
     have same : observe key .invalid e = .invalid := by simp [observe]
     rw [List.foldl_cons, same, ih]
 
-/-- Cold views carry no selection or file grant. Keep even local history strictly
-after the last revocation. A prior grant or route always requires new consent. -/
+/-- R-10, R-25. A cold view never takes old files via the live suffix. A valid
+    conversation selection can separately carry its authorized text below. -/
 def recoverFrom (last barrier : Nat) (external bound : Bool) : Nat :=
   if external || bound then last else barrier
 
@@ -283,6 +283,34 @@ theorem recovery_preserves_barrier (last barrier : Nat) (external bound : Bool)
 
 theorem external_history_requires_consent (last barrier : Nat) (bound : Bool) :
     recoverFrom last barrier true bound = last := by simp [recoverFrom]
+
+/-- D-136 / S-12. Durable consent is specific to the last live selection in the
+    original conversation. No receipt is distinct from a matching receipt. -/
+def resumeChat (current : Bool) (saved live : Option String) : Bool :=
+  current && saved.isSome && saved == live
+
+/-- An absent, replaced or withdrawn choice cannot be resumed. -/
+theorem resumed_has_current_receipt (current : Bool) (saved live : Option String)
+    (ok : resumeChat current saved live = true) :
+    current = true ∧ ∃ stamp, saved = some stamp ∧ live = some stamp := by
+  cases saved with
+  | none => simp [resumeChat] at ok
+  | some stamp =>
+    simp [resumeChat] at ok
+    exact ⟨ok.1, stamp, rfl, ok.2.symm⟩
+
+/-- Matching choices resume without another interaction. -/
+theorem resume_unchanged (stamp : String) :
+    resumeChat true (some stamp) (some stamp) = true := by simp [resumeChat]
+
+/-- D-136 / R-21. Scheduling or dropping a fallback never adds a destination. -/
+def coveredSources (saved live : List String) : Bool :=
+  !live.isEmpty && live.all (fun source => saved.contains source)
+
+theorem resumed_sources_were_chosen (saved live : List String)
+    (valid : coveredSources saved live = true) : ∀ source ∈ live, source ∈ saved := by
+  simp [coveredSources] at valid
+  exact valid.2
 
 /-- R-10, #224. Selection and exact source agreement are independent of sequence bounds.
     A derived summary, sidecar or old view cannot extend this grant. -/

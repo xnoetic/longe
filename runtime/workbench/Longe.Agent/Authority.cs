@@ -74,9 +74,11 @@ public sealed partial class AgentDesk
         var request=input.Input<ProviderAction>();
         var before=providers.Reach();
         var groupsBefore=request.Route is {Length:>0} r ? providers.GroupsUsing(r).ToHashSet() : [];
+        var prior=request is {Action:"save",Route:{ } saved} ? providers.ChatConnection(saved) : null;
         var result=providers.Update(input);
         if (request.Route is {Length:>0} route &&
-            (request.Action is "save" or "remove" or "key" or "clearKey" ||
+            (request.Action=="save" && prior!=providers.ChatConnection(route) ||
+                request.Action is "remove" or "key" or "clearKey" ||
                 request.Action=="suspend" && request.Enabled!=true))
         {
             var reason=request.Action is "key" or "clearKey" ? "CREDENTIAL_CHANGED" : "REVOKED";
@@ -206,7 +208,10 @@ public sealed partial class AgentDesk
         if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
             Project:Path.GetFileName(selected.Root),Links:s.Tutorial ? null : ProjectLinks(selected),
-            Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
+            Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision,
+            // S-12. Mirror ApplyGrant's handoff boundary; never persist file permissions.
+            References:grant.External && view.Grant.Materials.Length==0 ? view.Handoff : null,
+            ChatReceipt:grant.External ? providers?.ChatReceipt(s.Id,Adapter(s.Model),create:true) : null));
         CancelConsolidation(s.Id);
         view.ApplyGrant(grant,s.Seq,clearHandoffIfHadMaterials:true);
         if (s.Tutorial) RememberTutorialWorkspace(s.Workspace,selected.Root);
@@ -325,7 +330,7 @@ public sealed partial class AgentDesk
         if (input.SetReasoningEffort && input.Model==s.Model && view.Grant.External && model.Profile.External)
         {
             // Only the level changes: same destination, so the files and history already confirmed stay.
-            log.Append(s,new Note("route","已调整推理强度",Model:input.Model,References:view.Handoff,Effort:effort));
+            log.Append(s,new Note("route","已调整推理强度",Model:input.Model,Effort:effort,EffortOnly:true));
             if (model is RouteModel or GroupModel) providers?.Remember(input.Model,input.ReasoningEffort);
             return new SeqRevisionView(s.Seq,view.Grant.Revision);
         }
@@ -333,14 +338,14 @@ public sealed partial class AgentDesk
         var references=input.All ? ContextView.Candidates(s).Select(x=>x.Seq).ToArray() : input.References;
         var rows=input.All ? ContextView.Authorized(s,s.Seq,references) : ContextView.Select(s,input.References);
         var editor=ReadEditor();
-        var snapshot=ResolveSnapshot(model,grant,false,editor);
+        var snapshot=ResolveSnapshot(model,grant,false,editor,executor:s.Executor,uiSession:s);
         ValidateModel(model,snapshot,grant,false,s.Id);
         // A group is measured on its roomiest currently available source; the one a task starts on is checked again then.
         var trialModel=model is GroupModel bundle ?
             bundle.Active.Where(x=>providers?.BlockOf(x)==null).MaxBy(x=>x.Profile.Capacity) ??
             bundle.Active.MaxBy(x=>x.Profile.Capacity) ?? model : model;
-        var trialSnapshot=ReferenceEquals(trialModel,model) ? snapshot : ResolveSnapshot(trialModel,grant,false,editor);
-        var trial=new Job(s,Wire.Id(),grant,trialModel,trialSnapshot,s.Draft,false,"");
+        var trialSnapshot=ReferenceEquals(trialModel,model) ? snapshot : ResolveSnapshot(trialModel,grant,false,editor,executor:s.Executor,uiSession:s);
+        var trial=new Job(s,Wire.Id(),grant,trialModel,trialSnapshot,s.Draft,false,"") { DesktopUi=DesktopUi && s.Executor=="longe" };
         SetHistory(trial,rows);
         if (!Fits(trial,trial.NextTurn()))
         {
@@ -355,7 +360,8 @@ public sealed partial class AgentDesk
             if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
         }
         log.Append(s,new Note("route","已选用「"+model.Profile.Label+"」",Model:input.Model,References:references,Effort:effort,
-            Generation:binding.Generation,Capability:snapshot.ToStamp()));
+            Generation:binding.Generation,Capability:snapshot.ToStamp(),
+            ChatReceipt:input.External ? providers?.ChatReceipt(s.Id,model,create:true) : null));
         // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
         if (model is RouteModel or GroupModel)
         {
@@ -618,7 +624,7 @@ public sealed partial class AgentDesk
             var execProject=ProjectFor(s,execModel,job.Grant,excluded:false,probesOnly:false,modeOverride:nextMode)
                 ?? throw new DeskError("FOLDER");
             var execWeb=WebFor(s,execModel,"longe",null);
-            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null);
+            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,uiSession:s);
             ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
             acceptedPlanRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
                 planDraft.Goal,planDraft.Criteria,planDraft.OutOfScope,planDraft.PlannedFiles,
@@ -636,14 +642,15 @@ public sealed partial class AgentDesk
             {
                 var dialogue=group.Profile.Dialogue && execSnapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable;
                 var activeProject=dialogue ? execProject : null;
-                var instruction=Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord,webTools:execWeb!=null);
+                var generatedUi=GeneratedUiTools.Offered(DesktopUi,group,s,"longe",false,null,activeProject);
+                var instruction=Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord,webTools:execWeb!=null,generatedUi:generatedUi);
                 if (execPinned is { PinnedBlock.Length:>0 }) instruction+="\n\n"+execPinned.PinnedBlock;
                 var estimate=AdmissionMeter(s,group,instruction,
-                    Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe",hasActivePlan:true,webTools:execWeb!=null),
+                    Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe",hasActivePlan:true,webTools:execWeb!=null,generatedUi:generatedUi),
                     History(s,view),execText,out execClock);
                 execModel=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                     0,s.Effort,estimate:estimate);
-                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null);
+                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,uiSession:s);
                 ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
                 var resolvedMaxIn=EffectiveMaxInputOf(execSnapshot);
                 execPinned=!s.Tutorial && execModel.Profile.Dialogue
@@ -654,7 +661,7 @@ public sealed partial class AgentDesk
             execFingerprint=Wire.Digest(new PlanExecFingerprintPayload(s.Id,execReqId,wait.Id,wait.ProjectPlanDigest,nextMode,s.Model));
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
                 project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord,
-                guardSettings:binding.GuardSettings?.Invoke()) { Web=execWeb, Clock=execClock };
+                guardSettings:binding.GuardSettings?.Invoke()) { Web=execWeb, Clock=execClock, DesktopUi=DesktopUi };
             execSummary=Prepare(execJob,view,ignoreBusy:true);
             execModel.Preflight(execJob.NextTurn());
         }

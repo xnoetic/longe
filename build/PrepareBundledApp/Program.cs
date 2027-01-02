@@ -34,7 +34,7 @@ async Task WorkbenchAsync()
 {
     const string file = "apps/development-catalog.json";
     var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","taskboard.css","collaboration.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
-    "conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
+    "baici.generated.js","generated-ui.js","conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
     var editor = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
     var descriptor = Encoding.UTF8.GetBytes("documents@1/" + editor);
     if (write)
@@ -87,7 +87,7 @@ async Task CalendarAsync()
     const string file = "apps/calendar-catalog.json", archive = "apps/calendar-program.zip";
     const string project = "runtime/app-worker/Longe.Calendar.Worker/Longe.Calendar.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
-    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","calendar.js"],
+    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","calendar.js"],
         file,archive,"apps/retired-calendar-identities.json",project,wanted);
 }
 

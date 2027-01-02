@@ -80,6 +80,9 @@ import Formal
 #print axioms Formal.Workbench.malformed_pair_stays_invalid
 #print axioms Formal.Workbench.recovery_preserves_barrier
 #print axioms Formal.Workbench.external_history_requires_consent
+#print axioms Formal.Workbench.resumed_has_current_receipt
+#print axioms Formal.Workbench.resume_unchanged
+#print axioms Formal.Workbench.resumed_sources_were_chosen
 #print axioms Formal.Workbench.carry_requires_live_source
 #print axioms Formal.Workbench.accepted_never_restores_draft
 #print axioms Formal.Workbench.same_epoch_never_regresses
@@ -957,6 +960,8 @@ import Formal
 #print axioms Formal.AppNetwork.stale_inflight_never_delivers
 
 -- M15-3 (#331) Remote Account Slots, Audience Isolation & Trusted Login (R-83..R-86, D-118, D-119)
+#print axioms Formal.AppAccounts.failed_selection_keeps_current
+#print axioms Formal.AppAccounts.unknown_account_cannot_replace_current
 #print axioms Formal.AppAccounts.tokens_never_sent_to_untrusted
 #print axioms Formal.AppAccounts.echo_guard_rejects_leaked_token
 #print axioms Formal.AppAccounts.unconsented_cannot_distinguish_login
@@ -1031,6 +1036,11 @@ import Formal
 #print axioms Formal.Workbench.MaterialCard.exact_segment
 #print axioms Formal.Workbench.MaterialCard.no_click
 #print axioms Formal.Workbench.MaterialCard.invalid
+#print axioms Formal.Workbench.GeneratedUi.offered_iff
+#print axioms Formal.Workbench.GeneratedUi.draw_iff
+#print axioms Formal.Workbench.GeneratedUi.stopped
+#print axioms Formal.Workbench.GeneratedUi.once_only
+#print axioms Formal.Workbench.GeneratedUi.fallback
 
 -- M15-11 (#339 Part 2) Manuscript Typeset Consent, File-Based Relay Gate, Agent Write-Grant & Publish Separation (Host R-94, Shiye R-21, Workbench R-65)
 #print axioms Formal.ManuscriptTypeset.validateStagedFile_eq_admit_iff

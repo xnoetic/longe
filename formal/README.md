@@ -95,7 +95,7 @@
 
 从仓库根在 Linux（x86_64、arm64）或 macOS（arm64） 本机运行 `bash build/verify.sh`。仅核对模型时用 `bash formal/gate/model-check.sh`，取证见 [AGENTS](../AGENTS.md)。模板的预订示例已移出项目。
 
-- [工作台模型](Formal/Workbench.lean)针对[请求、任务、操作与撤权](../semantics/workbench/03-rules.md)。25 条性质覆盖去重、互斥、停止、冷恢复边界、压缩配对和结果未知时不得重新发出。其中 4 条对任意长度的序列成立：同一请求号无论收到多少次发送或作废，至多受理或封存一次；终态不被迟到信号改变；停止中只会走到已终止或已中断。[回放](dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs)逐条调用 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)，检查 48 个受理、81 个任务和 162 个操作输入。另在[上下文视图](../runtime/workbench/Longe.Agent/ContextView.cs)复验 341 个工具配对顺序和 4 个恢复边界。工具顺序穷举两个标识、零至四条事件，配对定理适用于任意长度的事件列表。身份、文件版本、发出前持久化和权威回执属于独立集成验证。
+- [工作台模型](Formal/Workbench.lean)针对[请求、任务、操作与撤权](../semantics/workbench/03-rules.md)。28 条性质覆盖去重、互斥、停止、冷恢复边界、聊天选择和目的地核对、压缩配对和结果未知时不得重新发出。其中 4 条对任意长度的序列成立：同一请求号无论收到多少次发送或作废，至多受理或封存一次；终态不被迟到信号改变；停止中只会走到已终止或已中断。[回放](dotnet/Formal.Replay.Tests/WorkbenchFormalVectorTests.cs)逐条调用 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)，检查 48 个受理、81 个任务和 162 个操作输入。另在[上下文视图](../runtime/workbench/Longe.Agent/ContextView.cs)复验 341 个工具配对顺序、4 个恢复边界、18 个聊天选择组合及 16 个目的地集合组合。工具顺序穷举两个标识、零至四条事件，配对定理适用于任意长度的事件列表。身份、文件版本、发出前持久化和权威回执属于独立集成验证。
 - [驱动模型](Formal/Harness.lean)针对 [R-3、R-12](../semantics/workbench/03-rules.md) 的尝试记录。Longe Agent 驱动抽象成 400 个状态、13 种动作（发起请求或在发出前失败、流式文本、完整回复、工具调用、可重试或不可重试的模型报错、发出后的非模型故障、取消生效、驱动对结果的反应、用户停止、撤权或停用、等待中被停止），每个状态上的每个动作都经内核判定核对一遍，由此推出任意长度、任意交错的动作序列都写出能通过尝试检查的日志：尝试先登记后结束、交替出现，只在运行中发起，尝试进行中只接受停止请求，任务结束时没有未结束的尝试，停止后不再记「收到回复」，阶段转换都是 R-3 表中的合法转换。修复前的写法定义为 `legacy`，三条证词分别给出首帧前停止、发出前失败和流式输出中撤权时留下未结束尝试的序列。[回放](dotnet/Formal.Replay.Tests/HarnessFormalVectorTests.cs)在 [C# 决策](../runtime/workbench/Longe.Agent/Decisions.cs)上穷尽检查 8 个收尾标签、10 个文本留存和 270 个检查器单步输入，[集成测试](../tests/Longe.Agent.Tests/AttemptTests.cs)用同一个检查器核对真实日志。模型不含步骤号、工具读取、文档操作和写盘失败，它们分别由配对检查、操作模型和崩溃恢复测试覆盖。
 - [Harness 协议模型](Formal/HarnessProtocol.lean)针对 [#60–#64](../semantics/workbench/06-acceptance.md) 在 R-2、R-3、R-5、R-6、R-7、R-10 下的协议加固。24 条性质覆盖回合规范终态与代次隔离、执行资源证据与冲突保留、单调输出游标重新附着、统一授权来源一次性消费、能力快照验证与显式降级、单回合分段检查点安全边界与收益门禁。[回放](dotnet/Formal.Replay.Tests/HarnessProtocolFormalVectorTests.cs)在 [HarnessProtocol](../runtime/workbench/Longe.Agent/HarnessProtocol.cs) 上穷尽复验 `harness-protocol-vectors.json` 全部 604 条向量。
 - [模型](Formal/Host.lean)针对 [R-1 至 R-5](../semantics/host/03-rules.md)。八条性质分别覆盖停用或移除后的任意次重启、Agent 无权变更安装、准入所需全部证据、失败升级保持原状态、新代次排除旧实例、执行要求和待核对时禁止再次执行。另有三条针对 [R-44](../semantics/host/03-rules.md#随附应用)：随附应用当且仅当工作台已打开、它从没装过、档案可信时自动装；离开「从没装过」以后，任意多步都回不去；所以每款至多自动装一次。
@@ -117,3 +117,7 @@
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。
 
 技能库 R-5 的选择失效与一次受理由 `Formal.LibrarySkill` 建模。32 个受理组合和 8 个目录展示组合在工作台的纯判定上回放；接线序号、代次不复用和工作进程文件校验由真实 Host 和后台程序测试核对。
+
+## 工作台回答里的白瓷（R-68）
+
+[GeneratedUi.lean](Formal/GeneratedUi.lean) 枚举提供绘图工具的条件，以及接纳、修正、退回文字和丢弃的分支。两张布尔表各 16 条。[回放](dotnet/Formal.Replay.Tests/GeneratedUiTests.cs) 对照宿主决定。模型不证明组件解析、视觉结果或隔离实现，这些另有协议样例和工作台浏览器场景。

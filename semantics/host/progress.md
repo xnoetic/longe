@@ -27,6 +27,7 @@
 | F-21 | 已实现 | #135　M5 可替换的工作台模块（D-71）：模型配置与用量与额度可按接线替换（界面与配置），终端硬拒绝接替（R-23 / 待裁定 31）；密钥代理（D-71 第五点）、终端开放接替与跨应用模型调用接口（D-71 第四点，待 M8 写作）不在本批范围。 |
 | F-22 | 验收通过 | M15、#339 第 2 部分：书稿按文件代发试排（不放宽工作进程 R-39/R-41 禁联网）、私有目录普通文件/防越界/防软硬链接/SHA-256 摘要校验与发完即删门禁，以及绑定 `(书稿, 目的地, 账户)` 且不等于发布同意的每份书稿一次试排同意；已通过 `ManuscriptTypeset.lean`（25 条定理零 `sorry`、公理审计与 328 条 C# 向量全量回放）、`ShiyeTypesetTests`（含目录外/软链接/硬链接/摘要不符零请求发出与发完即删校验）与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收）。 |
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
+| F-28 | 提出 | 把回答里的界面留在案头。 |
 
 ## 场景
 
@@ -112,7 +113,7 @@
 | S-78 | 完成 | #331　A-132、A-133。升级改 `clientId`（或扩范围）触发 `ACCOUNT_RECONFIRM`，确认后自动清理并请远端吊销无其他应用声明的旧主凭据；只读应用调写路径/写方法被拒；第三款未同意应用查状态不可区分未登录与未同意且永不带令牌。 |
 | S-79 | 完成 | #331　A-134、A-135。同一 `(profile, issuer, clientId)` 8 路并发 401 串行单飞刷新零重放违约；响应正文与响应头（原文/URL/Base64/Base64Url 及主刷新令牌）回显一律整条丢弃报 `ACCOUNT_TOKEN_ECHO_REFUSED`；磁盘账本、诊断与导出零令牌原文。 |
 | S-80 | 完成 | #331　A-136。401 换票精确分流：`invalid_target` 与 `invalid_scope` 保持已登录并返 `ACCOUNT_CONSENT_REQUIRED`，纯网络错误保持已登录返 `NETWORK_UNREACHABLE`，`invalid_grant` 回未登录并清本机主凭据与缓存且通知应用页。 |
-| S-81 | 完成 | #331　A-137、A-139。受信「账户」页按 `(issuer, clientId)` 分组与条件展示 `clientId`、逐应用收回授权/换钥不影响兄弟应用、整组退出先清本机再请远端吊销（断网仍清本机并提示）、卸载重装不恢复同意及最后一款卸载删主凭据已通过单测与真实浏览器验证；真实 `id.xnoetic.com` 与灯下开放接口联调（A-141）未验证。 |
+| S-81 | 完成 | 本机切换、独立移除、断网与失效隔离经过宿主测试、浏览器验证及 Lean 回放。 #331　A-137、A-139。受信「账户」页按 `(issuer, clientId)` 分组与条件展示 `clientId`、逐应用收回授权/换钥不影响兄弟应用、退出时先清除所选账户的本机凭据再请远端吊销（断网仍清本机并提示）、卸载重装不恢复同意及最后一款卸载删主凭据已通过单测与真实浏览器验证；真实 `id.xnoetic.com` 与灯下开放接口联调（A-141）未验证。 |
 | S-82 | 完成 | #334　A-142、A-143。扩展指针种类登记表分派与 `dengxia` 种类（`References.lean` +14 定理 / 374 向量，C# `ReferenceProtocol`/`ReferenceAccess`/`NoteReferences` 与 JS `web/references.js` 双端回放全通），冒名包 ID 与错指纹均坍缩为 `(MISSING)`，点击定位至 `ai.dengxia.reader` 对应卷与段范围，卸载后清晰提示缺「灯下」（`ai.dengxia.reader`）。 |
 | S-83 | 完成 | #334、#341　A-144、A-145、A-146。`web/fragment-sanitizer.js` 按 #329 白名单重建 DOM（恶意片段零脚本执行、零桥调用、零样式篡改）；本机假灯下服务（3 部合成书：2 同名、1 仅分组可见，含动态隐书/回显/超时/恶意模式与差异 README）、最小阅读应用（两卷阅读、搜索、仅存坐标/颜色/想法/版本、满 24,000 字符拒写不丢旧划线、交给 Agent 占位、断网提示不白屏）与统一幂等 `./lg data seed`（含 `dengxia` 子命令）已在 macOS arm64 真实 Chromium 验收通过，并对本地构建的真实 `Dengxia.Web` + 真实 `xnoetic/dengxia/apps/longe` 包（`b4d255a5`）完成不登录阅读、搜索、清洗与断网联调；线上真实 `dengxia.ai` / `id.xnoetic.com` 真账户联调（A-148）与 Linux/Windows 实机未验证。 |
 | S-84 | 完成 | #334　A-147。安装预检同屏直出发布者名称与公钥指纹、声明联网目的地、账户槽位、开放接口（`provides`）与使用接口（`consumes`），已在 macOS arm64 真实浏览器验收通过；灯下仓库正式签名包预检（A-148）未验证。 |
@@ -124,3 +125,5 @@
 | S-90 | 完成 | #339 第 2 部分（A-156 至 A-158）：Host 按文件代发（私有目录普通文件/越界/软硬链接/摘要不符一律拒收且零请求发出、发完即删临时文件）、每份书稿一次试排同意绑定 `(书稿, 目的地, 账户)` 且与外发模型授权/发布同意严格隔离、拾页关窗后台照常代发，已在 macOS arm64 通过 Lean 25 条定理/328 向量回放、`ShiyeTypesetTests` 与 `manuscript-typeset.test.mjs` 验收；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收。 |
 | S-91 | 完成 | #340　A-159、A-163：清单 `requiresConfirmation` / `confirmNotice` 准入与升级防削弱（含安装预检展示）、普通 `request` 访问四类「要确认」路径一律硬拒绝（`NETWORK_CONFIRMATION_REQUIRED` 且零请求发出），已通过 `Admission.lean` / `AppNetwork.lean` 向量回放、`ShiyePublishTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
 | S-92 | 完成 | #340　A-160 至 A-162：通用对外发布受信确认（实时拉取分组不缓存不推断直上、展示模型占比与原样发布须知、须勾选放行）、确认开着改字作废零出网、一次性消费与幂等防重、提交后/上架后断网跨重启保留 `unknownOutcome` 零自动重发并先查远端再决定，已通过 `ExternalPublish.lean` 16 定理/65 向量回放、`ShiyePublishTests`、`manuscript-publish.test.mjs` 与亮/暗双主题目检（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai`（归 `#341` / `dengxia#96`）未验证。 审查时照真实灯下的接口行为重写了对账，并在 Linux x64 上跑过宿主、应用进程与真实 Chromium 测试；Windows 未验证。 |
+| S-109 | 进行中 | 留着当前的试算。 |
+| S-110 | 进行中 | 从案头移除。 |

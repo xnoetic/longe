@@ -270,7 +270,8 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(inputs) != 700 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations to the 700 prior cases.
+    if len(inputs) != 734 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]
@@ -307,7 +308,7 @@ def formal():
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 727),
                                 ("app-network-vectors.json", "AppNetworkFormalVectorTests", 92),
-                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 51),
+                                ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 57),
                                 ("external-publish-vectors.json", "ExternalPublishFormalVectorTests", 65),
                                 ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
                                 ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
@@ -319,6 +320,7 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
+                                ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
@@ -668,6 +670,16 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # Calendar A-1 to A-9 (D-121, D-129). The almanac on its own, then the whole application on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "calendar.xml"),
+         "tests/calendar-almanac.test.mjs","tests/browser/calendar.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","calendar.xml"])
+    if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 9:
+        raise ValueError("Missing calendar checks")
+    for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
+        output(image + ".png")
     # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
     for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
                                     ("team.xml","tests/browser/team.test.mjs",2)):
@@ -740,7 +752,7 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "session-groups.xml"),"tests/browser/session-groups.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","session-groups.xml"])
-    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 2:
+    if len(list(ET.parse(output("session-groups.xml")).iter("testcase"))) < 4:
         raise ValueError("Missing D-106 session groups browser checks")
     # Collaboration CR-24..CR-29 (#234). TaskBoard four-column E2E browser check.
     run(["node","--test","--test-reporter=junit",
@@ -817,6 +829,7 @@ def browser():
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
                  "taskboard-1024-light","taskboard-1024-dark","taskboard-702-light","taskboard-702-dark","taskboard-390-light",
                  "lead-legion-lead-light-1024","lead-legion-lead-dark-1024","lead-legion-legion-light-1024","lead-legion-legion-dark-390",
+                 "agent-generated-loan-1024","agent-generated-loan-390","agent-generated-choice","agent-generated-text-only",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",
                  "agent-rightbar-empty","agent-terminal-start","agent-terminal-sticky","agent-terminal-1360","agent-terminal-702","agent-terminal-suggestion",

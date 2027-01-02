@@ -29,11 +29,14 @@
 
 ### 日历
 
+- [386-calendar-interactions.md](386-calendar-interactions.md) — 冲突后的记忆操作误覆盖日志，延迟回包清掉新输入，周历焦点和提醒日期不一致（PR #386）
+
 - [382-calendar-draft-loss.md](382-calendar-draft-loss.md) — 记闪念或版本过期后的刷新覆盖了未保存的日志草稿（PR #382）
 
 ### 思维白板
 
 - [378-whiteboard-lost-boards.md](378-whiteboard-lost-boards.md) — 长白板读不回来，示例随后盖掉了它（PR #378）
+- [391-whiteboard-table-editing.md](391-whiteboard-table-editing.md) — 编辑中删列后，白板已经存成两列，画面还留着三列（PR #391）
 
 ### 案头
 
@@ -41,6 +44,8 @@
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
 
 ### Host / Terminal
+
+- [331-account-choice.md](331-account-choice.md) — 退出后再次登录可能选回原账户
 
 - [001-terminal-dispose-lock-deadlock.md](001-terminal-dispose-lock-deadlock.md) — `TerminalHub` 与核心宿主组件在持锁状态下同步进入异步释放并等待 `ContinueWith` 自旋死锁（PR #193）
 - [014-otty-zsh-keymap.md](014-otty-zsh-keymap.md) — 终端验收继承 vi 键位，Esc 后的尺寸查询只输入了 `ze`（S-45）
@@ -69,6 +74,8 @@
 
 ### Workbench / Agent
 
+- [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
+
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
@@ -81,6 +88,8 @@
 - [007-steer-draft-capacity.md](007-steer-draft-capacity.md) — 多条插话退回时超出草稿容量导致正文和附件被截断（PR #296）
 
 ### Workbench / UI
+
+- [390-settings-tag-draft.md](390-settings-tag-draft.md) — 刷新设置时丢失正在输入的会话标签名，连续填写高级设置时提前提交下一项（PR #390）
 
 - [313-lead-legion-json.md](313-lead-legion-json.md) — 主干切换 JSON 源生成后，协作请求无法读写（PR #313）
 
