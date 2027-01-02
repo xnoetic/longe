@@ -293,7 +293,7 @@ test('D-150 / Ledger R-10, A-9, A-10: managed reminder projection creates multi-
   assert.equal(summary.upcoming[0].sub.id, 'sub_claude')
   assert.equal(summary.upcoming[0].daysUntil, 3)
 
-  const items = M.buildCalendarManagedItems(ledger)
+  const items = M.buildCalendarManagedItems(ledger, '2027-01-15')
   assert.deepEqual(items.map(i => [i.externalId, i.recurrence, i.advanceDays, i.managedTarget]), [
     ['sub_claude:d3', 'monthly', 3, 'sub_claude'],
     ['sub_claude:d0', 'monthly', 0, 'sub_claude'],
@@ -304,6 +304,10 @@ test('D-150 / Ledger R-10, A-9, A-10: managed reminder projection creates multi-
   assert.match(items[1].title, /今日续费/)
   assert.match(items[2].title, /试用结束扣款/)
   assert.match(items[3].title, /服务到期/)
+  // R-9. The trial lasts until its first charge, that day included.
+  const trialTitle = day => M.buildCalendarManagedItems(ledger, day).find(i => i.managedTarget === 'sub_trial').title
+  assert.match(trialTitle('2027-01-20'), /试用结束扣款/)
+  assert.match(trialTitle('2027-01-21'), /自动续费/)
   assert.equal(items.some(i => i.managedTarget === 'sub_cancelled_clean'), false)
   assert.equal(items.some(i => i.managedTarget === 'sub_nosync'), false)
 
@@ -323,4 +327,19 @@ test('D-150 / Ledger R-10, A-9, A-10: managed reminder projection creates multi-
   assert.equal(normalized.subscriptions[0].cycle, 'monthly')
   assert.deepEqual(normalized.subscriptions[0].remindOffsets, [14, 7, 3, 1])
   assert.equal(normalized.subscriptions[0].remindTime, '09:30')
+})
+
+test('D-150 / Ledger R-10: a list Calendar cannot take whole is reported, never shortened', () => {
+  const ledger = M.emptyLedger()
+  ledger.subscriptions = Array.from({ length: 51 }, (_, i) => ({
+    id: `s${i}`, name: '长名订阅'.repeat(15), plan: '备注'.repeat(40), currency: 'USD', priceCents: 2000, rateBp: 72500,
+    cycle: 'monthly', anchorDate: '2027-01-31', accountId: 1, isTrial: false, syncToCalendar: true,
+    remindOffsets: [7, 3, 1, 0], remindTime: '09:30', status: 'active',
+  }))
+  const over = M.buildCalendarManagedItems(ledger)
+  assert.equal(over.length, 204)
+  assert.match(M.managedItemsProblem(over), /204 条.*200 条/)
+  ledger.subscriptions.pop()
+  assert.equal(M.managedItemsProblem(M.buildCalendarManagedItems(ledger)), '')
+  assert.match(M.managedItemsProblem([{ notes: '字'.repeat(90_000) }]), /文字总量/)
 })

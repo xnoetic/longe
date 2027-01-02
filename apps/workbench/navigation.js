@@ -104,7 +104,7 @@ async function startSession(request={}){
   actions()
   try{
     await flush()
-    if(dirty&&!spacePaused()||conflict||pending){if(pending)unsure();return}
+    if(dirty&&!spacePaused()&&!state?.memory?.incognito||conflict||pending){if(pending)unsure();return}
     const rows=await list()
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
@@ -122,7 +122,8 @@ async function startSession(request={}){
       return
     }
     const spare=(!clean&&!carry&&blanks.find(r=>r.hasDraft))||blanks[0]
-    const from=carry&&unsent&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
+    // D-127 / A-191. A project switch must never copy an incognito composer into a persistent draft.
+    const from=carry&&unsent&&!state.memory?.incognito&&session&&filled&&!spare?.hasDraft?{session,version,text:input.value,files:draftFiles()}:null
     if(spare)await choose(spare.session)
     // R-51 / D-106. Persisted blank session is created upfront when projectSession, local agent nod or pendingGroupId is set.
     else await choose(null,projectSession||nextSeat||wantGroup?{projectSession}:{empty:true})

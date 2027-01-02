@@ -726,12 +726,11 @@ public sealed class CalendarHostTests : IDisposable
             Assert.Equal(1, center.ReadCalendarSummaryNoSpawn("2027-04-30").DueTodayCount);
             Assert.Equal(0, center.ReadCalendarSummaryNoSpawn("2027-03-31").DueTodayCount); // quarterly does not fire in March, monthly adv=3 fires on Mar 28
 
-            // ICS export includes X-LONGE-MANAGED:TRUE, quarterly INTERVAL=3, and expanded advance dates (20270225).
+            // ICS export includes X-LONGE-MANAGED:TRUE, quarterly INTERVAL=3, and expanded advance dates (A14_R9_IcsAdvanceSeriesKeepsFutureDates).
             var ics = (await AskCalAsync(center, calKey, "exportIcs", new { from = 0 })).GetProperty("text").GetString()!;
             var unfoldedIcs = ics.Replace("\r\n ", "", StringComparison.Ordinal);
             Assert.Contains("X-LONGE-MANAGED:TRUE", unfoldedIcs);
             Assert.Contains("FREQ=MONTHLY;INTERVAL=3", unfoldedIcs);
-            Assert.Contains("20270225", unfoldedIcs);
 
             // 3. Managed guard: Calendar direct edit & delete refuse with "managed", while per-day completeOccurrence succeeds!
             var managedId = managedFeb25.GetProperty("id").GetString()!;
@@ -774,4 +773,28 @@ public sealed class CalendarHostTests : IDisposable
             Assert.Equal("STORAGE_PAUSED", pausedErr.Code);
         }, health);
     }
+
+    // Calendar R-9. An old series still exports the dates ahead, and a full list of 200 is taken and read back.
+    [Fact]
+    public Task A14_R9_IcsAdvanceSeriesKeepsFutureDates() => WithCalendarAsync(async (center, wbKey, calKey) =>
+    {
+        var open = await center.OpenAsync(wbKey);
+        var now = DateTime.Now;
+        var old = now.Year - 4;
+        object Item(string id, string recurrence) => new
+        {
+            externalId = id, title = id, date = $"{old}-01-31", time = "09:00", notes = "", recurrence,
+            advanceDays = 3, source = "ledger", sourceLabel = "来自账本", managedTarget = id
+        };
+        var sync = await center.CallCalendarWiringAsync(wbKey, open.Generation, "syncManagedReminders",
+            JsonSerializer.SerializeToElement(new { items = new[] { Item("month", "monthly"), Item("year", "yearly"), Item("week", "weekly") } }, RelaxedJson),
+            callerTrustedProxy: true);
+        Assert.Equal(3, sync.GetProperty("synced").GetInt32());
+        var ics = (await AskCalAsync(center, calKey, "exportIcs", new { from = 0 })).GetProperty("text").GetString()!;
+        var next = new DateOnly(now.Year, now.Month, 1).AddMonths(2).AddDays(-1).AddDays(-3);
+        Assert.Contains($"DTSTART:{next:yyyyMMdd}T090000", ics);
+        Assert.Contains($"DTSTART:{now.Year + 1}0128T090000", ics);
+        Assert.Contains($"DTSTART:{old}0128T090000\r\nSUMMARY:week", ics);
+        Assert.Contains("RRULE:FREQ=WEEKLY", ics);
+    });
 }

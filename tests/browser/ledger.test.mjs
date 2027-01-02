@@ -122,9 +122,19 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
     return control
   }
 
+  // R-10. What stands between the ledger and Calendar: refuse a sync, or keep it waiting.
+  const sync = { refuse: false, hold: false, held: [] }
+  await context.route('**/api/ledger/calendar/sync', route => {
+    if (sync.refuse) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"WIRING_MISSING"}' })
+    if (sync.hold) { sync.held.push(route); return }
+    return route.continue()
+  })
+
+  // Two windows typing at once: the shared draft (#392) answers one of them with 409 and keeps both.
+  const expected = m => m.text().includes('409') && (sync.refuse || m.location().url.endsWith('/api/draft'))
   const watch = (p, label) => {
     p.on('pageerror', e => pageErrors.push(`${label} pageerror: ${e.message}`))
-    p.on('console', m => { if (m.type() === 'error') consoleErrors.push(`${label} console.error: ${m.text()}`) })
+    p.on('console', m => { if (m.type() === 'error' && !expected(m)) consoleErrors.push(`${label} console.error: ${m.text()}`) })
   }
 
   const enterLedger = async p => {
@@ -405,6 +415,7 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   await managedRow.locator('.rowActs button').first().click()
   frame = appFrame(page)
   await frame.locator('#view-4.is-active').waitFor({ timeout: 20000 })
+  await frame.locator(`.sub-card[data-sub-card="${createdSub.id}"].is-flash`).waitFor()
 
   // Book current billing period ("记本期账") on Claude Max 5x (due in 3 days -> inside booking window) -> creates expense entry & deducts balance.
   const entriesBeforeBook = readDiskLedger().ledger.entries.length
@@ -427,6 +438,52 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   assert.equal(readDiskLedger().ledger.subscriptions.find(s => s.id === createdSub.id)?.status, 'cancelled')
   await frame.locator('#subFilterTray button[data-sfilter="cancelled"]').click()
   await frame.locator('#subList').filter({ hasText: 'ChatGPT Plus' }).waitFor()
+
+  // R-9, R-10: a subscription charged on the 31st, cancelled and taken up again while the first sync is still on its way.
+  const now = new Date()
+  const last31 = new Date(now.getFullYear(), now.getMonth(), 0)
+  while (last31.getDate() !== 31) last31.setDate(0)
+  const anchor31 = `${last31.getFullYear()}-${String(last31.getMonth() + 1).padStart(2, '0')}-31`
+  const picked = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14)
+  await frame.locator('#openNewSubBtn').click()
+  await frame.locator('#subFormName').fill('月末订阅')
+  await frame.locator('#subFormDateBtn').click()
+  const back = (picked.getFullYear() - last31.getFullYear()) * 12 + picked.getMonth() - last31.getMonth()
+  for (let i = 0; i < back; i++) await frame.locator('[data-sub-date-nav="-1"]').click()
+  await frame.locator(`[data-pick-sub-date="${anchor31}"]`).click()
+  await frame.locator('#subModalSaveBtn').click()
+  await saved(frame)
+  const diskSub = name => readDiskLedger().ledger.subscriptions.find(s => s.name === name)
+  const monthEnd = diskSub('月末订阅')
+  const monthEndReminders = () => readDiskCalendarReminders().filter(r => r.managedTarget === monthEnd.id)
+  await until(() => monthEndReminders().length > 0, 'month-end reminders in Calendar')
+  const cancelMonthEnd = async () => {
+    await frame.locator(`[data-sub-cancel="${monthEnd.id}"]`).click()
+    await frame.locator('#subCancelConfirmBtn').click()
+    await until(() => diskSub('月末订阅').status === 'cancelled', 'cancellation saved')
+  }
+  sync.hold = true
+  await cancelMonthEnd()
+  await until(() => sync.held.length === 1, 'the sync of the cancellation is on its way')
+  await frame.locator('#subFilterTray button[data-sfilter="cancelled"]').click()
+  await frame.locator(`[data-sub-resume="${monthEnd.id}"]`).click()
+  await until(() => diskSub('月末订阅').status === 'active', 'resumption saved')
+  sync.hold = false
+  for (const route of sync.held.splice(0)) await route.continue()
+  await frame.locator('#subCalStatusBar[data-state="ready"]').waitFor()
+  assert.equal(diskSub('月末订阅').anchorDate, anchor31)
+  assert.ok(monthEndReminders().length > 0 && monthEndReminders().every(r => r.date === anchor31), 'the later change reached Calendar')
+
+  // R-10: cancelled while Calendar could not be reached, then the ledger was closed. Opening it again settles the rest.
+  sync.refuse = true
+  await cancelMonthEnd()
+  await frame.locator('#subCalStatusBar[data-state="warn"]').waitFor()
+  assert.ok(monthEndReminders().length > 0)
+  await page.reload()
+  sync.refuse = false
+  await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
+  frame = await enterLedger(page)
+  await until(() => monthEndReminders().length === 0, 'reopening the ledger clears what Calendar had missed')
   await frame.locator('#mainNav [data-tab="0"]').click()
   await frame.locator('#view-0.is-active').waitFor()
 

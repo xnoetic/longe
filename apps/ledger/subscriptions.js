@@ -1,5 +1,5 @@
 // D-150 / Ledger S-8..S-10, R-9..R-10 · 周期 AI 订阅管理、自研白瓷弹窗与日历续费提醒联动
-const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markDirty, nextEntryId, animateAcctBalance, refreshAllStats, showToast, switchTab, noRoom }) => {
+const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markDirty, nextEntryId, animateAcctBalance, refreshAllStats, showToast, switchTab, noRoom, storeSettled, freshenFromDisk }) => {
   const calState = {
     ready: false,
     state: 'unknown', // ready | disabled | not_installed | wiring_missing | wiring_reconfirm | provider_stopped | unavailable | unknown
@@ -9,6 +9,8 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
     lastSyncedCount: 0,
     lastError: '',
   }
+
+  let listHtml = ''
 
   const subUi = {
     filter: 'active', // active | cancelled
@@ -64,6 +66,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       renderOverviewSubCard()
       return calState
     }
+    const wasDown = !calState.ready && calState.state !== 'unknown'
     try {
       const res = await Longe.ledgerCalendarStatus()
       calState.state = res?.state || 'unavailable'
@@ -73,7 +76,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       renderSubscriptionsView()
       renderOverviewSubCard()
       if (autoSyncIfReady && calState.ready && calState.pendingSync) {
-        await syncNow({ silent: false })
+        await syncNow({ silent: !wasDown })
       }
     } catch {
       calState.ready = false
@@ -85,35 +88,67 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
     return calState
   }
 
+  // R-10. Counts every change Calendar has to hear about, so a sync that began earlier cannot mark a later one as done.
+  let syncGen = 0, syncedDay = ''
+
   function markSyncNeeded() {
+    syncGen++
     calState.pendingSync = true
+  }
+
+  // R-9. The wording of a trial changes once its first charge has passed.
+  function markIfDayChanged() {
+    if (syncedDay && syncedDay !== M.todayIso()) markSyncNeeded()
   }
 
   async function syncNow({ silent = true } = {}) {
     if (typeof Longe === 'undefined' || typeof Longe.ledgerCalendarSync !== 'function' || Longe.checking) {
       return { ok: false, skipped: true }
     }
+    // The run in progress sees the newer generation and goes round again.
     if (calState.syncing) return { ok: false, busy: true }
+    if (!storeSettled()) {
+      calState.pendingSync = true
+      if (!silent) showToast('账本还没存好', '保存成功后会自动同步到日历')
+      return { ok: false, deferred: true }
+    }
     calState.syncing = true
     renderSubscriptionsView()
     try {
-      const items = M.buildCalendarManagedItems(ui.ledger)
-      const res = await Longe.ledgerCalendarSync({ items })
-      if (res?.ok) {
+      for (;;) {
+        // R-10. Only what is on disk may replace Calendar's list. Another window may have saved since.
+        if (!await freshenFromDisk()) { calState.pendingSync = true; return { ok: false, deferred: true } }
+        const gen = syncGen, day = M.todayIso()
+        const items = M.buildCalendarManagedItems(ui.ledger, day)
+        const problem = M.managedItemsProblem(items)
+        if (problem) {
+          calState.pendingSync = true
+          calState.lastError = problem
+          if (!silent) showToast('日历暂未同步', problem)
+          return { ok: false, detail: problem }
+        }
+        const res = await Longe.ledgerCalendarSync({ items })
+        if (!res?.ok) {
+          calState.pendingSync = true
+          calState.lastError = res?.detail || '日历暂未接受同步。'
+          if (!silent) showToast('日历暂未同步', calState.lastError)
+          return { ok: false, detail: calState.lastError }
+        }
         calState.ready = true
         calState.state = 'ready'
         calState.detail = ''
-        calState.pendingSync = false
         calState.lastSyncedCount = Number(res.synced || 0)
         calState.lastError = ''
-        if (!silent) {
-          showToast('已同步到日历', `日历当前生效 ${calState.lastSyncedCount} 条账本托管提醒`)
+        syncedDay = day
+        if (gen !== syncGen) {
+          // Not saved yet: the save starts the next sync.
+          if (!storeSettled()) return { ok: false, deferred: true }
+          continue
         }
+        calState.pendingSync = false
+        if (!silent) showToast('已同步到日历', `日历当前生效 ${calState.lastSyncedCount} 条账本托管提醒`)
         return { ok: true, synced: calState.lastSyncedCount, removed: Number(res.removed || 0) }
       }
-      calState.pendingSync = true
-      calState.lastError = res?.detail || '日历暂未接受同步。'
-      return { ok: false, detail: calState.lastError }
     } catch (err) {
       calState.pendingSync = true
       const code = err?.code || err?.error || ''
@@ -197,7 +232,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
     const acctMap = new Map(ui.ledger.accounts.map(a => [a.id, a]))
 
     byId('subKpiActive').textContent = `${sum.activeCount} 项`
-    byId('subKpiRemCount').textContent = `日历已挂 ${sum.reminderSeriesCount} 条周期提醒`
+    byId('subKpiRemCount').textContent = `${calState.ready && !calState.pendingSync ? '日历已挂' : '待同步'} ${sum.reminderSeriesCount} 条周期提醒`
     byId('subKpiMonthly').textContent = M.fmtCents(sum.monthlyCents)
     byId('subKpiYearly').textContent = M.fmtCents(sum.yearlyCents)
     byId('subKpiSoon').textContent = M.fmtCents(sum.soonCents)
@@ -223,7 +258,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       syncRetryBtn.hidden = false
     } else {
       statusBox.dataset.state = 'warn'
-      statusMsg.textContent = calState.lastError || calState.detail || '日历暂未联动：订阅已在账本本地保存，恢复接线后自动对齐。'
+      statusMsg.textContent = calState.syncing ? '正在将订阅续费提醒同步至日历…' : calState.lastError || calState.detail || '日历暂未联动：订阅已在账本本地保存，恢复接线后自动对齐。'
       syncRetryBtn.textContent = calState.syncing ? '同步中…' : '重试同步'
       syncRetryBtn.hidden = false
     }
@@ -235,18 +270,25 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
 
     const shown = subs.filter(s => (subUi.filter === 'active' ? s.status === 'active' : s.status === 'cancelled'))
     const listEl = byId('subList')
+    // A status change must not replace a button between press and release: the click would be lost.
+    const paint = html => {
+      if (html !== listHtml) listEl.innerHTML = listHtml = html
+      const linked = calState.ready && !calState.pendingSync ? '日历自动循环' : '待日历同步'
+      listEl.querySelectorAll('[data-sub-linked]').forEach(el => { if (el.textContent !== linked) el.textContent = linked })
+      listEl.querySelectorAll('[data-sub-card]').forEach(el => el.classList.toggle('is-flash', el.dataset.subCard === subUi.flashId))
+    }
     if (!shown.length) {
-      listEl.innerHTML = `
+      paint(`
         <div class="sub-empty">
           <strong>${subUi.filter === 'active' ? '还没有生效中的周期订阅' : '没有已取消的订阅记录'}</strong>
           <p>${subUi.filter === 'active'
             ? '点击右上角「记录 AI 订阅」，填好账单周期与提醒节点后会自动同步到日历，直至手动取消。'
             : '取消订阅后记录会归档到这里，历史流水完整保留，随时可以一键重新订阅。'}</p>
-        </div>`
+        </div>`)
       return
     }
 
-    listEl.innerHTML = shown.map(s => {
+    paint(shown.map(s => {
       const acctName = acctMap.get(s.accountId)?.name || '默认账户'
       const cnyCents = M.subscriptionCnyCents(s)
       const orig = M.fmtOriginCents(s.priceCents, s.currency)
@@ -289,7 +331,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
         }).join('')
         calRow = `
           <div class="sub-cal-bar">
-            <span class="sub-cal-label"><b>${calState.ready && !calState.pendingSync ? '日历自动循环' : '待日历同步'}</b></span>
+            <span class="sub-cal-label"><b data-sub-linked></b></span>
             <div class="sub-node-pills">${pills}</div>
           </div>`
       }
@@ -302,7 +344,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
              </div>
            </div>`
         : `<div class="sub-card-foot">
-             <div class="sub-card-tags">${dueTag}${s.isTrial ? '<span class="tag">试用期</span>' : ''}</div>
+             <div class="sub-card-tags">${dueTag}${M.inTrial(s, today) ? '<span class="tag">试用期</span>' : ''}</div>
              <div class="sub-card-acts">
                ${gap <= 5 && !isBooked
                  ? `<button type="button" class="btn btn-sm" data-sub-book="${escHtml(s.id)}">记本期账（${escHtml(M.fmtCents(cnyCents))}）</button>`
@@ -313,7 +355,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
            </div>`
 
       return `
-        <article class="slab sub-card ${isCancelled ? 'is-cancelled' : ''} ${subUi.flashId === s.id ? 'is-flash' : ''}" data-sub-card="${escHtml(s.id)}">
+        <article class="slab sub-card ${isCancelled ? 'is-cancelled' : ''}" data-sub-card="${escHtml(s.id)}">
           <div class="sub-card-top">
             <div class="sub-ident">
               <span class="sub-glyph ${subToneClass(s.name)}">${escHtml(subGlyph(s.name))}</span>
@@ -337,7 +379,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
           ${calRow}
           ${actions}
         </article>`
-    }).join('')
+    }).join(''))
   }
 
   // ---- 自研浮层（position: fixed，防滚动裁切） ----
@@ -407,7 +449,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       f.accountId = ui.ledger.accounts.some(a => a.id === sub.accountId) ? sub.accountId : defaultAcctId
       f.cycle = sub.cycle
       f.anchorDate = sub.anchorDate
-      f.isTrial = !!sub.isTrial
+      f.isTrial = M.inTrial(sub)
       f.syncToCalendar = sub.syncToCalendar !== false
       f.remindOffsets = [...(sub.remindOffsets || [3, 0])]
       f.remindTime = sub.remindTime || '09:30'
@@ -510,6 +552,16 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
     }
   }
 
+  // R-10. Says so before saving, while the owner can still change the reminders.
+  function noReminderRoom(sub) {
+    const others = (ui.ledger.subscriptions || []).filter(x => x.id !== sub.id)
+    const problem = M.managedItemsProblem(M.buildCalendarManagedItems({ accounts: ui.ledger.accounts, subscriptions: [sub, ...others] }))
+    const adds = M.buildCalendarManagedItems({ accounts: ui.ledger.accounts, subscriptions: [sub] }).length > 0
+    if (!problem || !adds) return false
+    showToast('日历提醒已达上限', problem)
+    return true
+  }
+
   function saveSubForm() {
     const f = subUi.form
     const name = M.cleanText(byId('subFormName').value, 60)
@@ -526,18 +578,23 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       ? Math.min(10000000, Math.max(100, Math.round((Number.isFinite(rateVal) && rateVal > 0 ? rateVal : 7.25) * 10000)))
       : M.DEFAULT_USD_RATE_BP
     const offsets = [...f.remindOffsets].sort((a, b) => b - a)
+    if (M.subscriptionCnyCents({ currency: f.currency, priceCents, rateBp }) > M.MAX_AMOUNT) {
+      showToast('折合人民币金额过大', '单笔最多 9,999,999 元')
+      return
+    }
 
     if (!Array.isArray(ui.ledger.subscriptions)) ui.ledger.subscriptions = []
     if (subUi.editingId) {
       const target = ui.ledger.subscriptions.find(x => x.id === subUi.editingId)
-      if (target) {
-        Object.assign(target, {
-          name, plan, currency: f.currency, priceCents, rateBp,
-          cycle: f.cycle, anchorDate: f.anchorDate, accountId: f.accountId,
-          isTrial: f.isTrial, syncToCalendar: f.syncToCalendar,
-          remindOffsets: offsets, remindTime: f.remindTime,
-        })
+      if (!target) { closeSubModal(); showToast('这笔订阅已不在账本里', '可能已在另一窗口改动'); return }
+      const next = {
+        name, plan, currency: f.currency, priceCents, rateBp,
+        cycle: f.cycle, anchorDate: f.anchorDate, accountId: f.accountId,
+        isTrial: f.isTrial, syncToCalendar: f.syncToCalendar,
+        remindOffsets: offsets, remindTime: f.remindTime,
       }
+      if (noReminderRoom({ ...target, ...next })) return
+      Object.assign(target, next)
       closeSubModal()
       markSyncNeeded()
       markDirty(true)
@@ -559,6 +616,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
       isTrial: f.isTrial, syncToCalendar: f.syncToCalendar,
       remindOffsets: offsets, remindTime: f.remindTime, status: 'active',
     }
+    if (noReminderRoom(newSub)) return
     ui.ledger.subscriptions.unshift(newSub)
 
     if (f.recordFirst && !f.isTrial) {
@@ -577,6 +635,8 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
           date: M.todayIso(),
           acct: acct.id,
         })
+        // R-9. Charged today: this is the current cycle, and it cannot be booked a second time.
+        if (M.nextBillingDate(newSub, M.todayIso()) === M.todayIso()) newSub.lastBookedCycle = M.todayIso()
       }
     }
 
@@ -631,11 +691,11 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
 
   function resumeSub(subId) {
     const s = (ui.ledger.subscriptions || []).find(x => x.id === subId)
-    if (!s) return
+    if (!s || noReminderRoom({ ...s, status: 'active' })) return
+    // R-9. The anchor day stays: taking the next date would turn the 31st into the 28th for good.
     s.status = 'active'
     delete s.cancelledAt
     delete s.serviceEndMemo
-    if (s.anchorDate < M.todayIso()) s.anchorDate = M.nextBillingDate(s, M.todayIso())
     subUi.filter = 'active'
     subUi.flashId = s.id
     markSyncNeeded()
@@ -881,6 +941,7 @@ const createSubscriptionsController = ({ M, ui, storeState, byId, escHtml, markD
     calState,
     probeCalendarStatus,
     markSyncNeeded,
+    markIfDayChanged,
     syncNow,
     renderOverviewSubCard,
     renderSubscriptionsView,

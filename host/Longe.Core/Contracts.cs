@@ -28,6 +28,15 @@ public sealed record HostState(
 
 public sealed record DraftEdit(string Text, long Revision, long Generation);
 
+// D-127, R-103. Host-isolated per-application temporary UI scratchpad (never written to browser storage,
+// never mixed into formal content.json or R-43 export archives).
+// A-189. ExpectedRevision is the last revision this page read or wrote. Null means it saw an empty slot.
+public sealed record AppScratchpadRequest(string Key, long Generation, string Token, string Operation,
+    string? Payload = null, string? ExpectedRevision = null);
+public sealed record AppScratchpadStored(string Identity, string Payload, DateTimeOffset UpdatedAt, string? Revision = null);
+public sealed record AppScratchpadResult(bool Exists, string? Payload, DateTimeOffset? UpdatedAt,
+    bool Corrupted = false, string? Revision = null);
+
 public sealed record IncompatibleContractDetail(
     [property: System.Text.Json.Serialization.JsonPropertyName("required")] string? Required,
     [property: System.Text.Json.Serialization.JsonPropertyName("supported")] string[] Supported);

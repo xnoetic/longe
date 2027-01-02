@@ -143,7 +143,8 @@ public sealed partial class ApplicationCenter
     {
         if (input.ValueKind != JsonValueKind.Object)
             throw new HostError("BAD_INPUT", 400);
-        if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxBody)
+        // D-150, Ledger R-10. 200 reminders with their notes do not fit in the 64 KiB of an ordinary call.
+        if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxWriteWireBody)
             throw new HostError("BAD_INPUT", 400);
 
         var trail = rearview?.Begin(RearviewWaypoint.AppWire);

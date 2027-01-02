@@ -28,6 +28,8 @@ const LedgerModel = (() => {
   const MAX_AMOUNT = 999999999
   const MAX_ENTRIES = 20000
   const MAX_SUBSCRIPTIONS = 200
+  // R-10. What Calendar takes in one sync.
+  const MAX_MANAGED_REMINDERS = 200, MAX_MANAGED_BYTES = 256 * 1024
   const DEFAULT_USD_RATE_BP = 72500
   // R-7. What a money plan put aside is a `move` with this category and no second account.
   const GOAL_CAT = '存钱划转'
@@ -213,6 +215,11 @@ const LedgerModel = (() => {
     return formatIsoUtc(anchor)
   }
 
+  /** R-9. A trial lasts until its first charge. Afterwards the same series is an ordinary renewal. */
+  function inTrial(sub, today = todayIso()) {
+    return sub?.isTrial === true && String(sub.anchorDate) >= today
+  }
+
   function normalizeSubscription(raw, accounts, idx = 0) {
     if (!raw || typeof raw !== 'object') return null
     const id = cleanText(raw.id, 64) || `sub_${idx + 1}`
@@ -282,7 +289,7 @@ const LedgerModel = (() => {
   }
 
   /** D-150 / R-10: Deterministically project all Ledger subscriptions into Calendar `syncManagedReminders` items. */
-  function buildCalendarManagedItems(ledger) {
+  function buildCalendarManagedItems(ledger, today = todayIso()) {
     const subs = Array.isArray(ledger?.subscriptions) ? ledger.subscriptions : []
     const acctMap = new Map((ledger?.accounts || []).map(a => [a.id, a.name]))
     const out = []
@@ -296,11 +303,10 @@ const LedgerModel = (() => {
       if (s.status === 'active' && s.syncToCalendar) {
         const offsets = [...new Set((s.remindOffsets || []).filter(n => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a)
         for (const off of offsets) {
-          if (out.length >= MAX_SUBSCRIPTIONS) break
           const isWarn = off > 0
           const title = cleanText(
             isWarn
-              ? `[续费预警] ${s.name} ${off}天后将${s.isTrial ? '试用结束扣款' : '自动续费'}`
+              ? `[续费预警] ${s.name} ${off}天后将${inTrial(s, today) ? '试用结束扣款' : '自动续费'}`
               : `[今日续费] ${s.name} · ${origText}/${cm.unit}`,
             160
           )
@@ -321,23 +327,28 @@ const LedgerModel = (() => {
           })
         }
       } else if (s.status === 'cancelled' && s.serviceEndMemo && parseIsoUtc(s.serviceEndMemo)) {
-        if (out.length < MAX_SUBSCRIPTIONS) {
-          out.push({
-            externalId: `${s.id}:end`,
-            title: cleanText(`[服务到期] ${s.name} 当期权益今日到期`, 160),
-            date: s.serviceEndMemo,
-            time: '10:00',
-            notes: `该订阅已在账本取消，不会再续费扣款；此条为一次性到期备忘（原账户：${acctName}）。`,
-            recurrence: 'none',
-            advanceDays: 0,
-            source: 'ledger',
-            sourceLabel: '来自账本',
-            managedTarget: s.id,
-          })
-        }
+        out.push({
+          externalId: `${s.id}:end`,
+          title: cleanText(`[服务到期] ${s.name} 当期权益今日到期`, 160),
+          date: s.serviceEndMemo,
+          time: '10:00',
+          notes: `该订阅已在账本取消，不会再续费扣款；此条为一次性到期备忘（原账户：${acctName}）。`,
+          recurrence: 'none',
+          advanceDays: 0,
+          source: 'ledger',
+          sourceLabel: '来自账本',
+          managedTarget: s.id,
+        })
       }
     }
     return out
+  }
+
+  /** R-10. Why this list cannot be synced whole, or ''. A shortened list would drop reminders without a word. */
+  function managedItemsProblem(items) {
+    if (items.length > MAX_MANAGED_REMINDERS) return `续费提醒共 ${items.length} 条，超过日历 ${MAX_MANAGED_REMINDERS} 条的上限，请减少提醒节点。`
+    if (new TextEncoder().encode(JSON.stringify({ items })).length > MAX_MANAGED_BYTES) return '续费提醒的文字总量超过日历的上限，请减少提醒节点或缩短备注。'
+    return ''
   }
 
   function fmtCents(cents, whole = false) {
@@ -789,14 +800,14 @@ const LedgerModel = (() => {
   return {
     SPEND_CATS, EARN_CATS, QUICK_SEALS, DEFAULT_CAT_BUDGETS,
     SUB_CYCLES, SUB_OFFSET_OPTIONS, SUB_TIME_OPTIONS, AI_SUB_PRESETS,
-    MAX_SUBSCRIPTIONS, DEFAULT_USD_RATE_BP,
+    MAX_SUBSCRIPTIONS, MAX_MANAGED_REMINDERS, DEFAULT_USD_RATE_BP,
     clamp, pad2, todayIso, yearMonthOf, shiftMonth, recentSixMonths,
     shortMonthLabel, fullMonthLabel, daysInMonth, daysInYearMonth,
     parseIsoUtc, formatIsoUtc, addDaysIso, diffDaysIso, shortDateLabel,
     fmtCents, fmtYuanInt, fmtOriginCents, catVisual,
     subCycleMeta, subscriptionCnyCents, monthlyEquivalentCents,
     isBillingDate, nextBillingDate, normalizeSubscription,
-    computeSubscriptionSummary, buildCalendarManagedItems,
+    computeSubscriptionSummary, buildCalendarManagedItems, managedItemsProblem, inTrial,
     MAX_AMOUNT, MAX_ENTRIES, GOAL_CAT, cleanText, decodeCsvBytes,
     emptyLedger, buildSampleLedger, normalizeLedger,
     computeMonthlySeries, computeCategoryBreakdown, computeNetWorthCents,

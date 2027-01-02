@@ -397,6 +397,28 @@ public sealed class LedgerTests : IDisposable
             Assert.Equal(0, host.Center.ReadCalendarSummaryNoSpawn("2027-01-15").DueTodayCount);
             Assert.Equal(0, host.Center.ReadCalendarSummaryNoSpawn("2027-01-18").DueTodayCount);
 
+            // R-10. 200 reminders with long Chinese notes are far more than 64 KiB, and one more is refused whole.
+            JsonElement Many(int count) => JsonSerializer.SerializeToElement(new
+            {
+                items = Enumerable.Range(0, count).Select(i => new
+                {
+                    externalId = $"sub_{i}:d3", title = $"[续费预警] {new string('订', 60)}", date = "2027-01-31", time = "09:30",
+                    notes = new string('账', 200), recurrence = "monthly", advanceDays = 3,
+                    source = "ledger", sourceLabel = "来自账本", managedTarget = $"sub_{i}"
+                })
+            }, Relaxed);
+            Assert.True(Encoding.UTF8.GetByteCount(Many(200).GetRawText()) > 128 * 1024);
+            Assert.Equal(200, (await host.Center.SyncLedgerCalendarRemindersAsync(Many(200))).Synced);
+            Assert.False(await Accepted(Many(201)));
+            Assert.Equal(200, host.Center.ReadCalendarSummaryNoSpawn("2027-01-28").DueTodayCount);
+            Assert.Equal(200, (await host.Center.SyncLedgerCalendarRemindersAsync(Many(0))).Removed);
+
+            async Task<bool> Accepted(JsonElement items)
+            {
+                try { return (await host.Center.SyncLedgerCalendarRemindersAsync(items)).Ok; }
+                catch (HostError) { return false; }
+            }
+
             // 5. Revoking the Ledger -> Calendar wiring makes status explicitly non-ready and refuses sync with WIRING_MISSING.
             var wiringRow = host.Center.WiringState().Rows.Single(r =>
                 r.User.PackageId == "ai.longe.zhangben" &&

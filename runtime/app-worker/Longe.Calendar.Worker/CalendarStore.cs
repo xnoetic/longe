@@ -1586,6 +1586,11 @@ internal sealed partial class CalendarStore
                 // iCalendar has no lunar rule: write the dates out, one event for each year.
                 foreach (var date in LunarOccurrences(r)) Event(r, $"{r.Id}-{date}", date, null);
             }
+            else if (adv > 0 && r.Recurrence is ("daily" or "weekly") && DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start))
+            {
+                // These have no month end to clamp to: the whole series simply starts that many days earlier.
+                Event(r, r.Id, start.AddDays(-adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), IcsRule(r));
+            }
             else if (adv > 0)
             {
                 // Advance reminders anchored to month-end dates shift backwards dynamically on short months; expand exact dates.
@@ -1616,27 +1621,18 @@ internal sealed partial class CalendarStore
 
     private const int AdvanceExportCount = 24;
 
+    // R-9. Written out from the current cycle on: counted from the anchor, an old series would have no future dates left.
     private static List<string> AdvanceOccurrences(ReminderDoc r, int adv)
     {
         var dates = new List<string>();
-        if (!DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
-            return dates;
-
-        if (r.Recurrence == "weekly")
-        {
-            for (var i = 0; i < AdvanceExportCount; i++)
-                dates.Add(origin.AddDays(i * 7 - adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-            return dates;
-        }
         var stepMonths = r.Recurrence switch { "monthly" => 1, "quarterly" => 3, "yearly" => 12, _ => 0 };
-        if (stepMonths == 0)
-        {
-            dates.Add(origin.AddDays(-adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        if (stepMonths == 0 || !DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
             return dates;
-        }
         var count = r.Recurrence == "yearly" ? 10 : AdvanceExportCount;
         var baseMonth = origin.Year * 12 + (origin.Month - 1);
-        for (var i = 0; i < count; i++)
+        var now = DateTime.Now;
+        var first = Math.Max(0, (now.Year * 12 + now.Month - 1 - baseMonth) / stepMonths - 1);
+        for (var i = first; i < first + count; i++)
         {
             var total = baseMonth + i * stepMonths;
             var y = total / 12;

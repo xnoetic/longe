@@ -140,8 +140,8 @@ function isDirty() {
 }
 
 // 换日期还没读完时，编辑区里仍是上一天，先不让写。
-let discarding = false
-const locked = () => discarding || loadedDate !== selectedDate
+let calStarting = true, discarding = false
+const locked = () => calStarting || discarding || loadedDate !== selectedDate
 
 function lockEditor() {
   const pending = locked()
@@ -155,7 +155,10 @@ function lockEditor() {
 }
 
 function updateSaveBtn() {
-  $('saveDayBtn').disabled = busy || locked() || !isDirty() || window.Longe.signal.aborted
+  const dirty = !locked() && isDirty()
+  $('saveDayBtn').disabled = busy || !dirty || window.Longe.signal.aborted
+  $('discardDraftBtn').hidden = !dirty
+  $('discardDraftBtn').disabled = busy || !dirty || window.Longe.signal.aborted
   const n = $('journalBody').value.length
   $('journalChars').textContent = n ? `${n} 字` : ''
 }
@@ -476,6 +479,7 @@ const setMood = Controls.chooser($('moodBtn'), [['', '不记', '状态'], ...MOO
     draftMood = key
     renderMoodAndTags()
     updateSaveBtn()
+    markCalScratchDirty()
   }
 })
 
@@ -497,6 +501,7 @@ function renderMoodAndTags() {
       draftTags = draftTags.filter(x => x !== t)
       renderMoodAndTags()
       updateSaveBtn()
+      markCalScratchDirty()
     }))
     return chip
   }))
@@ -903,8 +908,9 @@ const readDraft = () => ({
 })
 
 async function loadDay(date, { discard = false } = {}) {
-  const seq = ++daySeq
+  const seq = ++daySeq, edit = calEpoch
   const fresh = await fetchDay(date)
+  if (discard && !discarding && edit !== calEpoch) return
   if (seq !== daySeq || date !== selectedDate) return
   revision = Math.max(revision, fresh.revision)
   // R-6. 新日期的足迹单独读取，期间不能显示或拼入上一天的会话。
@@ -965,6 +971,7 @@ async function browseMonth(year, month) {
 }
 
 async function selectDate(date) {
+  if (calStarting) await calendarReady
   const day = Almanac.parseDateStr(date)
   if (!day || day.year < 2000 || day.year > 2050) return
   const nav = ++navSeq
@@ -1063,6 +1070,7 @@ async function saveDay({ leaving = false, explicit = false } = {}) {
     noteSave()
     setStatus('已保存', 'ok')
     window.Longe.calendarChanged()
+    void syncCalScratch()
   } catch (err) {
     setStatus('')
     noteSave(explainError(err))
@@ -1081,7 +1089,10 @@ async function discardDraft() {
   setBusy(true)
   lockEditor()
   try {
-    await loadDay(selectedDate, { discard: true })
+    const seq = calEpoch, date = selectedDate
+    await loadDay(date, { discard: true })
+    if (date !== loadedDate || seq !== calEpoch || isDirty()) return
+    if (!(await syncCalScratch()).saved) return setStatus('草稿还没清除，请稍后再试。', 'error')
     setStatus('已放弃草稿，载入最新内容', 'ok')
   } catch (err) { setStatus(explainError(err), 'error') }
   finally {
@@ -1122,7 +1133,11 @@ async function addMoment(text) {
   const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0')
   const date = selectedDate
   if (await act(() => ask('addMoment', { date, time, text: text.trim(), revision }), '已记下一条闪念') &&
-      $('momentInput').value === text) $('momentInput').value = ''
+      $('momentInput').value === text) {
+    $('momentInput').value = ''
+    fold()
+    void syncCalScratch()
+  }
 }
 
 function deleteMoment(momentId) {
@@ -1268,6 +1283,7 @@ function generateLocalDraftFromFootprint() {
   const draft = lines.join('\n').trim()
   area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + draft : draft
   updateSaveBtn()
+  markCalScratchDirty()
   setStatus('已本地生成草稿（尚未保存，可自行修改）', 'ok')
 }
 
@@ -1418,8 +1434,8 @@ Controls.roam(grid, () => cellButtons, 7, async (step, i) => {
 })
 Controls.roam($('heatmapGrid'), () => heatCells, 7, null, true)
 
-$('dayTitleInput').oninput = updateSaveBtn
-$('journalBody').oninput = updateSaveBtn
+$('dayTitleInput').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
+$('journalBody').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
 $('dayTitleInput').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('journalBody').focus() } }
 $('saveDayBtn').onclick = () => void saveDay({ explicit: true })
 Controls.menu($('moreBtn'), [
@@ -1444,15 +1460,17 @@ function commitTag() {
 }
 $('tagWrap').addEventListener('focusin', fitTags)
 $('tagWrap').addEventListener('focusout', () => setTimeout(fitTags))
-$('tagInput').oninput = updateSaveBtn
+$('tagInput').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
 $('tagInput').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault()
     commitTag()
+    markCalScratchDirty()
   } else if (e.key === 'Backspace' && !$('tagInput').value && draftTags.length && !locked()) {
     draftTags = draftTags.slice(0, -1)
     renderMoodAndTags()
     updateSaveBtn()
+    markCalScratchDirty()
   }
 }
 
@@ -1468,7 +1486,7 @@ const onEnter = (input, run) => {
 const composers = [...document.querySelectorAll('.composer:not(.form)')]
 let pressing = false
 const fold = () => setTimeout(() => {
-  if (!pressing) for (const box of composers) box.classList.toggle('open', box.contains(document.activeElement) || Controls.opensFrom(box) || [...box.querySelectorAll('input')].some(i => i.value))
+  if (!pressing) for (const box of composers) box.classList.toggle('open', box.contains(document.activeElement) || Controls.opensFrom(box) || [...box.querySelectorAll('input')].some(i => i.value) || !!box.querySelector('.chooser.set'))
 })
 for (const box of composers) {
   box.addEventListener('click', e => { if (!e.target.closest('button, input')) box.querySelector('input').focus() })
@@ -1476,14 +1494,36 @@ for (const box of composers) {
 }
 document.addEventListener('pointerdown', () => { pressing = true }, true)
 for (const type of ['pointerup', 'pointercancel', 'contextmenu']) document.addEventListener(type, () => { pressing = false; fold() }, true)
+$('momentInput').addEventListener('input', markCalScratchDirty)
 const submitMoment = () => void addMoment($('momentInput').value)
 $('momentAddBtn').onclick = submitMoment
 onEnter($('momentInput'), submitMoment)
 
 // 两处新建提醒：当天的一条，和总览里带日期的一条
 const setFullDate = Controls.dateField($('fullRemDate'))
+const reminderForms = {}
 function reminderForm(prefix, dateOf) {
-  const title = $(prefix + 'Title'), clock = Controls.timeField($(prefix + 'Time'), $(prefix + 'TimeBtn')), setRepeat = Controls.chooser($(prefix + 'Recur'), RECUR)
+  const title = $(prefix + 'Title'), clock = Controls.timeField($(prefix + 'Time'), $(prefix + 'TimeBtn'))
+  let setRepeat
+  setRepeat = Controls.chooser($(prefix + 'Recur'), RECUR, {
+    onPick: value => { setRepeat(value); fold(); markCalScratchDirty() }
+  })
+  title.addEventListener('input', markCalScratchDirty)
+  $(prefix + 'Time').addEventListener('input', markCalScratchDirty)
+  $(prefix + 'Time').addEventListener('change', markCalScratchDirty)
+  if (prefix === 'fullRem') $('fullRemDate').addEventListener('change', markCalScratchDirty)
+  const read = () => ({
+    title: title.value,
+    date: dateOf(),
+    time: $(prefix + 'Time').value,
+    recurrence: $(prefix + 'Recur').value
+  })
+  const apply = form => {
+    title.value = form.title || ''
+    if (prefix === 'fullRem' && typeof form.date === 'string' && Almanac.parseDateStr(form.date)) setFullDate(form.date)
+    if (typeof form.time === 'string') clock.set(form.time)
+    if (typeof form.recurrence === 'string' && RECUR.some(([v]) => v === form.recurrence)) setRepeat(form.recurrence)
+  }
   const submit = () => {
     const text = title.value, time = clock.read()
     if (!text.trim()) { title.focus(); return }
@@ -1499,11 +1539,14 @@ function reminderForm(prefix, dateOf) {
       title.value = ''
       clock.clear()
       setRepeat('none')
+      fold()
+      void syncCalScratch()
     })
   }
   $(prefix + 'AddBtn').onclick = submit
   onEnter(title, submit)
   onEnter($(prefix + 'Time'), submit)
+  reminderForms[prefix] = { read, apply }
 }
 reminderForm('quickRem', () => selectedDate)
 reminderForm('fullRem', () => $('fullRemDate').value || selectedDate)
@@ -1539,7 +1582,8 @@ window.addEventListener('longe:workspace', ({ detail }) => {
     void selectDate(Almanac.todayStr())
   } else if (typeof detail.calendarUpdated.openDate === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(detail.calendarUpdated.openDate)) {
     const targetDate = detail.calendarUpdated.openDate
-    void busyDone.then(async () => {
+    // D-127, R-103. Starting still restores the unsaved draft and its day; going elsewhere comes after that.
+    void calendarReady.then(() => busyDone).then(async () => {
       await loadState(+targetDate.slice(0, 4), +targetDate.slice(5, 7))
       await visit(targetDate)
     }).catch(() => {})
@@ -1547,7 +1591,7 @@ window.addEventListener('longe:workspace', ({ detail }) => {
 })
 
 async function syncExternalChanges() {
-  if (busy || window.Longe.checking || window.Longe.signal.aborted) return
+  if (calStarting || busy || window.Longe.checking || window.Longe.signal.aborted) return
   void loadFootprint(selectedDate)
   try {
     const res = await ask('state', { year: viewYear, month: viewMonth })
@@ -1564,6 +1608,150 @@ window.Longe.signal.addEventListener('abort', () => {
   for (const el of document.querySelectorAll('button, input, textarea')) el.disabled = true
   setStatus('应用已停止或版本已变化', 'error')
 })
+
+// D-127, R-103. Temporary unsaved draft scratchpad for Calendar (journal + moment + reminder forms).
+let calEpoch = 0, calSavedEpoch = 0, calTimer = 0, calInFlight = null
+const calConflicts = []
+const journalContentKey = c => JSON.stringify([c.title, c.mood, c.tags, c.body])
+
+function buildCalScratch() {
+  const journal = !locked() && isDirty() ? { ...readDraft(), pendingTag: $('tagInput').value } : null
+  const moment = $('momentInput').value
+  const quickRem = reminderForms.quickRem.read(), fullRem = reminderForms.fullRem.read()
+  const hasReminder = r => r.title || r.time || r.recurrence !== 'none'
+  if (!journal && !moment && !hasReminder(quickRem) && !hasReminder(fullRem) && !calConflicts.length) return null
+  return {
+    kind: 'calendar.v1', date: loadedDate || selectedDate,
+    baseKey: journal ? journalContentKey(savedSnapshot) : null,
+    journal, moment,
+    quickRem: hasReminder(quickRem) ? quickRem : null,
+    fullRem: hasReminder(fullRem) ? fullRem : null,
+    // An unresolved journal must survive typing in a different form or on a different day.
+    conflicts: calConflicts
+  }
+}
+
+function markCalScratchDirty() {
+  if (window.Longe.checking || !window.Longe.draft) return
+  calEpoch++
+  window.Longe.draft.setDirty?.(true)
+  clearTimeout(calTimer)
+  if (!window.Longe.signal.aborted) calTimer = setTimeout(flushCalScratchNow, 400)
+}
+
+function syncCalScratch() {
+  markCalScratchDirty()
+  return flushCalScratchNow()
+}
+
+function flushCalScratchNow() {
+  clearTimeout(calTimer)
+  return calInFlight ||= persistCalScratch().finally(() => { calInFlight = null })
+}
+
+async function persistCalScratch() {
+  while (calSavedEpoch !== calEpoch) {
+    const ep = calEpoch, data = buildCalScratch()
+    try {
+      if (window.Longe.signal.aborted) throw new Error('DENIED')
+      if (data) await window.Longe.draft.write(data)
+      else await window.Longe.draft.clear()
+      calSavedEpoch = ep
+    } catch (err) {
+      if (ep === calEpoch) return { saved: false, hasUnsaved: !!data, reason: err?.message || 'UNAVAILABLE' }
+    }
+  }
+  window.Longe.draft?.setDirty?.(false)
+  return { saved: true, hasUnsaved: !!buildCalScratch() }
+}
+
+function applyCalJournalDraft(j) {
+  $('dayTitleInput').value = j.title || ''
+  $('journalBody').value = j.body || ''
+  $('tagInput').value = j.pendingTag || ''
+  draftMood = j.mood || ''
+  draftTags = Array.isArray(j.tags) ? [...j.tags] : []
+  renderMoodAndTags()
+  updateSaveBtn()
+  setStatus('已恢复未保存草稿', 'dirty')
+}
+
+function showCalConflictBanner() {
+  const banner = $('draftConflictBanner'), d = calConflicts[0]
+  banner.replaceChildren()
+  banner.hidden = !d
+  if (!d) return
+  const msg = node('p', d.date + ' 的日志已在别处更新。草稿还在，你可以恢复或复制。')
+  const acts = node('div', null, 'draftConflictActs')
+  const applyBtn = button('恢复到编辑区', 'btn primary', async () => {
+    if (busy || locked() || isDirty()) return setStatus('请先保存或放弃正在编辑的日志。', 'error')
+    // Restoring an earlier date must never replace the day the user has since selected.
+    if (d.date !== selectedDate) await selectDate(d.date)
+    if (calConflicts[0] !== d || busy || locked() || loadedDate !== d.date || isDirty()) return
+    calConflicts.shift()
+    showCalConflictBanner()
+    applyCalJournalDraft(d.journal)
+    markCalScratchDirty()
+  })
+  const copyBtn = button('复制草稿', 'btn', async () => {
+    const text = [d.journal.title, d.journal.body].filter(Boolean).join('\n\n')
+    try { await navigator.clipboard.writeText(text); copyBtn.textContent = '已复制草稿' }
+    catch {
+      const field = banner.querySelector('textarea') || node('textarea')
+      field.readOnly = true
+      field.setAttribute('aria-label', '草稿内容')
+      field.value = text
+      banner.append(field)
+      field.select()
+      setStatus('已选中草稿，请手动复制。')
+    }
+  })
+  const dropBtn = button('放弃草稿', 'btn', async () => {
+    if (calConflicts[0] !== d) return
+    calConflicts.shift()
+    if (!(await syncCalScratch()).saved) {
+      calConflicts.unshift(d)
+      return setStatus('草稿还没清除，请稍后再试。', 'error')
+    }
+    showCalConflictBanner()
+    setStatus('已放弃草稿')
+  })
+  acts.append(applyBtn, copyBtn, dropBtn)
+  banner.replaceChildren(msg, acts)
+  banner.hidden = false
+}
+
+async function restoreCalScratch() {
+  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
+  let saved
+  try { saved = await window.Longe.draft.read() } catch { return }
+  if (!saved?.exists || typeof saved.payload !== 'string' || window.Longe.signal.aborted) return
+  let d
+  try { d = JSON.parse(saved.payload) } catch { return }
+  if (!d || d.kind !== 'calendar.v1') return
+  if (d.date && Almanac.parseDateStr(d.date) && d.date !== selectedDate && (d.journal || d.moment || d.quickRem)) {
+    selectedDate = d.date
+    const y = +d.date.slice(0, 4), m = +d.date.slice(5, 7)
+    if (y !== viewYear || m !== viewMonth) await loadState(y, m)
+    else renderMonthGrid(true)
+    await loadDay(d.date, { discard: true })
+    if (window.Longe.signal.aborted) return
+  }
+  if (typeof d.moment === 'string' && !$('momentInput').value) $('momentInput').value = d.moment
+  for (const prefix of ['quickRem', 'fullRem']) {
+    const form = d[prefix]
+    if (!form || typeof form.title !== 'string' || $(prefix + 'Title').value) continue
+    reminderForms[prefix].apply(form)
+  }
+  fold()
+  if (Array.isArray(d.conflicts)) calConflicts.push(...d.conflicts.filter(c => c?.journal && Almanac.parseDateStr(c.date)))
+  if (d.journal && d.date === loadedDate) {
+    if (d.baseKey && d.baseKey !== journalContentKey(savedSnapshot)) {
+      calConflicts.push({ date: d.date, journal: d.journal })
+    } else applyCalJournalDraft(d.journal)
+  }
+  showCalConflictBanner()
+}
 
 lockEditor()
 setSpan(narrow.matches ? 'week' : 'month', true)
@@ -1584,12 +1772,23 @@ Vibe?.init({
     const area = $('journalBody')
     area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + text : text
     updateSaveBtn()
+    markCalScratchDirty()
     area.focus()
     setStatus('已将 Vibe Coding 痕迹填入当日日志草稿，确认后点击保存。', 'ok')
   }
 })
 placeTabs()
+window.Longe.draft?.onFlush(flushCalScratchNow)
 window.Longe.ready()
-if (!window.Longe.checking) {
-  void refreshAll().catch(err => setStatus(explainError(err), 'error'))
-}
+// Keep input locked until the previous date and its draft have both been read (A-188).
+const formFields = ['momentInput', 'quickRemTitle', 'quickRemTime', 'quickRemTimeBtn', 'quickRemRecur', 'fullRemTitle', 'fullRemDate', 'fullRemTime', 'fullRemTimeBtn', 'fullRemRecur']
+for (const id of formFields) $(id).disabled = true
+const calendarReady = window.Longe.checking ? Promise.resolve() : refreshAll().then(restoreCalScratch)
+  .catch(err => setStatus(explainError(err), 'error'))
+  .finally(() => {
+    calStarting = false
+    if (window.Longe.signal.aborted) return
+    for (const id of formFields) $(id).disabled = false
+    lockEditor()
+    updateSaveBtn()
+  })

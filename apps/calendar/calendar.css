@@ -547,6 +547,11 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .saveNote { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 7px 8px 7px 14px; border-radius: 14px; background: var(--color-danger-subtle); color: var(--color-danger); font-size: var(--text-sm); line-height: var(--leading-tight); animation: settle var(--state) var(--ease); }
 .saveNote span { flex: 1; min-width: 0; text-wrap: balance; }
 .saveNote .btn { min-height: 28px; font-size: var(--text-xs); }
+.draftConflict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 10px var(--inset) 0; padding: 9px 10px 9px 14px; border-radius: 14px; background: var(--color-danger-subtle); color: var(--color-danger); font-size: var(--text-sm); line-height: var(--leading-tight); animation: settle var(--state) var(--ease); }
+.draftConflict p { flex: 1 1 200px; margin: 0; }
+.draftConflictActs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.draftConflict .btn { min-height: 28px; font-size: var(--text-xs); }
+.draftConflict textarea { flex: 1 0 100%; min-height: 72px; padding: 8px 10px; border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-ui); }
 .sheetFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 18px 18px var(--inset); }
 /* 底栏始终一行：放不下时字数先折到第二行被收掉 */
 .saved { display: flex; flex: 1 1 0; flex-wrap: wrap; gap: 0 14px; min-width: min-content; height: calc(var(--text-xs) * var(--leading-ui)); overflow: hidden; color: var(--color-text-muted); font-size: var(--text-xs); line-height: var(--leading-ui); white-space: nowrap; }

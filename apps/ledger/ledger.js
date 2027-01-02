@@ -155,6 +155,7 @@ function saveNow() {
     storeState.running = null
     renderSavedStatus()
     renderBanner()
+    if (subsCtrl?.calState.pendingSync && storeSettled()) void subsCtrl.syncNow({ silent: true })
   })
 }
 
@@ -172,9 +173,6 @@ async function flushSaves() {
       storeState.hasData = true
       storeState.problem = null
       storeState.retry = 0
-      if (subsCtrl?.calState.pendingSync) {
-        void subsCtrl.syncNow({ silent: true })
-      }
     } catch (err) {
       storeState.dirty = true
       storeState.problem = err
@@ -223,8 +221,6 @@ async function restoreBackupDay(day) {
     storeState.dirty = false
     await bootFromWorker()
     if (!storeState.closed) {
-      subsCtrl?.markSyncNeeded()
-      void subsCtrl?.syncNow({ silent: true })
       showToast(`已从 ${day} 每日副本恢复`, `新修订 #${storeState.revision}`)
     }
   } catch (err) {
@@ -243,21 +239,31 @@ function rollMonths() {
   return true
 }
 
+const storeSettled = () => !storeState.closed && !storeState.dirty && !storeState.running && !storeState.problem
+
+/** R-4, R-10. True once the screen shows the revision on disk and nothing waits to be saved. */
+async function freshenFromDisk() {
+  if (!storeSettled()) return false
+  const meta = await askWorker('meta')
+  storeState.copies = meta.copies || []
+  if (!storeSettled()) return false
+  if (meta.revision === storeState.revision) return true
+  const loaded = await readLedgerRemote()
+  // Something was recorded here while the other copy was being read: keep it, and let the save report the conflict.
+  if (!storeSettled()) return false
+  applyLoadedLedger(loaded)
+  return true
+}
+
+let waitingFocus = null
+
 async function refreshOnFocus() {
   if (rollMonths()) refreshAllStats()
-  void subsCtrl?.probeCalendarStatus(true)
-  if (storeState.closed || storeState.dirty || storeState.running || storeState.problem) return
   if (typeof Longe !== 'undefined' && Longe.checking) return
-  try {
-    const meta = await askWorker('meta')
-    storeState.copies = meta.copies || []
-    if (meta.revision !== storeState.revision) {
-      const loaded = await readLedgerRemote()
-      // R-4. Something was recorded here while the other copy was being read: keep it, and let the save report the conflict.
-      if (storeState.dirty || storeState.running || storeState.problem || storeState.closed) return
-      applyLoadedLedger(loaded)
-    }
-  } catch { /* ignore transient focus probe */ }
+  subsCtrl?.markIfDayChanged()
+  let fresh = false
+  try { fresh = await freshenFromDisk() } catch { /* ignore transient focus probe */ }
+  void subsCtrl?.probeCalendarStatus(fresh)
 }
 
 function applyLoadedLedger(loaded) {
@@ -276,9 +282,17 @@ function applyLoadedLedger(loaded) {
   }
   mountCardsForTab(false)
   renderDeckDots()
+  // R-10. What an earlier window could not deliver is on no list. Loading always compares the whole again.
+  subsCtrl?.markSyncNeeded()
   refreshAllStats()
   renderSavedStatus()
   renderBanner()
+  storeState.loaded = true
+  if (waitingFocus !== null) {
+    const id = waitingFocus
+    waitingFocus = null
+    subsCtrl?.focusSubscription(id)
+  }
 }
 
 async function bootFromWorker() {
@@ -304,7 +318,7 @@ async function bootFromWorker() {
     storeState.copies = copies
     const loaded = await readLedgerRemote()
     applyLoadedLedger(loaded)
-    void subsCtrl?.probeCalendarStatus(false)
+    void subsCtrl?.probeCalendarStatus(true)
   } catch (err) {
     storeState.closed = { code: err.code || 'silent', message: reasonText(err) }
     renderSavedStatus()
@@ -1651,12 +1665,15 @@ addEventListener('focus', refreshOnFocus)
 addEventListener('longe:workspace', event => {
   useTheme(event.detail?.preferences?.theme)
   if (event.detail?.ledgerFocus && typeof event.detail.ledgerFocus.openSubscription === 'string') {
-    subsCtrl?.focusSubscription(event.detail.ledgerFocus.openSubscription)
+    // Opened from Calendar: the subscription is there only after the ledger has been read.
+    if (storeState.loaded) subsCtrl?.focusSubscription(event.detail.ledgerFocus.openSubscription)
+    else waitingFocus = event.detail.ledgerFocus.openSubscription
   }
 })
 
 subsCtrl = createSubscriptionsController({
   M, ui, storeState, byId, escHtml, markDirty, nextEntryId, animateAcctBalance, refreshAllStats, showToast, switchTab, noRoom,
+  storeSettled, freshenFromDisk,
 })
 
 renderQuickSeals()
