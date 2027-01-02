@@ -17,6 +17,7 @@ import { createWiring, relayWiring } from './wiring.js'
 import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
+import { createSurfaceCopies } from './kept-ui.js'
 import { agentMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
@@ -1192,7 +1193,19 @@ async function openAgent(agent,text) {
   if (page?.port) await deliverSelection(page,selection)
   else if (page) page.pendingSelection = selection
 }
+// R-104. The board receives only a refresh hint, never the conversation or the copied data.
+function refreshSurfaceBoard(detail) {
+  for (const page of pages) {
+    if (page.expired || !snapshot?.bundled?.some(item=>item.key===page.key) ||
+        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.whiteboard')) continue
+    page.port?.postMessage({surfaceDelivered:detail})
+  }
+}
+const surfaceCopies=createSurfaceCopies({api,node,button,modal,close,notice,report,theme:()=>dark,
+  delivered:detail=>{refreshSurfaceBoard(detail);changes.postMessage({surfaceDelivered:detail})}})
+changes.addEventListener('message',({data})=>{if(data?.surfaceDelivered)refreshSurfaceBoard(data.surfaceDelivered)})
 const deskband = createDeskband({
+  openKept:surfaceCopies.list,
   root:el('layout'), api, node, button, icon, modal, close, report, glyph,
   menu:(trigger,rows,align='end') => commandMenu(trigger,rows,align),
   snapshot:() => snapshot, ended:() => connection.ended, homePage,
@@ -2518,6 +2531,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           const port = event.ports[0]
           port.onmessage = ({data}) => {
             if (data.stopped === true) return stop()
+            if (data.surfaceDelivered) { window.dispatchEvent(new CustomEvent('longe:surface',{detail:data.surfaceDelivered})); return }
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
@@ -2616,6 +2630,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
+        copyGeneratedUi:(action,session,answerSeq,state)=>call('surfaceCopy',{action,session,answerSeq,state}),
         // D-121. Host-trusted Calendar <-> Memory, Footprint, Session & Reminder confirmation bridges.
         calendarFootprint:date=>call('calendarFootprint',{date}),
         calendarSaveToMemory:payload=>call('calendarSaveToMemory',payload),
@@ -3355,6 +3370,14 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           }
           reply({value:true})
         } catch { reply({value:false}) }
+        return
+      }
+      if (operation==='surfaceCopy') {
+        const current=()=>target===homePage() && !target.expired && (target===active || target===companion) &&
+          target.selected===data.text?.session
+        if (!current() || !userActed()) return reply({error:'DENIED'})
+        try { reply({value:await surfaceCopies.copy(data.text,current)}) }
+        catch (error) { reply({error:error.code||'UNAVAILABLE'}) }
         return
       }
       if (operation==='noteCapture') {
@@ -4726,6 +4749,7 @@ async function start() {
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
       present, dismissAuthority, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
+      copyGeneratedUi:surfaceCopies.copy,
       onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
       syncTheme(mode) {

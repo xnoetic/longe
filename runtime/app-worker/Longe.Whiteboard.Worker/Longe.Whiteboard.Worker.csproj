@@ -12,5 +12,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Longe.AppWorker\Longe.AppWorker.csproj" />
+    <!-- R-14. Share the pinned grammar and catalogue. The worker does not reference the Agent runtime. -->
+    <Compile Include="../../workbench/Longe.Agent/GeneratedUi/GeneratedUiBindings.cs" Link="GeneratedUi/GeneratedUiBindings.cs" />
+    <Compile Include="../../workbench/Longe.Agent/GeneratedUi/GeneratedUiExpression.cs" Link="GeneratedUi/GeneratedUiExpression.cs" />
+    <Compile Include="../../workbench/Longe.Agent/GeneratedUi/GeneratedUiValidator.cs" Link="GeneratedUi/GeneratedUiValidator.cs" />
+    <EmbeddedResource Include="../../workbench/Longe.Agent/GeneratedUi/catalog.json" LogicalName="ui/catalog.json" />
   </ItemGroup>
 </Project>

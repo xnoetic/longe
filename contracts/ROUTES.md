@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 210 |
-| 已配 `// route:` 契约注解 | 210 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 213 |
+| 已配 `// route:` 契约注解 | 213 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -137,6 +137,7 @@
 | `POST` | `/api/storage/scan` | Storage (R-26..R-28) | `covered` |
 | `POST` | `/api/storage/sessions/delete` | Storage (R-26..R-28) | `covered` |
 | `GET` | `/api/storage/worktrees/preview` | Storage (R-26..R-28) | `covered` |
+| `POST` | `/api/surfaces` | Desk (D-101) | `covered` |
 | `POST` | `/api/team/connect` | Team (D-104) | `covered` |
 | `POST` | `/api/team/decision` | Team (D-104) | `covered` |
 | `POST` | `/api/team/disconnect` | Team (D-104) | `covered` |
@@ -166,6 +167,7 @@
 | `GET` | `/appworker.js` | Static Asset | `covered` |
 | `GET` | `/authority.css` | Static Asset | `covered` |
 | `GET` | `/authority.js` | Static Asset | `covered` |
+| `GET` | `/baici.generated.js` | Static Asset | `covered` |
 | `GET` | `/brand/day-clouds.svg` | Static Asset | `covered` |
 | `GET` | `/brand/day-far.svg` | Static Asset | `covered` |
 | `GET` | `/brand/day-mid.svg` | Static Asset | `covered` |
@@ -191,6 +193,7 @@
 | `GET` | `/help.css` | Static Asset | `covered` |
 | `GET` | `/help.js` | Static Asset | `covered` |
 | `GET` | `/highlight.js` | Static Asset | `covered` |
+| `GET` | `/kept-ui.js` | Static Asset | `covered` |
 | `GET` | `/landscape.js` | Static Asset | `covered` |
 | `GET` | `/layout-recovery.js` | Static Asset | `covered` |
 | `GET` | `/lesson-core.js` | Static Asset | `covered` |
