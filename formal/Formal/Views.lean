@@ -253,4 +253,131 @@ theorem legacy_close_stops_job_violates_r15 :
     (legacyApplyEvent init (.closeView 1)).job = .stopping := by
   exact ⟨rfl, rfl⟩
 
+/-!
+Host S-11 & Workbench S-32 (D-72, D-77): Layout recovery, terminal reconnect bounds,
+display clamping, and last-window leave rules.
+-/
+
+inductive LayoutEntryKind where
+  | known | unknown | forbiddenField
+  deriving DecidableEq
+
+inductive AppStatus where
+  | active | absent | disabled | removed | repair
+  deriving DecidableEq
+
+inductive WorkspaceStatus where
+  | valid | missing | revoked
+  deriving DecidableEq
+
+inductive RestoreOutcome where
+  | restore | skipUnknown | dropForbidden | dropToManagement | fallbackFocus
+  deriving DecidableEq
+
+/-- D-72 point 2: volatile/secret fields are dropped, unknown entries are skipped,
+inactive apps return to management without borrowing old authorization, and invalid
+workspaces or vanished focus targets fall back safely. -/
+def restoreLayout (entry : LayoutEntryKind) (app : AppStatus) (ws : WorkspaceStatus)
+    (focusLive : Bool) : RestoreOutcome :=
+  match entry, app, ws, focusLive with
+  | .forbiddenField, _, _, _ => .dropForbidden
+  | .unknown, _, _, _ => .skipUnknown
+  | .known, .active, .valid, true => .restore
+  | .known, .active, _, _ => .fallbackFocus
+  | .known, _, _, _ => .dropToManagement
+
+theorem forbidden_layout_always_dropped (app : AppStatus) (ws : WorkspaceStatus) (fl : Bool) :
+    restoreLayout .forbiddenField app ws fl = .dropForbidden := by
+  rfl
+
+theorem unknown_layout_skipped (app : AppStatus) (ws : WorkspaceStatus) (fl : Bool) :
+    restoreLayout .unknown app ws fl = .skipUnknown := by
+  rfl
+
+theorem restore_requires_active_valid_focus (e : LayoutEntryKind) (a : AppStatus)
+    (ws : WorkspaceStatus) (fl : Bool)
+    (h : restoreLayout e a ws fl = .restore) :
+    e = .known ∧ a = .active ∧ ws = .valid ∧ fl = true := by
+  cases e <;> cases a <;> cases ws <;> cases fl <;> simp_all [restoreLayout]
+
+theorem non_active_app_drops_to_management (a : AppStatus) (ws : WorkspaceStatus) (fl : Bool)
+    (h : a ≠ .active) :
+    restoreLayout .known a ws fl = .dropToManagement := by
+  cases a <;> cases ws <;> cases fl <;> simp_all [restoreLayout]
+
+theorem missing_ws_or_focus_falls_back (ws : WorkspaceStatus) (fl : Bool)
+    (h : ws ≠ .valid ∨ fl = false) :
+    restoreLayout .known .active ws fl = .fallbackFocus := by
+  cases ws <;> cases fl <;> simp_all [restoreLayout]
+
+inductive TerminalState where
+  | none | running | exited
+  deriving DecidableEq
+
+inductive TerminalRestore where
+  | hidden | allowNew | reconnect | showExited
+  deriving DecidableEq
+
+/-- S-11 / R-23: unauthorized views expose no runnable terminal; live instances reconnect
+only to themselves; exited terminals show ended without replaying commands. -/
+def restoreTerminal (authorized : Bool) (state : TerminalState) : TerminalRestore :=
+  match authorized, state with
+  | false, _ => .hidden
+  | true, .none => .allowNew
+  | true, .running => .reconnect
+  | true, .exited => .showExited
+
+theorem unauthorized_terminal_always_hidden (st : TerminalState) :
+    restoreTerminal false st = .hidden := by
+  rfl
+
+theorem exited_terminal_never_reconnects_or_spawns (auth : Bool) :
+    restoreTerminal auth .exited ≠ .reconnect ∧ restoreTerminal auth .exited ≠ .allowNew := by
+  cases auth <;> decide
+
+inductive LeaveTrigger where
+  | closeView | closeLastWindow | pressEsc | reopen
+  deriving DecidableEq
+
+inductive LeaveEffect where
+  | unsubscribeOnly | listAndAllowDirectLeave | noSideEffect
+  deriving DecidableEq
+
+/-- D-77 / R-17: closing the last window lists running/pending items and allows direct leave
+without forcing keep/stop. No leave/Esc/reopen trigger stops, approves, retries, or charges. -/
+def leaveEffect : LeaveTrigger → LeaveEffect
+  | .closeView => .unsubscribeOnly
+  | .closeLastWindow => .listAndAllowDirectLeave
+  | .pressEsc => .noSideEffect
+  | .reopen => .noSideEffect
+
+def leaveTriggersSideEffect (t : LeaveTrigger) : SystemState → SystemState :=
+  fun s =>
+    match leaveEffect t with
+    | .unsubscribeOnly => s
+    | .listAndAllowDirectLeave => s
+    | .noSideEffect => s
+
+theorem last_window_allows_direct_leave :
+    leaveEffect .closeLastWindow = .listAndAllowDirectLeave := by
+  rfl
+
+theorem leave_never_stops_approves_or_retries (t : LeaveTrigger) (s : SystemState) :
+    (leaveTriggersSideEffect t s).job = s.job ∧
+    (leaveTriggersSideEffect t s).counts = s.counts := by
+  cases t <;> simp [leaveTriggersSideEffect, leaveEffect]
+
+/-- S-11: single-axis display clamping when monitors shrink or an external screen is detached. -/
+def clampSpan (pos size displayStart displaySize : Nat) : Nat × Nat :=
+  let s := min size displaySize
+  let maxPos := displayStart + (displaySize - s)
+  let p := min (max pos displayStart) maxPos
+  (p, s)
+
+theorem clampSpan_within_display (pos size dStart dSize : Nat) :
+    let r := clampSpan pos size dStart dSize
+    dStart ≤ r.1 ∧ r.1 + r.2 ≤ dStart + dSize := by
+  dsimp [clampSpan]
+  omega
+
 end Formal.Views

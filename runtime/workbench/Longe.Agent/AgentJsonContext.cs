@@ -192,6 +192,7 @@ internal sealed record HandoffPreviewView(
     SeatPreviewView[] Seats, HistoryItem[] History, long[]? Kept, SourceStamp[] Sources);
 internal sealed record RouteResultView(long Seq, string Revision, CapabilityStamp Snapshot);
 internal sealed record CriteriaCountsView(int Total, int Command, int ColdReview, int Manual);
+internal sealed record ReviewUsageHint(int Count, long Input, long Output);
 internal sealed record ReviewView(
     string Kind, string Decision, string Text, DateTimeOffset Until, string Model,
     LiupeiCovenantView? Card = null, SourceStamp[]? Sources = null,
@@ -206,7 +207,8 @@ internal sealed record ReviewView(
     PlanDiffSummary? Diff = null, CriteriaCountsView? CriteriaCounts = null,
     InstructionHealthView? Instructions = null,
     string? Original = null, string? Proposed = null, int? Bytes = null, DocumentFact? Fact = null,
-    AuthorizationProvenance? Provenance = null);
+    AuthorizationProvenance? Provenance = null,
+    string? Workspace = null, string? Project = null, ReviewUsageHint? UsageHint = null);
 internal sealed record DecideResultView(
     long Seq, JobState? Phase, DocumentFact? Document, bool Replayed,
     AuthorizationProvenance? Provenance, string? ExecutionRequestId = null,

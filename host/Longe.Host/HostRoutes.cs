@@ -29,6 +29,7 @@ internal static class HostRoutes
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
+        WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
         UsageRoutes.Map(app, center);
         WiringRoutes.Map(app, access, center);
         AppWorkerRoutes.Map(app, center);
