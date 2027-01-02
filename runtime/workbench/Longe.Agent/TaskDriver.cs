@@ -102,7 +102,8 @@ public sealed partial class AgentDesk
         RenderedReferencesBlock? referencesBlock=null,
         Longe.Agent.Core.AgentGuardSettings? guardSettings=null,
         bool calendarReminderToolEnabled=false,
-        bool calendarJournalToolEnabled=false)
+        bool calendarJournalToolEnabled=false,
+        ExternalResourceProvider[]? bundledReadApps=null)
     {
         internal Conversation Session { get; private set; }=s;
 
@@ -138,6 +139,7 @@ public sealed partial class AgentDesk
         internal readonly ExternalToolCapability? BoundTypesetResource=snapshot.ExternalTools?.FirstOrDefault(t=>t.ToolId==ManuscriptTypesetTool.ToolName);
         internal readonly ExternalToolCapability[]? BoundResources=snapshot.ExternalTools is { Length:>0 } ext ? ext : null;
         internal bool ResourceConsumed;
+        internal long? ResourceReadRevision;
         internal bool ResourceStoppedNotified;
         internal string? ActiveResourceTurnGrantId;
         internal int TurnTypesetCount;
@@ -177,8 +179,10 @@ public sealed partial class AgentDesk
         internal readonly string Executor=executor;
         internal readonly LiupeiOptions? MethodOptions=methodOptions;
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
-        internal readonly bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
-        internal readonly bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
+        internal bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
+        internal bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
+        internal ExternalResourceProvider[] BundledReadApps=bundledReadApps ?? [];
+        internal readonly Dictionary<ExternalResourceProvider, AppReadBinding> AppReads = new();
         internal LibraryLink? SkillLink { get; init; }
         internal readonly Dictionary<(string Source,string Id),(string Digest,long Revision)> SkillReferences=new();
         internal bool HasSkillData;
@@ -276,7 +280,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,OffersUi && Correction==null,LeadMode);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,BundledReadApps,OffersUi && Correction==null,LeadMode);
             if (Correction!=null) baseText+="\n这一步只允许单独调用 draw_ui 修正上一次的界面，或直接用文字作答。";
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
@@ -297,7 +301,7 @@ public sealed partial class AgentDesk
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,OffersUi,LeadMode),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,BundledReadApps,OffersUi,LeadMode),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources));
 
         // R-40. Only the tools of the move the program allows this round.
@@ -682,6 +686,7 @@ public sealed partial class AgentDesk
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceWritePolicy.ToolName or ManuscriptTypesetTool.ToolName ||
                     LiupeiGateText.Known(c.Name) ||
                     ResourceGrantPolicy.IsReadTool(c.Name) ||
+                    BundledAppTools.Known(c.Name) ||
                     Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name) ||
                     CalendarTools.Known(c.Name) || LocalSkillTools.Known(c.Name) || LeadTools.Known(c.Name)))
                 {
@@ -1180,10 +1185,11 @@ public sealed partial class AgentDesk
         job.Executor=="longe" && job.Case==null && job.Stage!=Stage.Propose &&
         job.Model.Profile.Dialogue && turn is {Tools.Length:>0};
 
-    private RuntimeCapabilitySnapshot RefreshSnapshot(Job job)=>
+    // #63 / R-67. Admission and model handovers must agree with the actual tool catalogue in BuildTurn.
+    private RuntimeCapabilitySnapshot RefreshSnapshot(Job job) =>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
-            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent,job.Session,job.LeadMode);
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent,job.BundledReadApps,job.Session,job.LeadMode);
 
     private bool ApplyHandover(Job job)
     {
@@ -1192,6 +1198,7 @@ public sealed partial class AgentDesk
         for (var i=0;i<job.Messages.Count;i++)
             if (job.Messages[i].PrivateReasoning!=null)
                 job.Messages[i]=job.Messages[i] with {PrivateReasoning=null};
+        NarrowBundledReadProviders(job);
         job.Snapshot=RefreshSnapshot(job);
         log.Append(job.Session,new Note("retry",handover,job.Id,Code:"SOURCE_SWITCH",Generation:binding.Generation));
         return true;
@@ -1473,7 +1480,7 @@ public sealed partial class AgentDesk
                         ApplyHandover(job);
                         CheckResourceDelivery(job, allowStopped: job.ResourceStoppedNotified);
                         if (job.Web!=null) CheckWebConfiguration();
-                        if (job.Project!=null || job.BoundResource!=null || job.Web!=null)
+                        if (NarrowBundledReadProviders(job) || job.Project!=null || job.BoundResource!=null || job.Web!=null)
                         {
                             // D-45. Refresh the tool catalog digest when live access mode switches between Plan and writable modes.
                             var refreshed=RefreshSnapshot(job);
@@ -1854,6 +1861,7 @@ public sealed partial class AgentDesk
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
         var gateCalls=job.Gate==null ? [] : all.Where(c=>LiupeiGateText.Known(c.Call.Name)).ToArray();
         var externalCalls=all.Where(c=>ResourceGrantPolicy.IsReadTool(c.Call.Name)).ToArray();
+        var bundledCalls=all.Where(c=>BundledAppTools.Known(c.Call.Name)).ToArray();
         var externalWriteCalls=all.Where(c=>c.Call.Name==ResourceWritePolicy.ToolName).ToArray();
         var typesetCalls=all.Where(c=>c.Call.Name==ManuscriptTypesetTool.ToolName).ToArray();
         var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
@@ -1879,6 +1887,19 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("tool",label,job.Id,
                     Step:ext.Key,Code:ext.Call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(ext.Key);
+            }
+            foreach (var bc in bundledCalls)
+            {
+                var label = bc.Call.Name switch
+                {
+                    BundledAppTools.ListContainersTool => "查看随附应用清单",
+                    BundledAppTools.SearchContainerTool => "搜索随附应用内容",
+                    BundledAppTools.ReadItemTool => "分段读取随附应用条目",
+                    _ => "读取随附应用内容"
+                };
+                log.Append(job.Session,new Note("tool",label,job.Id,
+                    Step:bc.Key,Code:bc.Call.Name,Generation:binding.Generation));
+                job.PendingTools.Add(bc.Key);
             }
             foreach (var extW in externalWriteCalls)
             {
@@ -1965,7 +1986,33 @@ public sealed partial class AgentDesk
                 log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:key,Generation:binding.Generation));
             }
         }
-        if (externalCalls.Length>0 || externalWriteCalls.Length>0 || typesetCalls.Length>0 || calls.Length>0 || all.Any(c=>ProjectTools.Known(c.Call.Name))) job.TurnHadExternalOrToolOutput=true;
+        if (externalCalls.Length>0 || bundledCalls.Length>0 || externalWriteCalls.Length>0 || typesetCalls.Length>0 || calls.Length>0 || all.Any(c=>ProjectTools.Known(c.Call.Name))) job.TurnHadExternalOrToolOutput=true;
+        // D-130 / Workbench R-67. Execute default bundled-app read-only tools with strict sensitivity & mode checks.
+        foreach (var bc in bundledCalls)
+        {
+            StartSequential(bc.Key);
+            var (output,stamps,failed,watermark)=await ExecuteBundledAppToolAsync(job,bc.Call,job.Cancel.Token).ConfigureAwait(false);
+            lock (sync)
+            {
+                var alive=!closed && job.Session.Task==job.Id && !job.Session.ReadOnly &&
+                    active.TryGetValue(job.Session.Id,out var cur) && ReferenceEquals(cur,job) &&
+                    job.Session.Phase==JobState.Running;
+                if (alive && job.PendingTools.Contains(bc.Key))
+                {
+                    var raised = !failed && watermark is { } w && w > job.Session.WatermarkLevel ? w : (Longe.Agent.Core.Ports.SensitivityLevel?)null;
+                    var raisedRef = !failed && watermark is { } wr && wr > job.Session.ReferenceWatermark ? wr : (Longe.Agent.Core.Ports.SensitivityLevel?)null;
+                    log.Append(job.Session,new Note("toolResult",
+                        failed ? "随附应用读取未通过" : "已读取 "+(stamps.Length>0 ? stamps[0].Name : "随附应用资料"),
+                        job.Id,Sources:stamps.Length>0 ? stamps : null,Step:bc.Key,
+                        Code:failed ? "TOOL_FAILED" : null,Generation:binding.Generation,
+                        Watermark:raised,ReferenceWatermark:raisedRef));
+                    job.PendingTools.Remove(bc.Key);
+                    job.Messages.Add(new("tool",output,Correlation:bc.Call.Id));
+                    repeatedHit??=job.RepeatedCalls.Observe(bc.Key,bc.Call.Name,bc.Call.Arguments,!failed,null,output);
+                    if (!failed) job.ReceivedEvidence=true;
+                }
+            }
+        }
         // M6 #136, M15 #336. Execute single-resource read/search/ranged-read tool calls with strict pre- & post-await checks.
         foreach (var ext in externalCalls)
         {

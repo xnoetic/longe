@@ -1376,14 +1376,14 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     confirmBtn.disabled=true
     function renderContainers(){
       containerArea.textContent=''
-      containerArea.append(node('h3','选择一本笔记，只读一次'))
+      containerArea.append(node('h3','选择一份资料，只读一次'))
       if(loadError){
         containerArea.append(node('p',loadError,'ownerWarning'))
         confirmBtn.disabled=true
         return
       }
       if(!containers.length){
-        containerArea.append(node('p','该应用中目前没有已保存的容器或笔记本。未保存草稿不会出现在此处。','ownerNote'))
+        containerArea.append(node('p','该应用中目前没有已保存的容器、白板或笔记本。未保存草稿不会出现在此处。','ownerNote'))
         confirmBtn.disabled=true
         return
       }

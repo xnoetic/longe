@@ -336,7 +336,8 @@ def formal():
                                 ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 2836)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
@@ -354,11 +355,11 @@ def formal():
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
-    # M6 #136, D-105, M15 #336. External read-only resource grant (including search & code-point range) decision core.
+    # R-54 and R-67. The original 1,240 grant cases plus 1,352 bundled-read cases (D-130).
     resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
     resource_grant_cases = json.loads(resource_grant)["vectors"]
     resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(resource_grant_cases) != 1240 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+    if len(resource_grant_cases) != 2592 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
         raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
@@ -374,7 +375,8 @@ def formal():
                                 ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -431,7 +433,8 @@ def formal():
                                 ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -678,6 +681,15 @@ def browser():
     if len(list(ET.parse(output("whiteboard.xml")).iter("testcase"))) < 33:
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
+        output(image + ".png")
+    # D-130 / Host R-98 / Workbench R-67. Agent 权限 flow-ribbon UI & Whiteboard local-only lock.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "agent-access.xml"),"tests/browser/agent-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","agent-access.xml"])
+    if len(list(ET.parse(output("agent-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-130 Agent 权限 browser check")
+    for image in ("agent-access-light", "agent-access-dark"):
         output(image + ".png")
     # semantics/host F-28 (D-140, R-111, S-117..S-118). 3-open prompt, read-only exclusion,
     # mechanical packaging with stripped buttons, install confirmation and restart persistence.
