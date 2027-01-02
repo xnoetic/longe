@@ -167,6 +167,7 @@ export function createDeskband(ctx) {
     const names = line.querySelector('.deskNames'), left = names?.querySelector('.deskLeft')
     if (!names) return
     left?.remove()
+    names.classList.remove('tight')
     const count = names.querySelector(':scope>.deskTally')
     if (count) for (const el of count.children) { el.hidden = false;if (el.dataset.full) el.textContent = el.dataset.full }
     const all = [...names.querySelectorAll('.deskAgent:not(.lead),.deskName')], gap = names.querySelector('.deskGap')
@@ -189,6 +190,8 @@ export function createDeskband(ctx) {
       if (asks && works) works.hidden = true
       for (const el of count.children) if (el.dataset.short) el.textContent = el.dataset.short
     }
+    // 还放不下，就让管案头的名字末尾省略。
+    names.classList.toggle('tight',names.scrollWidth > names.clientWidth)
   }
   // 已经在主区或辅助栏里的，在案头上标出来。
   function shown(b,holder,app) {
