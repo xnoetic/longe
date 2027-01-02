@@ -74,9 +74,11 @@ public sealed partial class AgentDesk
         var request=input.Input<ProviderAction>();
         var before=providers.Reach();
         var groupsBefore=request.Route is {Length:>0} r ? providers.GroupsUsing(r).ToHashSet() : [];
+        var prior=request is {Action:"save",Route:{ } saved} ? providers.ChatConnection(saved) : null;
         var result=providers.Update(input);
         if (request.Route is {Length:>0} route &&
-            (request.Action is "save" or "remove" or "key" or "clearKey" ||
+            (request.Action=="save" && prior!=providers.ChatConnection(route) ||
+                request.Action is "remove" or "key" or "clearKey" ||
                 request.Action=="suspend" && request.Enabled!=true))
         {
             var reason=request.Action is "key" or "clearKey" ? "CREDENTIAL_CHANGED" : "REVOKED";
@@ -206,7 +208,10 @@ public sealed partial class AgentDesk
         if (input.External && !Adapter(s.Model).Profile.External) throw new DeskError("DENIED");
         log.Append(s,new Note("grant","已选择材料",Workspace:grant.Workspace,Model:s.Model,
             Project:Path.GetFileName(selected.Root),Links:s.Tutorial ? null : ProjectLinks(selected),
-            Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision));
+            Sources:grant.Materials.Select(m=>m.Source).ToArray(),Step:grant.Revision,
+            // S-12. Mirror ApplyGrant's handoff boundary; never persist file permissions.
+            References:grant.External && view.Grant.Materials.Length==0 ? view.Handoff : null,
+            ChatReceipt:grant.External ? providers?.ChatReceipt(s.Id,Adapter(s.Model),create:true) : null));
         CancelConsolidation(s.Id);
         view.ApplyGrant(grant,s.Seq,clearHandoffIfHadMaterials:true);
         if (s.Tutorial) RememberTutorialWorkspace(s.Workspace,selected.Root);
@@ -325,7 +330,7 @@ public sealed partial class AgentDesk
         if (input.SetReasoningEffort && input.Model==s.Model && view.Grant.External && model.Profile.External)
         {
             // Only the level changes: same destination, so the files and history already confirmed stay.
-            log.Append(s,new Note("route","已调整推理强度",Model:input.Model,References:view.Handoff,Effort:effort));
+            log.Append(s,new Note("route","已调整推理强度",Model:input.Model,Effort:effort,EffortOnly:true));
             if (model is RouteModel or GroupModel) providers?.Remember(input.Model,input.ReasoningEffort);
             return new SeqRevisionView(s.Seq,view.Grant.Revision);
         }
@@ -355,7 +360,8 @@ public sealed partial class AgentDesk
             if (!Fits(trial,trial.NextTurn())) throw new DeskError("CAPACITY");
         }
         log.Append(s,new Note("route","已选用「"+model.Profile.Label+"」",Model:input.Model,References:references,Effort:effort,
-            Generation:binding.Generation,Capability:snapshot.ToStamp()));
+            Generation:binding.Generation,Capability:snapshot.ToStamp(),
+            ChatReceipt:input.External ? providers?.ChatReceipt(s.Id,model,create:true) : null));
         // DSH selectModel: a confirmed provider model becomes the default offered to the next session.
         if (model is RouteModel or GroupModel)
         {
