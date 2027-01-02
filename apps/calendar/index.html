@@ -74,6 +74,7 @@
           <span id="memLinksBar" class="memLinks"></span>
           <button type="button" id="sensitivityBtn" class="lock" aria-pressed="false"></button>
         </div>
+        <div id="draftConflictBanner" class="draftConflict" role="status" hidden></div>
 
         <div class="metaStrip">
           <button type="button" id="moodBtn" class="chooser mood" aria-label="这一天的状态"><i class="bead log"></i><span data-label></span></button>
@@ -89,12 +90,12 @@
             <div id="saveNote" class="saveNote" role="alert" hidden>
               <svg class="i" data-i="warn"></svg>
               <span id="saveNoteText"></span>
-              <button type="button" id="discardDraftBtn" class="btn">放弃草稿</button>
             </div>
             <footer class="sheetFoot">
               <p class="saved num"><span id="journalSavedMeta"></span><span id="journalChars">0 字</span></p>
               <div class="footActs">
                 <button type="button" id="moreBtn" class="tool" aria-label="草稿、提炼与记忆" data-tip="草稿、提炼与记忆"><svg class="i" data-i="more"></svg></button>
+                <button type="button" id="discardDraftBtn" class="btn quiet" hidden>放弃草稿</button>
                 <button type="button" id="saveDayBtn" class="btn primary" aria-keyshortcuts="Meta+S Control+S" disabled>保存</button>
               </div>
             </footer>

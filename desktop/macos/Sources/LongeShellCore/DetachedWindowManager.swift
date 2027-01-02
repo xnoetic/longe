@@ -77,6 +77,63 @@ public final class DetachedLayoutStore: @unchecked Sendable {
     }
 }
 
+// D-127 / A-190. Start all windows together. A hung WebKit page cannot hold up
+// shutdown or erase an explicit failure from another page that did reply.
+@MainActor
+enum DraftFlush {
+    typealias Check = @MainActor () async -> Bool
+
+    static func windows(_ views: [WKWebView], powerOff: Bool = false) async -> Bool {
+        let checks: [Check] = views.map { view in
+            { @MainActor in
+                let result = try? await view.callAsyncJavaScript(
+                    "return typeof window.__longeFlushDrafts !== 'function' || await window.__longeFlushDrafts();",
+                    contentWorld: .page
+                )
+                // Only an explicit false means the page has unpersisted input.
+                return (result as? Bool) ?? true
+            }
+        }
+        return await collect(checks, timeout: powerOff ? .milliseconds(350) : .seconds(2))
+    }
+
+    static func collect(_ checks: [Check], timeout: Duration) async -> Bool {
+        guard !checks.isEmpty else { return true }
+        return await withCheckedContinuation { continuation in
+            var remaining = checks.count
+            var allSaved = true
+            let deadline = Task { @MainActor in
+                do { try await Task.sleep(for: timeout) } catch { return }
+                guard remaining > 0 else { return }
+                remaining = 0
+                continuation.resume(returning: allSaved)
+            }
+            for check in checks {
+                Task { @MainActor in
+                    let saved = await check()
+                    guard remaining > 0 else { return }
+                    if !saved { allSaved = false }
+                    remaining -= 1
+                    if remaining == 0 {
+                        deadline.cancel()
+                        continuation.resume(returning: allSaved)
+                    }
+                }
+            }
+        }
+    }
+
+    static func confirmDiscard(quitting: Bool) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "有未保存的内容"
+        alert.informativeText = "刚输入的内容未能存盘。请先留下复制，或放弃这段内容。"
+        alert.addButton(withTitle: "留下")
+        alert.addButton(withTitle: quitting ? "仍要退出" : "仍要关闭")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}
+
 /// Manages native NSWindow instances created for S-10 detached views (`window.open('/apps?view=<id>#ticket=...')`).
 /// Fixes the WKWebView limitation where closing via red button / Cmd+W skips `pagehide`:
 /// notifies Host directly over the control pipe (`view.close`) idempotently.
@@ -88,6 +145,7 @@ public final class DetachedWindowManager: NSObject, NSWindowDelegate {
         let window: NSWindow
         let webView: WKWebView
         var notified = false
+        var closing = false
         var titleObservation: NSKeyValueObservation?
 
         init(viewId: String, appKey: String, window: NSWindow, webView: WKWebView) {
@@ -113,6 +171,7 @@ public final class DetachedWindowManager: NSObject, NSWindowDelegate {
 
     /// Every detached page holds a session of its own, so renewal has to reach each of them.
     var openWebViews: [WKWebView] { entriesByViewId.values.map(\.webView) }
+    var quitting = false
     public var openCount: Int { entriesByViewId.count }
     public var openViewIds: [String] { Array(entriesByViewId.keys).sorted() }
 
@@ -187,6 +246,23 @@ public final class DetachedWindowManager: NSObject, NSWindowDelegate {
         notifyOnce(entry, reason: "window_self_closed")
         detach(entry)
         entry.window.close()
+    }
+
+    /// A-190. Red button / Cmd+W can skip pagehide, so defer closing until the page replies.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let key = ObjectIdentifier(sender)
+        guard let entry = entriesByWindow[key] else { return true }
+        guard !quitting, !entry.closing else { return false }
+        entry.closing = true
+        Task { @MainActor in
+            let saved = await DraftFlush.windows([entry.webView])
+            defer { entry.closing = false }
+            guard !quitting, entriesByWindow[key] === entry else { return }
+            if saved || DraftFlush.confirmDiscard(quitting: false) {
+                sender.close() // Direct close avoids re-entering windowShouldClose.
+            }
+        }
+        return false
     }
 
     /// Called from NSWindowDelegate `windowWillClose(_:)` on red button / Cmd+W.

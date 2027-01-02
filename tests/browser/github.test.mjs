@@ -579,6 +579,79 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   await ghCard.locator('.spAccountHead .spPill.ok', { hasText: '已登录' }).waitFor({ timeout: 20000 })
   await ghRow.locator('.spPill.ok', { hasText: '已授权' }).waitFor({ timeout: 20000 })
   await ghCard.locator('.spAccountMeta', { hasText: '@e2e-octocat' }).waitFor()
+
+  // Verify the redesigned borrowing-existing-login consent modal:
+  // revoke app consent (master stays signed in), open consent modal, assert calm porcelain layout,
+  // zero warning-box sandwiching, zero bottom footnote clipping, and clean light/dark/narrow geometry.
+  await ghRow.locator('button[data-account-revoke="ai.longe.github:github"]').click()
+  await ghRow.locator('.spPill', { hasText: '未授权' }).waitFor({ timeout: 10000 })
+  await ghRow.locator('button[data-account-connect="ai.longe.github:github"]').click()
+  await modal.waitFor()
+  const consentCheck = await page.evaluate(() => {
+    const dlg = document.querySelector('#modal')
+    const body = document.querySelector('#modal #body')
+    const root = document.querySelector('#modal .spConsentModal')
+    const borrow = document.querySelector('#modal .spConsentAccount.isBorrow')
+    const facts = [...document.querySelectorAll('#modal .spConsentFact')].map(el => el.getBoundingClientRect())
+    const foot = document.querySelector('#modal .spConsentFootnote')
+    const actions = document.querySelector('#modal #actions')
+    const dlgRect = dlg.getBoundingClientRect()
+    const bodyRect = body.getBoundingClientRect()
+    const footRect = foot ? foot.getBoundingClientRect() : null
+    const actionsRect = actions.getBoundingClientRect()
+    return {
+      hasRoot: !!root,
+      hasBorrow: !!borrow,
+      yellowAlerts: dlg.querySelectorAll('.flagNote, .note').length,
+      text: dlg.innerText,
+      dlgWidth: dlgRect.width,
+      dlgHeight: dlgRect.height,
+      viewportHeight: window.innerHeight,
+      bodyOverflowY: body.scrollHeight - body.clientHeight,
+      bodyOverflowX: body.scrollWidth - body.clientWidth,
+      twoColFacts: facts.length === 4 && Math.abs(facts[0].top - facts[1].top) <= 2 && facts[1].left > facts[0].right - 2,
+      footnoteFullyVisible: !!(footRect && footRect.bottom <= bodyRect.bottom + 1 && footRect.bottom <= actionsRect.top + 1)
+    }
+  })
+  assert.equal(consentCheck.hasRoot, true, 'Consent modal must render .spConsentModal')
+  assert.equal(consentCheck.hasBorrow, true, 'Borrowing consent modal must render .spConsentAccount.isBorrow')
+  assert.equal(consentCheck.yellowAlerts, 0, 'Consent modal must not stack amber .flagNote/.note alert boxes')
+  assert.ok(consentCheck.text.includes('将使用已登录的账户'), 'Must disclose borrowing existing login')
+  assert.ok(consentCheck.text.includes('@e2e-octocat'), 'Must display active account identity')
+  assert.ok(consentCheck.dlgWidth >= 520, `Expected wide porcelain modal (>=520px), got ${consentCheck.dlgWidth}`)
+  assert.equal(consentCheck.twoColFacts, true, 'Connection target facts must align in a 2x2 grid at desktop width')
+  assert.ok(consentCheck.bodyOverflowX <= 1, `Consent modal must have zero horizontal overflow, got ${consentCheck.bodyOverflowX}`)
+  assert.ok(consentCheck.bodyOverflowY <= 2, `Consent modal must fit desktop viewport without clipping/scroll, got overflowY=${consentCheck.bodyOverflowY}`)
+  assert.equal(consentCheck.footnoteFullyVisible, true, 'Scopes footnote must be fully visible and never clipped at bottom')
+  await page.screenshot({ path: join(report, 'github-consent-modal-light.png') })
+
+  await page.evaluate(() => document.getElementById('layout')?.classList.add('dark'))
+  await page.waitForTimeout(220)
+  await page.screenshot({ path: join(report, 'github-consent-modal-dark.png') })
+  await page.evaluate(() => document.getElementById('layout')?.classList.remove('dark'))
+  await page.waitForTimeout(220)
+
+  const origViewport = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(100)
+  const narrowConsent = await page.evaluate(() => {
+    const body = document.querySelector('#modal #body')
+    const facts = [...document.querySelectorAll('#modal .spConsentFact')].map(el => el.getBoundingClientRect())
+    return {
+      overflowX: body.scrollWidth - body.clientWidth,
+      singleColFacts: facts.length === 4 && facts[1].top >= facts[0].bottom - 1
+    }
+  })
+  assert.ok(narrowConsent.overflowX <= 1, `Narrow consent modal must have zero horizontal overflow, got ${narrowConsent.overflowX}`)
+  assert.equal(narrowConsent.singleColFacts, true, 'Connection target facts must stack into 1 column at 390px')
+  await page.screenshot({ path: join(report, 'github-consent-modal-narrow.png') })
+  if (origViewport) await page.setViewportSize(origViewport)
+
+  await modal.locator('#confirmAccountConsent').click()
+  await modal.waitFor({ state: 'hidden' })
+  await ghRow.locator('.spPill.ok', { hasText: '已授权' }).waitFor({ timeout: 10000 })
+  assert.equal(existsSync(ticket), false, 'Re-confirming already signed-in GitHub account must not launch OS browser')
+
   await page.keyboard.press('Escape')
   await page.locator('#settingsPage').waitFor({ state: 'hidden' })
 

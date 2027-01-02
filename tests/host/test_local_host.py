@@ -193,7 +193,7 @@ class LocalHost(unittest.TestCase):
         self.root = self.home.parent / "首次构建 Longe"
         self.root.mkdir()
         # R-13. The three reviewed SKILL.md files are build inputs embedded in Longe.Agent.
-        for item in ("build", "tools/lg", "contracts", "host", "web", "runtime/cordis", "runtime/workbench",
+        for item in ("build", "tools/lg", "tools/longe", "contracts", "host", "web", "runtime/cordis", "runtime/workbench",
                      ".agents/skills", "apps", "tests/applications", "vendor/suban"):
             shutil.copytree(ROOT / item, self.root / item,
                             ignore=shutil.ignore_patterns("bin", "obj", "node_modules", "__pycache__", ".lake"))

@@ -93,7 +93,7 @@ function showBoard({ quiet }) {
   // 菜单、连线工具和两边的面板都记着原来的对象，接着用就改到已经不在白板上的那一份去了。
   if (!quiet || !popped?.node.matches('.boardsPop')) closePop(!!quiet)
   if (!quiet || tool === 'link') useTool('select')
-  if (!quiet) { picked.clear(); drafts.clear(); deciding = '' }
+  if (!quiet) { picked.clear(); deciding = '' }
   byId('closed').hidden = true
   stage.classList.toggle('shut', !!app.closed)
   drawNow()

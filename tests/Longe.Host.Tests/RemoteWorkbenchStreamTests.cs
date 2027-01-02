@@ -1118,12 +1118,13 @@ public sealed class RemoteWorkbenchStreamTests
         }
 
         // Start fast client drain concurrently BEFORE submitting so it keeps up with every chunk.
+        // ReceiveWsAsync enforces the 10s per-frame stall check; 56 steps perform 300+ journal fsyncs on APFS.
         var fastChunks = 0;
         var fastFinished = false;
         var fastDrainTask = Task.Run(async () =>
         {
             var drainSw = Stopwatch.StartNew();
-            while (!fastFinished && drainSw.Elapsed < TimeSpan.FromSeconds(15))
+            while (!fastFinished && drainSw.Elapsed < TimeSpan.FromSeconds(90))
             {
                 var frame = await Harness.ReceiveWsAsync(fastWs, TimeSpan.FromSeconds(10));
                 Assert.NotNull(frame);

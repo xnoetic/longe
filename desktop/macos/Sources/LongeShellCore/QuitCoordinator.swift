@@ -107,7 +107,8 @@ public final class QuitCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         switch currentPhase {
-        case .confirmingLastWindowClose, .confirmingQuit, .stopping:
+        // A-190. Even after all tasks have stopped, the user may stay to copy a draft.
+        case .confirmingLastWindowClose, .confirmingQuit, .stopping, .readyToTerminate(mode: .cooperative):
             currentPhase = .running
         default:
             break

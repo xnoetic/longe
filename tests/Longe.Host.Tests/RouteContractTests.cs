@@ -182,6 +182,7 @@ namespace Longe.Host.Tests;
 // route: POST /api/void
 // route: GET /api/open/{key}
 // route: POST /api/call
+// route: POST /api/draft
 // route: GET /api/export/{key}
 // route: GET /api/previous
 // route: GET /api/layout

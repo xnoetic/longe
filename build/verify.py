@@ -899,6 +899,13 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
+    # D-127, R-103, S-108, A-187..A-191. App temporary drafts, modal-free close, conflict banner and failure-only prompt.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "app-drafts.xml"),"tests/browser/app-drafts.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","app-drafts.xml"])
+    if len(list(ET.parse(output("app-drafts.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-127 app-drafts browser check")
     # M19 #435..#443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
     # 12 malicious payload classes, dual-theme x 3-width zero horizontal overflow, and deterministic loopback fake GitHub E2E.
     run(["node","--test","--test-reporter=junit",
