@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### 日历
+
+- [446-calendar-vibe-half-day-history.md](446-calendar-vibe-half-day-history.md) — 当天的半天数据次日被当成完整历史，次日再更新的 PR 丢失历史提交，部分失败被缓存（PR #446）
+
 ### Workbench / Web
 
 - [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
