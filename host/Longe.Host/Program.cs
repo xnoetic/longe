@@ -190,10 +190,22 @@ try
     await using var app = LocalServer.Create(access,port,health,lifecycle);
     var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
     await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
+    var daemonStore = new RemoteDaemonStore(home, TimeProvider.System, health);
+    var daemonIdentity = new RemoteHostIdentityManager(home, TimeProvider.System);
+    await using var remoteDaemon = new RemoteDaemonService(
+        daemonStore,
+        daemonIdentity,
+        TimeProvider.System,
+        activeTasksProvider: () =>
+        {
+            var (desk, deskLease) = services.BorrowWorkbenchDesk();
+            using (deskLease) return desk?.ActiveTasks().ToArray() ?? [];
+        });
+    await remoteDaemon.StartIfEnabledAsync();
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);
     HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview,
-        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk);
+        remoteStore, remoteTunnel, teams, borrowDesk: services.BorrowWorkbenchDesk, remoteDaemon: remoteDaemon);
 
     if (shellPipe is not null)
     {

@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 201 |
-| 已配 `// route:` 契约注解 | 201 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 212 |
+| 已配 `// route:` 契约注解 | 212 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -58,6 +58,17 @@
 | `POST` | `/api/call` | Host & Apps | `covered` |
 | `GET` | `/api/catalogue` | Host & Apps | `covered` |
 | `GET` | `/api/command-environment` | Desk (D-101) | `covered` |
+| `GET` | `/api/daemon` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/devices/{deviceId}/revoke` | Remote Daemon (D-138) | `covered` |
+| `GET` | `/api/daemon/devices/{deviceId}/revoke-preview` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/devices/{deviceId}/update` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/disable` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/disconnect-all` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/enable` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/notices/{id}/dismiss` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/pair` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/pair/{id}/cancel` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/daemon/pair/{id}/confirm` | Remote Daemon (D-138) | `covered` |
 | `GET` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
 | `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |

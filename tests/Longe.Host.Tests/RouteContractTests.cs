@@ -110,6 +110,17 @@ namespace Longe.Host.Tests;
 // route: POST /api/remote/emergency-disconnect
 // route: POST /api/remote/cards/{cardId}/confirm
 // route: POST /api/remote/cards/{cardId}/reject
+// route: GET /api/daemon
+// route: POST /api/daemon/enable
+// route: POST /api/daemon/disable
+// route: POST /api/daemon/pair
+// route: POST /api/daemon/pair/{id}/cancel
+// route: POST /api/daemon/pair/{id}/confirm
+// route: POST /api/daemon/devices/{deviceId}/update
+// route: GET /api/daemon/devices/{deviceId}/revoke-preview
+// route: POST /api/daemon/devices/{deviceId}/revoke
+// route: POST /api/daemon/disconnect-all
+// route: POST /api/daemon/notices/{id}/dismiss
 // route: GET /api/team/status
 // route: GET /api/team/snapshot
 // route: POST /api/team/connect
@@ -286,6 +297,7 @@ public sealed class RouteContractTests : IDisposable
             p is "/api/rail" or "/api/rail/groups" => "Preferences & Rail",
         var p when p.StartsWith("/api/team/", StringComparison.Ordinal) => "Team (D-104)",
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
+        var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) => "Remote Daemon (D-138)",
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",
@@ -420,8 +432,12 @@ public sealed class RouteContractTests : IDisposable
         using var rearview = new RearviewLedger(home, health);
         var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
         await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
+        var daemonStore = new RemoteDaemonStore(home, TimeProvider.System, health);
+        var daemonMem = new RemoteHostIdentityManager.InMemoryDeviceSecretStore();
+        await using var remoteDaemon = new RemoteDaemonService(
+            daemonStore, new RemoteHostIdentityManager(home, TimeProvider.System, daemonMem.Open), TimeProvider.System);
         await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
-        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams);
+        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams, remoteDaemon: remoteDaemon);
 
         await app.StartAsync();
         (string Method, string Path)[] live;
