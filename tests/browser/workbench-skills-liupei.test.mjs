@@ -205,17 +205,21 @@ test('S-33 / typing while the executor is being saved keeps both the choice and 
     return s.executor||s.agent
   },id)
 
-  // Words typed while the draft from before the choice is still on its way to disk.
-  const saving=await hold(page,'service',r=>r.operation==='draft')
-  await input.fill('先写半句')
+  // The choice saves the draft first. Words typed during that very save leave it unsaved again, twice over.
+  const words=['先写半句','先写半句，再补半句','先写半句，再补半句，最后写完']
+  const saves=[]
+  for(const text of words.slice(0,2))saves.push(await hold(page,'service',r=>r.operation==='draft'&&r.input.text===text))
+  await input.fill(words[0])
   await pickAgent()
-  await saving.held
-  await input.fill('先写半句，再补半句')
-  saving.release()
+  for(const [i,save] of saves.entries()){
+    await save.held
+    await input.fill(words[i+1])
+    save.release()
+  }
   await until(async()=>await agentOf(b)==='liupei','the executor on record')
-  await until(()=>drafts.some(d=>d.session===b&&d.text==='先写半句，再补半句'),'the rest of the draft')
+  await until(()=>drafts.some(d=>d.session===b&&d.text===words[2]),'the rest of the draft')
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
-  assert.equal(await input.inputValue(),'先写半句，再补半句')
+  assert.equal(await input.inputValue(),words[2])
 
   // The owner moves on while the choice for the first conversation is still being written.
   await first.click()
