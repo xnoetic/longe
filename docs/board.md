@@ -881,7 +881,7 @@
 
 ### github/F-1　柔雕白瓷只读工作面与零信任清洗
 
-**已实现**　D-144、#435、#436、#439、#443　随附官方签名包 `ai.longe.github`、柔雕白瓷跨仓收件箱/专注审阅与 GitHub 专用 DOMParser 清洗白名单均已在 macOS arm64 通过 `fragment-sanitizer.test.mjs`、12 类恶意载荷验证及双主题三宽度（1440/1120/390px）零溢出实测；待完整 `build/verify.sh` 与线上官方 `clientId` 联调（`outsideScope`）。
+**已实现**　D-144、#435、#436、#439、#443　随附官方签名包 `ai.longe.github`（已绑定官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、柔雕白瓷跨仓收件箱/专注审阅与 GitHub 专用 DOMParser 清洗白名单均已在 macOS arm64 通过 `fragment-sanitizer.test.mjs`、12 类恶意载荷验证及双主题三宽度（1440/1120/390px）零溢出实测；待完整 `build/verify.sh` 与线上真账号实测（`outsideScope`）。
 
 [场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
 
@@ -925,7 +925,7 @@
 
 ### host/F-30　设备流账户、只读 GraphQL 与 GitHub 动作通道
 
-**已实现**　M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；正式包登录待注册官方 `clientId`（`outsideScope`），完整 `build/verify.sh` 待终验。
+**已实现**　M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流（已写入 `xnoetic` 官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；线上真账号联调（`outsideScope`）与完整 `build/verify.sh` 待终验。
 
 [场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
 

@@ -5,7 +5,7 @@
   "steps": [
     {
       "title": "内置 GitHub 提供方与 RFC 8628 设备流单账户登录",
-      "lines": ["仅官方签名随附包 ai.longe.github 可绑定内置 GitHub App；用户码与校验地址只在宿主受信框展示", "ghu_ 仅驻留宿主内存、ghr_ 单次轮换存入系统钥匙串；未配官方 clientId 前正式包返回 GITHUB_APP_UNCONFIGURED"],
+      "lines": ["仅官方签名随附包 ai.longe.github 可绑定内置 GitHub App（Iv23liZtvDgGwAjyKjFC）；用户码与校验地址只在宿主受信框展示", "ghu_ 仅驻留宿主内存、ghr_ 单次轮换存入系统钥匙串；若缺失官方 clientId 则返回 GITHUB_APP_UNCONFIGURED"],
       "tag": "R-112、R-113"
     },
     {
