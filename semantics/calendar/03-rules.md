@@ -55,3 +55,10 @@
 4. **缓存、限流与数据隔离**：宿主按 `(date, login)` 提供 SingleFlight 并发去重与「内存 + 宿主私有磁盘目录」两级缓存（TTL 5 分钟；该日结束满 10 分钟后才取得的完整结果视为定稿，长期供离线回看，当日取得的半天数据次日不算历史；任一通道失败、限流或只返回部分数据时不写缓存，`forceRefresh=true` 强制重拉）。遭遇 GitHub 限流时返回显式警告与冷却重置时间，绝不将失败、限流或部分结果伪装成「当天 0 条记录」，页面也不得沿用另一日或另一人物的结果。流水账与缓存绝不自动写入每日日志，不混入 `journal.txt` 与 `search_calendar_journal`。
 5. **外部链接白名单**：从流水账跳转 GitHub 详情由宿主 `POST /api/calendar/vibe/open`（经 `calendarOpenGithubUrl`）在系统默认浏览器中打开，严格校验 `https://github.com/...` 来源并要求真实用户点击，拒绝任意非 GitHub 或非 HTTPS 链接。
 6. **双源路由、关窗缓存与去重（D-144 Q4，M19 #435、#441）**：日历同时支持本机 `gh` CLI 与跨应用只读接线 `ai.longe.github.activity@1`（`status`、`queryDailyActivity`）。每个待查账号在 `gh` 可用时优先使用 `gh`；`gh` 未安装、未登录或不可用而 GitHub 应用有该账号缓存时，降级采用 `ai.longe.github.activity@1` 返回的本地快照（附 `fetchedAt`，关窗亦可读且不后台拉网）并显式标注「只含已授权仓库」与「打开 GitHub 应用刷新」。双源同时返回数据时，Commits 按 `(host, repo, sha)` 去重、PR 与 Issue 按 `(host, repo, number)` 去重并合并同日动作；统计口径（自然日、每类上限 300/1000、`truncated` 与限流失败不伪装 0 条）保持一致；接线授权界面须写明「日历能看到私有仓的名称和标题」。
+
+## R-9 托管周期提醒同步、提前天数倒推与来源单向真源（D-150）
+
+1. **受控同步操作**：`longe.calendar.reminder@1` 新增 `syncManagedReminders`（写），严格要求 `callerTrustedProxy=true` 且具备宿主注入的 `callerIdentity`，拒绝任何沙箱页伪造或无有效接线的调用；单次同步上限 200 条，按 `callerIdentity` 严格隔离分区，不得修改或删除手动提醒、Agent 提醒及其他调用方的托管提醒。
+2. **幂等对齐与历史勾选保留**：同一 `callerIdentity` 下以 `externalId` 精确对账：既有托管项更新标题、日期、时刻、备注、周期与提前天数并保留既有 `id` 与 `doneDates`；新增项以 `status="active"`、`managed=true` 写入；不再出现于本次同步清单的旧托管项立即移出生效提醒并重刷 `reminders.txt` 与 `calendar.ics`；无任何变化时不推进 `revision`。
+3. **每季周期与提前天数倒推**：日历提醒重复规则新增 `quarterly`（每 3 个月，月末 29–31 日遇小月吸附至该月最后一天）及可选 `advanceDays`（0 至 30 天）；当 `advanceDays > 0` 时，判断目标日 `D` 是否命中以 `D + advanceDays` 是否匹配锚定日与重复周期为准，月历前端、工作进程、`.ics` 导出与宿主零拉起摘要四处口径完全一致。
+4. **单向真源**：日历工作进程拒绝通过 `deleteReminder` 或整条 `saveReminder` 删改 `managed=true` 的提醒（返回 `managed`），但允许通过 `completeOccurrence` 对某日单次实例打勾「本期已处理」；界面对托管提醒隐藏删除钮并提供「去账本」跳转入口。`STORAGE_PAUSED` 时 `syncManagedReminders` 一律拒绝。

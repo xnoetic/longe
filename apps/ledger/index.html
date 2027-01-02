@@ -29,6 +29,10 @@
         <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         明细
       </button>
+      <button type="button" role="tab" data-tab="4" aria-selected="false">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+        订阅
+      </button>
       <button type="button" role="tab" data-tab="2" aria-selected="false">
         <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18"/></svg>
         账户
@@ -303,6 +307,15 @@
             </div>
             <div class="tx-list" id="overviewLedger"></div>
           </section>
+
+          <section class="slab overview-subs-slab" id="overviewSubsSlab">
+            <div class="sec-head">
+              <span class="sec-title">即将续费 <span class="tag" id="overviewSubsBadge">未登记</span></span>
+              <button type="button" class="link-btn" data-goto="4">管理订阅 <svg class="ic" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></svg></button>
+            </div>
+            <p class="sec-sub mt6" id="overviewSubsMeta">记录 AI 等周期订阅，自动联动日历续费提醒</p>
+            <div class="ov-sub-list" id="overviewSubsList"></div>
+          </section>
         </div>
       </div>
     </main>
@@ -542,8 +555,205 @@
         </div>
       </div>
     </main>
+
+    <!-- 视图 4：周期 AI 订阅与日历续费联动 (D-150) -->
+    <main class="view" id="view-4">
+      <div class="subs-layout">
+        <section class="slab">
+          <div class="sec-head">
+            <div>
+              <span class="sec-title sec-title-lg">周期订阅与 AI 账单</span>
+              <p class="sec-sub">记录订阅周期与提醒组合，自动同步到日历直至手动取消</p>
+            </div>
+            <button type="button" class="btn btn-seal" id="openNewSubBtn">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              记录 AI 订阅
+            </button>
+          </div>
+
+          <div class="sub-kpi-strip">
+            <div class="sub-kpi-cell">
+              <span>生效中订阅</span>
+              <strong class="money" id="subKpiActive">0 项</strong>
+              <small id="subKpiRemCount">日历已挂 0 条周期提醒</small>
+            </div>
+            <div class="sub-kpi-cell">
+              <span>折合月度固定</span>
+              <strong class="money" id="subKpiMonthly">¥0.00</strong>
+              <small>含年付 / 季付摊月</small>
+            </div>
+            <div class="sub-kpi-cell">
+              <span>预计年度总额</span>
+              <strong class="money" id="subKpiYearly">¥0.00</strong>
+              <small>外币按本地参考汇率折算</small>
+            </div>
+            <div class="sub-kpi-cell" id="subKpiSoonCell">
+              <span>未来 7 天将扣款</span>
+              <strong class="money" id="subKpiSoon">¥0.00</strong>
+              <small id="subKpiSoonSub">未来 7 天暂无扣款</small>
+            </div>
+          </div>
+
+          <div class="sub-sync-bar" id="subCalStatusBar" data-state="ready">
+            <div class="sub-sync-left">
+              <i class="sub-sync-dot" aria-hidden="true"></i>
+              <span id="subCalStatusMsg">正在检查日历接线状态…</span>
+            </div>
+            <button type="button" class="btn btn-sm" id="subCalRetryBtn">重新同步</button>
+          </div>
+        </section>
+
+        <div class="sec-head">
+          <div class="tray" id="subFilterTray" role="group" aria-label="按订阅状态筛选">
+            <i class="plate" aria-hidden="true"></i>
+            <button type="button" data-sfilter="active" aria-pressed="true">生效中 (<span id="subCntActive">0</span>)</button>
+            <button type="button" data-sfilter="cancelled" aria-pressed="false">已取消 (<span id="subCntCancelled">0</span>)</button>
+          </div>
+          <span class="sec-sub">点提醒节点可直接打开日历定位对应日期</span>
+        </div>
+
+        <div class="sub-list" id="subList"></div>
+      </div>
+    </main>
   </div>
 </div>
+
+<!-- 弹窗：新增 / 编辑 AI 订阅（全自研白瓷控件，D-150） -->
+<div class="modal-backdrop" id="subModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="subModalTitle">
+  <section class="slab sub-modal-card">
+    <div class="sec-head">
+      <strong class="sec-title sec-title-lg" id="subModalTitle">记录 AI 订阅</strong>
+      <button type="button" class="btn icon-btn" id="subModalCloseBtn" aria-label="关闭弹窗">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="sub-modal-body" id="subModalBody">
+      <div class="sub-field" id="subPresetField">
+        <span class="sub-field-label"><span>常见 AI 服务快选</span><span class="sub-field-hint">点选自动带入币种与周期</span></span>
+        <div class="sub-preset-grid" id="subPresetsGrid"></div>
+      </div>
+
+      <div class="sub-field-grid">
+        <div class="sub-field">
+          <label class="sub-field-label" for="subFormName"><span>订阅名称</span></label>
+          <input type="text" id="subFormName" class="in-box" maxlength="60" placeholder="例如：Claude Max 5x" />
+        </div>
+        <div class="sub-field">
+          <label class="sub-field-label" for="subFormPlan"><span>方案 / 备注（选填）</span></label>
+          <input type="text" id="subFormPlan" class="in-box" maxlength="80" placeholder="例如：主力编程与长上下文" />
+        </div>
+      </div>
+
+      <div class="sub-field-grid">
+        <div class="sub-field">
+          <span class="sub-field-label"><span>周期费用</span><span class="sub-field-hint money" id="subCnyHint">约 ¥0.00</span></span>
+          <div class="sub-price-well">
+            <div class="sub-cur-seg" id="subCurSeg" role="group" aria-label="币种">
+              <button type="button" data-cur="USD" aria-pressed="true">USD</button>
+              <button type="button" data-cur="CNY" aria-pressed="false">CNY</button>
+            </div>
+            <span class="sub-cur-sym" id="subCurSym">$</span>
+            <input type="text" inputmode="decimal" id="subFormPrice" class="money" value="19.99" aria-label="订阅金额" />
+          </div>
+        </div>
+
+        <div class="sub-field">
+          <span class="sub-field-label"><span>扣款账户</span></span>
+          <button type="button" class="sub-chooser-btn" id="subFormAcctBtn" aria-expanded="false">
+            <span id="subFormAcctLbl">日常储蓄</span>
+            <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sub-field" id="subRateRow">
+        <span class="sub-field-label"><span>美元参考汇率（离线折算人民币，不联网）</span></span>
+        <input type="text" inputmode="decimal" id="subFormRate" class="in-box money" value="7.25" aria-label="美元参考汇率" />
+      </div>
+
+      <div class="sub-field-grid">
+        <div class="sub-field">
+          <span class="sub-field-label"><span>账单周期</span></span>
+          <button type="button" class="sub-chooser-btn" id="subFormCycleBtn" aria-expanded="false">
+            <span id="subFormCycleLbl">每月续费</span>
+            <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </div>
+
+        <div class="sub-field">
+          <span class="sub-field-label"><span id="subFormDateTitle">下次扣款日（账单锚定日）</span></span>
+          <button type="button" class="sub-chooser-btn" id="subFormDateBtn" aria-expanded="false">
+            <span id="subFormDateLbl" class="money">2027-01-18</span>
+            <svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="switch-row" id="subTrialSwitch" role="switch" aria-checked="false">
+        <div><b>当前为免费试用期</b><small>开启后首期不扣款，试用结束日首次扣费并提前预警</small></div>
+        <span class="sw-pill" aria-hidden="true"></span>
+      </button>
+
+      <button type="button" class="switch-row" id="subSyncSwitch" role="switch" aria-checked="true">
+        <div><b>联动日历自动生成续费提醒</b><small>自动同步至日历生效提醒，直至在此取消订阅</small></div>
+        <span class="sw-pill" aria-hidden="true"></span>
+      </button>
+
+      <div class="sub-remind-cfg" id="subRemindConfig">
+        <div class="sub-field">
+          <span class="sub-field-label"><span>提醒节点组合（可多选，生成一组提醒）</span></span>
+          <div class="sub-preset-grid" id="subOffsetsGrid"></div>
+        </div>
+        <div class="sub-field">
+          <span class="sub-field-label"><span>提醒时刻</span></span>
+          <div class="sub-preset-grid" id="subTimesGrid"></div>
+        </div>
+        <div class="sub-preview-box" id="subFormPreview"></div>
+      </div>
+
+      <div id="subRecordFirstRow">
+        <button type="button" class="switch-row" id="subRecordFirstSwitch" role="switch" aria-checked="false">
+          <div><b>同步将首期费用记入本月账本明细</b><small>开启后立即按折合人民币扣减所选账户余额</small></div>
+          <span class="sw-pill" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="sub-modal-foot">
+      <button type="button" class="btn" id="subModalCancelBtn">取消</button>
+      <button type="button" class="btn btn-seal" id="subModalSaveBtn">保存并同步到日历</button>
+    </div>
+  </section>
+</div>
+
+<!-- 弹窗：取消订阅确认 -->
+<div class="modal-backdrop" id="subCancelBackdrop" role="dialog" aria-modal="true" aria-labelledby="subCancelTitle">
+  <section class="slab sub-cancel-card">
+    <div class="sec-head">
+      <strong class="sec-title sec-title-lg" id="subCancelTitle">取消订阅</strong>
+      <button type="button" class="btn icon-btn" id="subCancelCloseBtn" aria-label="关闭弹窗">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <div class="sub-modal-body">
+      <div class="sub-cancel-summary" id="subCancelSummary"></div>
+      <button type="button" class="switch-row" id="subCancelKeepSwitch" role="switch" aria-checked="false">
+        <div><b>保留一条「服务到期」一次性备忘</b><small id="subCancelEndHint">在当前周期结束日提醒权限即将失效（不会再提示续费）</small></div>
+        <span class="sw-pill" aria-hidden="true"></span>
+      </button>
+    </div>
+    <div class="sub-modal-foot">
+      <button type="button" class="btn" id="subCancelBackBtn">先不取消</button>
+      <button type="button" class="btn btn-seal" id="subCancelConfirmBtn">确认取消并停止日历提醒</button>
+    </div>
+  </section>
+</div>
+
+<!-- 全局固定定位浮层（逃出弹窗滚动与边界裁切） -->
+<div class="sub-floating-pop sub-pop-menu" id="subAcctMenu" hidden role="listbox" aria-label="选择扣款账户"></div>
+<div class="sub-floating-pop sub-pop-menu" id="subCycleMenu" hidden role="listbox" aria-label="选择账单周期"></div>
+<div class="sub-floating-pop sub-date-pop" id="subDatePop" hidden role="dialog" aria-label="选择扣款日期"></div>
 
 <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
   <section class="slab modal-card">
@@ -568,6 +778,7 @@
 /* @model.js */
 /* @store.js */
 /* @gauge.js */
+/* @subscriptions.js */
 /* @ledger.js */
 })()
 </script>

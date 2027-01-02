@@ -52,8 +52,11 @@ internal sealed partial class CalendarStore
 
     private static readonly HashSet<string> AllowedRecurrence = new(StringComparer.Ordinal)
     {
-        "none", "daily", "weekly", "monthly", "yearly", "lunar_yearly"
+        "none", "daily", "weekly", "monthly", "quarterly", "yearly", "lunar_yearly"
     };
+
+    private const int MaxManagedPerCaller = 200;
+    private const int MaxAdvanceDays = 30;
 
     private static readonly Regex DatePattern = new(@"^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$", RegexOptions.Compiled);
     private static readonly Regex MonthPattern = new(@"^(20\d{2})-(0[1-9]|1[0-2])$", RegexOptions.Compiled);
@@ -168,6 +171,10 @@ internal sealed partial class CalendarStore
         public int? LunarMonth { get; set; }
         public int? LunarDay { get; set; }
         public bool? LunarLeap { get; set; }
+        // D-150 / Calendar R-9: optional days before billing/anchor date to trigger (0..30), and source-app managed ownership.
+        public int? AdvanceDays { get; set; }
+        public bool? Managed { get; set; }
+        public string? ManagedTarget { get; set; }
         public string Status { get; set; } = "active"; // "pending" | "active" | "done"
         // Dates on which one occurrence of a repeating reminder was ticked off. "done" above ends the whole series.
         public List<string>? DoneDates { get; set; }
@@ -799,6 +806,8 @@ internal sealed partial class CalendarStore
             {
                 target = remFile.Items.FirstOrDefault(r => r.Id == id)
                     ?? throw new Refusal("not_found", "未找到该条提醒。");
+                if (target.Managed == true)
+                    throw new Refusal("managed", "该提醒由来源应用托管，请到来源应用中调整或取消。");
                 target.Title = title;
                 target.Date = date;
                 target.Time = time;
@@ -968,8 +977,11 @@ internal sealed partial class CalendarStore
                 throw new Refusal("STALE", "日历内容已在别处更新，请刷新后重试。");
 
             var remFile = LoadReminders();
-            var removed = remFile.Items.RemoveAll(r => r.Id == id);
-            if (removed == 0) throw new Refusal("not_found", "未找到该条提醒。");
+            var existing = remFile.Items.FirstOrDefault(r => r.Id == id)
+                ?? throw new Refusal("not_found", "未找到该条提醒。");
+            if (existing.Managed == true)
+                throw new Refusal("managed", "该提醒由来源应用托管，请到来源应用中取消。");
+            remFile.Items.Remove(existing);
 
             WriteRemindersAtomic(remFile);
             index.Revision++;
@@ -1182,6 +1194,9 @@ internal sealed partial class CalendarStore
         lunarMonth = r.LunarMonth,
         lunarDay = r.LunarDay,
         lunarLeap = r.LunarLeap,
+        advanceDays = r.AdvanceDays is > 0 ? r.AdvanceDays : (int?)null,
+        managed = r.Managed == true ? (bool?)true : null,
+        managedTarget = r.ManagedTarget,
         status = r.Status,
         occurrenceDone = occurrence == null ? (bool?)null : IsDoneOn(r, occurrence),
         source = r.Source,
@@ -1201,21 +1216,34 @@ internal sealed partial class CalendarStore
 
     private static bool ReminderMatchesDate(ReminderDoc r, string targetDate)
     {
-        if (r.Date == targetDate) return true;
-        if (string.CompareOrdinal(targetDate, r.Date) < 0) return false;
         if (!DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin) ||
             !DateOnly.TryParseExact(targetDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var target))
             return false;
 
+        // D-150 / Calendar R-9: when advanceDays > 0, check whether (targetDate + advanceDays) lands on a real billing/anchor date.
+        var adv = r.AdvanceDays is > 0 and <= MaxAdvanceDays ? r.AdvanceDays.Value : 0;
+        var effectiveTarget = adv > 0 ? target.AddDays(adv) : target;
+
+        if (effectiveTarget == origin) return true;
+        if (effectiveTarget < origin) return false;
+
         return r.Recurrence switch
         {
             "daily" => true,
-            "weekly" => origin.DayOfWeek == target.DayOfWeek,
-            "monthly" => target.Day == Math.Min(origin.Day, DateTime.DaysInMonth(target.Year, target.Month)),
-            "yearly" => target.Month == origin.Month && target.Day == Math.Min(origin.Day, DateTime.DaysInMonth(target.Year, target.Month)),
-            "lunar_yearly" => MatchesLunarYearly(r, target),
+            "weekly" => origin.DayOfWeek == effectiveTarget.DayOfWeek,
+            "monthly" => effectiveTarget.Day == Math.Min(origin.Day, DateTime.DaysInMonth(effectiveTarget.Year, effectiveTarget.Month)),
+            "quarterly" => MatchesQuarterly(origin, effectiveTarget),
+            "yearly" => effectiveTarget.Month == origin.Month && effectiveTarget.Day == Math.Min(origin.Day, DateTime.DaysInMonth(effectiveTarget.Year, effectiveTarget.Month)),
+            "lunar_yearly" => MatchesLunarYearly(r, effectiveTarget),
             _ => false
         };
+    }
+
+    private static bool MatchesQuarterly(DateOnly origin, DateOnly target)
+    {
+        var monthsDiff = (target.Year - origin.Year) * 12 + (target.Month - origin.Month);
+        return monthsDiff >= 0 && monthsDiff % 3 == 0 &&
+               target.Day == Math.Min(origin.Day, DateTime.DaysInMonth(target.Year, target.Month));
     }
 
     private static bool MatchesLunarYearly(ReminderDoc r, DateOnly target)
@@ -1506,6 +1534,7 @@ internal sealed partial class CalendarStore
             if (!string.IsNullOrEmpty(r.Time)) rSb.Append(' ').Append(r.Time);
             rSb.Append("  ").Append(r.Title);
             if (r.Recurrence != "none") rSb.Append(" (").Append(r.Recurrence).Append(')');
+            if (r.AdvanceDays is > 0) rSb.Append(" [提前").Append(r.AdvanceDays.Value).Append("天]");
             rSb.Append("  [").Append(r.SourceLabel).AppendLine("]");
             if (!string.IsNullOrWhiteSpace(r.Notes)) rSb.Append("    ").AppendLine(r.Notes.Replace("\n", "\n    "));
         }
@@ -1536,18 +1565,31 @@ internal sealed partial class CalendarStore
                 : $"DTSTART:{digits}T{r.Time.Replace(":", "", StringComparison.Ordinal)}00");
             Line("SUMMARY:" + EscapeIcs(r.Title));
             if (!string.IsNullOrWhiteSpace(r.Notes)) Line("DESCRIPTION:" + EscapeIcs(r.Notes));
+            if (r.Managed == true) Line("X-LONGE-MANAGED:TRUE");
             if (rule != null) Line("RRULE:" + rule);
             Line("END:VEVENT");
         }
 
         foreach (var r in remFile.Items.Where(x => x.Status is "active" or "done"))
         {
+            var adv = r.AdvanceDays is > 0 and <= MaxAdvanceDays ? r.AdvanceDays.Value : 0;
             // An ended series leaves only its first day, so another calendar does not bring it back to life.
-            if (r.Status == "done" || r.Recurrence == "none") Event(r, r.Id, r.Date, null);
+            if (r.Status == "done" || r.Recurrence == "none")
+            {
+                var firstDate = adv > 0 && DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d0)
+                    ? d0.AddDays(-adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                    : r.Date;
+                Event(r, r.Id, firstDate, null);
+            }
             else if (r.Recurrence == "lunar_yearly")
             {
                 // iCalendar has no lunar rule: write the dates out, one event for each year.
                 foreach (var date in LunarOccurrences(r)) Event(r, $"{r.Id}-{date}", date, null);
+            }
+            else if (adv > 0)
+            {
+                // Advance reminders anchored to month-end dates shift backwards dynamically on short months; expand exact dates.
+                foreach (var date in AdvanceOccurrences(r, adv)) Event(r, $"{r.Id}-{date}", date, null);
             }
             else Event(r, r.Id, r.Date, IcsRule(r));
         }
@@ -1566,9 +1608,43 @@ internal sealed partial class CalendarStore
             "daily" => "FREQ=DAILY",
             "weekly" => "FREQ=WEEKLY",
             "monthly" => day > 28 ? $"FREQ=MONTHLY;BYMONTHDAY={lastDays};BYSETPOS=-1" : "FREQ=MONTHLY",
+            "quarterly" => day > 28 ? $"FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY={lastDays};BYSETPOS=-1" : "FREQ=MONTHLY;INTERVAL=3",
             "yearly" => month == 2 && day == 29 ? "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1" : "FREQ=YEARLY",
             _ => null
         };
+    }
+
+    private const int AdvanceExportCount = 24;
+
+    private static List<string> AdvanceOccurrences(ReminderDoc r, int adv)
+    {
+        var dates = new List<string>();
+        if (!DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var origin))
+            return dates;
+
+        if (r.Recurrence == "weekly")
+        {
+            for (var i = 0; i < AdvanceExportCount; i++)
+                dates.Add(origin.AddDays(i * 7 - adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            return dates;
+        }
+        var stepMonths = r.Recurrence switch { "monthly" => 1, "quarterly" => 3, "yearly" => 12, _ => 0 };
+        if (stepMonths == 0)
+        {
+            dates.Add(origin.AddDays(-adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            return dates;
+        }
+        var count = r.Recurrence == "yearly" ? 10 : AdvanceExportCount;
+        var baseMonth = origin.Year * 12 + (origin.Month - 1);
+        for (var i = 0; i < count; i++)
+        {
+            var total = baseMonth + i * stepMonths;
+            var y = total / 12;
+            var m = (total % 12) + 1;
+            var billing = new DateOnly(y, m, Math.Min(origin.Day, DateTime.DaysInMonth(y, m)));
+            dates.Add(billing.AddDays(-adv).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        }
+        return dates;
     }
 
     private const int LunarExportYears = 10;

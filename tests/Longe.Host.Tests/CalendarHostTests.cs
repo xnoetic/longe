@@ -644,4 +644,134 @@ public sealed class CalendarHostTests : IDisposable
         Assert.Contains(title, unfolded);
         Assert.Contains("BYSETPOS=-1", unfolded);
     });
+
+    // D-150 / Calendar R-9, A-14. Managed reminder sync from trusted callers: quarterly + advanceDays,
+    // idempotent preservation of doneDates, caller isolation, managed guard on edit/delete, and STORAGE_PAUSED.
+    [Fact]
+    public async Task A14_R9_SyncManagedReminders_QuarterlyAdvance_Isolation_ManagedGuard_AndStoragePaused()
+    {
+        await using var health = new StorageHealth(home);
+        await WithCalendarAsync(async (center, wbKey, calKey) =>
+        {
+            var wbOpen = await center.OpenAsync(wbKey);
+
+            // 1. Untrusted caller attempting syncManagedReminders MUST be refused with "denied".
+            var syncPayload = JsonSerializer.SerializeToElement(new
+            {
+                items = new[]
+                {
+                    new
+                    {
+                        externalId = "sub_claude:d3",
+                        title = "[续费预警] Claude Max 3天后将自动续费",
+                        date = "2027-01-31",
+                        time = "09:30",
+                        notes = "账本订阅 · 每月续费 · 预计扣款 $100",
+                        recurrence = "monthly",
+                        advanceDays = 3,
+                        source = "ledger",
+                        sourceLabel = "来自账本",
+                        managedTarget = "sub_claude"
+                    },
+                    new
+                    {
+                        externalId = "sub_q:d0",
+                        title = "[今日续费] 企业季度算力包",
+                        date = "2027-01-31",
+                        time = "09:00",
+                        notes = "账本订阅 · 每季续费",
+                        recurrence = "quarterly",
+                        advanceDays = 0,
+                        source = "ledger",
+                        sourceLabel = "来自账本",
+                        managedTarget = "sub_q"
+                    }
+                }
+            }, RelaxedJson);
+            var denied = await center.CallCalendarWiringAsync(wbKey, wbOpen.Generation, "syncManagedReminders", syncPayload, callerTrustedProxy: false);
+            Assert.Equal("refused", denied.GetProperty("status").GetString());
+            Assert.Equal("denied", denied.GetProperty("refused").GetString());
+
+            // Seed one manual reminder and one Agent pending reminder to verify sync NEVER touches them.
+            var manual = await AskCalAsync(center, calKey, "saveReminder", new
+            {
+                title = "手工水电费", date = "2027-02-25", time = "10:00", recurrence = "none", status = "active", revision = 0
+            });
+            var manualId = manual.GetProperty("reminder").GetProperty("id").GetString()!;
+            var bridge = new HostCalendarBridge(center, wbKey, wbOpen.Generation);
+            var pendingProp = await bridge.ProposeReminderAsync(new CalendarReminderProposalInput(
+                "Agent 建议提醒", "2027-02-25", "11:00", "", "none", null, null, null, null, "agent-iso-1", "Longe Agent"), CancellationToken.None);
+            Assert.True(pendingProp.Ok);
+
+            // 2. Trusted sync creates 2 active managed reminders directly (not in pending inbox).
+            var synced1 = await center.CallCalendarWiringAsync(wbKey, wbOpen.Generation, "syncManagedReminders", syncPayload, callerTrustedProxy: true);
+            Assert.Equal("ok", synced1.GetProperty("status").GetString());
+            Assert.Equal(2, synced1.GetProperty("synced").GetInt32());
+            Assert.Equal(0, synced1.GetProperty("removed").GetInt32());
+            var revAfterSync1 = synced1.GetProperty("revision").GetInt64();
+
+            // Month-end 31st + advanceDays=3 hits 2027-02-25 (3 days before Feb 28) & leap year 2028-02-26 (3 days before Feb 29)!
+            var feb25 = await AskCalAsync(center, calKey, "day", new { date = "2027-02-25" });
+            var feb25Rems = feb25.GetProperty("reminders").EnumerateArray().ToList();
+            var managedFeb25 = Assert.Single(feb25Rems, r => r.TryGetProperty("managed", out var mg) && mg.GetBoolean());
+            Assert.Equal("来自账本", managedFeb25.GetProperty("sourceLabel").GetString());
+            Assert.Equal("sub_claude", managedFeb25.GetProperty("managedTarget").GetString());
+            Assert.Equal(3, managedFeb25.GetProperty("advanceDays").GetInt32());
+            Assert.Equal("active", managedFeb25.GetProperty("status").GetString());
+
+            // No-spawn summary also matches advanceDays on 2027-02-25 (1 manual + 1 managed = 2) and leap 2028-02-26 (1 managed),
+            // and quarterly 2027-04-30 (1 monthly? no, 04-27 has adv=3; 04-30 has quarterly adv=0 = 1).
+            Assert.Equal(2, center.ReadCalendarSummaryNoSpawn("2027-02-25").DueTodayCount);
+            Assert.Equal(1, center.ReadCalendarSummaryNoSpawn("2028-02-26").DueTodayCount);
+            Assert.Equal(1, center.ReadCalendarSummaryNoSpawn("2027-04-30").DueTodayCount);
+            Assert.Equal(0, center.ReadCalendarSummaryNoSpawn("2027-03-31").DueTodayCount); // quarterly does not fire in March, monthly adv=3 fires on Mar 28
+
+            // ICS export includes X-LONGE-MANAGED:TRUE, quarterly INTERVAL=3, and expanded advance dates (20270225).
+            var ics = (await AskCalAsync(center, calKey, "exportIcs", new { from = 0 })).GetProperty("text").GetString()!;
+            var unfoldedIcs = ics.Replace("\r\n ", "", StringComparison.Ordinal);
+            Assert.Contains("X-LONGE-MANAGED:TRUE", unfoldedIcs);
+            Assert.Contains("FREQ=MONTHLY;INTERVAL=3", unfoldedIcs);
+            Assert.Contains("20270225", unfoldedIcs);
+
+            // 3. Managed guard: Calendar direct edit & delete refuse with "managed", while per-day completeOccurrence succeeds!
+            var managedId = managedFeb25.GetProperty("id").GetString()!;
+            var editRefused = await AskCalAsync(center, calKey, "saveReminder", new
+            {
+                id = managedId, title = "试图篡改", date = "2027-01-31", recurrence = "monthly", status = "done", revision = revAfterSync1
+            });
+            Assert.Equal("managed", editRefused.GetProperty("refused").GetString());
+            var delRefused = await AskCalAsync(center, calKey, "deleteReminder", new { id = managedId, revision = revAfterSync1 });
+            Assert.Equal("managed", delRefused.GetProperty("refused").GetString());
+
+            var doneOcc = await AskCalAsync(center, calKey, "completeOccurrence", new { id = managedId, date = "2027-02-25", done = true, revision = revAfterSync1 });
+            Assert.False(doneOcc.TryGetProperty("refused", out _));
+            var revAfterDone = doneOcc.GetProperty("revision").GetInt64();
+
+            // 4. Idempotent re-sync with identical items does NOT bump revision and preserves doneDates!
+            var syncedSame = await center.CallCalendarWiringAsync(wbKey, wbOpen.Generation, "syncManagedReminders", syncPayload, callerTrustedProxy: true);
+            Assert.Equal("ok", syncedSame.GetProperty("status").GetString());
+            Assert.Equal(revAfterDone, syncedSame.GetProperty("revision").GetInt64());
+            var feb25After = await AskCalAsync(center, calKey, "day", new { date = "2027-02-25" });
+            var stillDone = Assert.Single(feb25After.GetProperty("reminders").EnumerateArray(), r => r.GetProperty("id").GetString() == managedId);
+            Assert.True(stillDone.GetProperty("occurrenceDone").GetBoolean());
+
+            // 5. Pruning (e.g. subscription cancelled -> empty items) removes caller's managed reminders only, leaving manual & pending intact!
+            var emptySync = await center.CallCalendarWiringAsync(wbKey, wbOpen.Generation, "syncManagedReminders",
+                JsonSerializer.SerializeToElement(new { items = Array.Empty<object>() }), callerTrustedProxy: true);
+            Assert.Equal("ok", emptySync.GetProperty("status").GetString());
+            Assert.Equal(0, emptySync.GetProperty("synced").GetInt32());
+            Assert.Equal(2, emptySync.GetProperty("removed").GetInt32());
+
+            var stAfterClear = await AskCalAsync(center, calKey, "state", new { year = 2027, month = 2 });
+            Assert.Contains(stAfterClear.GetProperty("reminders").EnumerateArray(), r => r.GetProperty("id").GetString() == manualId);
+            Assert.DoesNotContain(stAfterClear.GetProperty("reminders").EnumerateArray(), r => r.TryGetProperty("managed", out var mg) && mg.GetBoolean());
+            Assert.Equal(1, stAfterClear.GetProperty("pendingReminders").GetArrayLength());
+
+            // 6. STORAGE_PAUSED refuses managed sync cleanly.
+            Assert.True(health.Report(new IOException("No space left on device", 28), "applications"));
+            var pausedErr = await Assert.ThrowsAsync<HostError>(() =>
+                center.CallCalendarWiringAsync(wbKey, wbOpen.Generation, "syncManagedReminders", syncPayload, callerTrustedProxy: true));
+            Assert.Equal("STORAGE_PAUSED", pausedErr.Code);
+        }, health);
+    }
 }

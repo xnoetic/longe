@@ -41,3 +41,15 @@
 ## R-8 给 Agent 的只读投影
 
 经 `longe.resource.read@1` 对工作台提供只读视图，密级一律为 `secret`。固定暴露单个容器 `ledger-main`，内含 `overview`（总资产与账户清单）、`budgets`（月度与分类预算）及按月聚合的 `month-YYYY-MM` 条目，支持按 Unicode 码点分段读取与游标检索。文件损坏时返回读取失败而非空账本，且永不开放 Agent 写入接口。
+
+## R-9 周期订阅、外币离线折算与到期确认入账（D-150）
+
+单本账本最多保存 200 条周期订阅记录（`subscriptions`），随账本本体同修订原子落盘、纳入 7 天每日副本、只读导出 `export/ledger-summary.md` 与 `longe.resource.read@1` 的 `overview` 摘要。每笔订阅以整数分记录原币种单价（`priceCents`，1 至 `999,999,999`）及币种（`CNY` 或 `USD`）；美元金额以本地整数万分位参考汇率（`rateBp`，默认 `72500` 即 `7.25`）四舍五入折算为整数分人民币，全程离线零联网（R-6）。账单周期支持 `weekly`、`monthly`、`quarterly`、`yearly`，锚定日为真实日历日；按月/按季/按年遇小月无该日时吸附至该月最后一天。
+
+新增非试用订阅时可勾选同步写入首期流水；后续各周期不在后台静默扣账，而是在临近扣款窗口时由用户点击「记本期账」显式生成支出流水并扣减所选账户余额（同一周期以 `lastBookedCycle` 防重复入账）。
+
+## R-10 账本日历托管提醒单向同步与取消终止（D-150）
+
+随附账本声明消费 `longe.calendar.reminder@1` 的 `syncManagedReminders`，并与随附日历默认建立一条随附接线（宿主 R-35，用户可在应用管理撤回且不自动恢复）。账本沙箱页不得直接调用 `longe.calendar.reminder@1`，所有状态探测与同步须经宿主受信桥接（`GET /api/ledger/calendar/status`、`POST /api/ledger/calendar/sync`）验明活跃随附账本身份与有效接线后，由宿主以 `callerTrustedProxy=true` 派发。
+
+账本作为周期订阅的唯一真源：每次订阅保存、编辑、取消、重新订阅、加载示例、清空或恢复每日副本落盘成功后，按当前生效订阅（`status="active"` 且 `syncToCalendar=true`）与已取消订阅的可选一次性到期备忘（`serviceEndMemo`），确定性生成托管提醒清单并全量幂等同步至日历。取消订阅时，未来续费提醒全部移出同步清单从而在日历侧立即停止，历史流水完整保留。日历停用、卸载或撤回接线时，账本本地写盘不受阻塞并清晰提示同步状态；恢复接线后自动重试全量幂等对齐。宿主处于 `STORAGE_PAUSED` 时两边一致拒绝写入。

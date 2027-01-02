@@ -206,3 +206,121 @@ test('R-7: an export keeps amounts as numbers and can be imported again unchange
   assert.equal(back.skipped, 0)
   assert.deepEqual(back.items, ledger.entries.map(({ date, name, cat, kind, amount }) => ({ date, name, cat, kind, amount })))
 })
+
+test('D-150 / Ledger R-9: subscription currency conversion, monthly equivalent, and billing date clamping across short and leap months', () => {
+  // Integer-cent offline conversion: $19.99 * 7.25 = ¥144.9275 -> 14493 cents; CNY untouched.
+  assert.equal(M.subscriptionCnyCents({ currency: 'USD', priceCents: 1999, rateBp: 72500 }), 14493)
+  assert.equal(M.subscriptionCnyCents({ currency: 'USD', priceCents: 10000, rateBp: 72500 }), 72500)
+  assert.equal(M.subscriptionCnyCents({ currency: 'CNY', priceCents: 6800, rateBp: 72500 }), 6800)
+
+  // Monthly equivalent amortization across weekly / monthly / quarterly / yearly.
+  assert.equal(M.monthlyEquivalentCents({ currency: 'CNY', priceCents: 12000, cycle: 'yearly' }), 1000)
+  assert.equal(M.monthlyEquivalentCents({ currency: 'CNY', priceCents: 9000, cycle: 'quarterly' }), 3000)
+  assert.equal(M.monthlyEquivalentCents({ currency: 'CNY', priceCents: 1200, cycle: 'weekly' }), 5200)
+  assert.equal(M.monthlyEquivalentCents({ currency: 'CNY', priceCents: 2500, cycle: 'monthly' }), 2500)
+
+  // Month-end 31st monthly clamping: 2027-02-28 (non-leap), 2028-02-29 (leap), 2027-04-30.
+  const monthly31 = { cycle: 'monthly', anchorDate: '2027-01-31' }
+  assert.equal(M.isBillingDate(monthly31, '2027-01-31'), true)
+  assert.equal(M.isBillingDate(monthly31, '2027-02-28'), true)
+  assert.equal(M.isBillingDate(monthly31, '2027-02-27'), false)
+  assert.equal(M.isBillingDate(monthly31, '2028-02-29'), true)
+  assert.equal(M.isBillingDate(monthly31, '2028-02-28'), false)
+  assert.equal(M.nextBillingDate(monthly31, '2027-02-01'), '2027-02-28')
+  assert.equal(M.nextBillingDate(monthly31, '2028-02-01'), '2028-02-29')
+  assert.equal(M.nextBillingDate(monthly31, '2027-04-01'), '2027-04-30')
+
+  // Quarterly clamping from Jan 31 -> Apr 30 -> Jul 31 -> Oct 31.
+  const quarterly31 = { cycle: 'quarterly', anchorDate: '2027-01-31' }
+  assert.equal(M.isBillingDate(quarterly31, '2027-02-28'), false)
+  assert.equal(M.isBillingDate(quarterly31, '2027-04-30'), true)
+  assert.equal(M.nextBillingDate(quarterly31, '2027-02-01'), '2027-04-30')
+  assert.equal(M.nextBillingDate(quarterly31, '2027-05-01'), '2027-07-31')
+
+  // Yearly leap day Feb 29 -> 2029-02-28.
+  const yearlyLeap = { cycle: 'yearly', anchorDate: '2028-02-29' }
+  assert.equal(M.isBillingDate(yearlyLeap, '2029-02-28'), true)
+  assert.equal(M.nextBillingDate(yearlyLeap, '2028-03-01'), '2029-02-28')
+
+  // Weekly recurrence.
+  const weekly = { cycle: 'weekly', anchorDate: '2027-01-01' }
+  assert.equal(M.nextBillingDate(weekly, '2027-01-02'), '2027-01-08')
+  assert.equal(M.isBillingDate(weekly, '2027-01-15'), true)
+  assert.equal(M.isBillingDate(weekly, '2027-01-14'), false)
+})
+
+test('D-150 / Ledger R-10, A-9, A-10: managed reminder projection creates multi-offset series and clears on cancellation', () => {
+  const ledger = M.emptyLedger()
+  ledger.subscriptions = [
+    {
+      id: 'sub_claude', name: 'Claude Pro', plan: '主力编码',
+      currency: 'USD', priceCents: 2000, rateBp: 72500,
+      cycle: 'monthly', anchorDate: '2027-01-18', accountId: 1,
+      isTrial: false, syncToCalendar: true, remindOffsets: [3, 0], remindTime: '09:30', status: 'active',
+    },
+    {
+      id: 'sub_trial', name: 'Cursor Trial', plan: '7天试用',
+      currency: 'USD', priceCents: 2000, rateBp: 72500,
+      cycle: 'monthly', anchorDate: '2027-01-20', accountId: 1,
+      isTrial: true, syncToCalendar: true, remindOffsets: [1], remindTime: '10:00', status: 'active',
+    },
+    {
+      id: 'sub_nosync', name: '仅账本记录', plan: '',
+      currency: 'CNY', priceCents: 3000, rateBp: 72500,
+      cycle: 'monthly', anchorDate: '2027-01-22', accountId: 1,
+      isTrial: false, syncToCalendar: false, remindOffsets: [3, 0], remindTime: '09:30', status: 'active',
+    },
+    {
+      id: 'sub_cancelled_clean', name: '已停用无备忘', plan: '',
+      currency: 'USD', priceCents: 2000, rateBp: 72500,
+      cycle: 'monthly', anchorDate: '2027-01-19', accountId: 1,
+      isTrial: false, syncToCalendar: true, remindOffsets: [3, 0], remindTime: '09:30', status: 'cancelled',
+      cancelledAt: '2027-01-15',
+    },
+    {
+      id: 'sub_cancelled_memo', name: '已停用留备忘', plan: '',
+      currency: 'USD', priceCents: 2000, rateBp: 72500,
+      cycle: 'monthly', anchorDate: '2027-01-25', accountId: 1,
+      isTrial: false, syncToCalendar: true, remindOffsets: [3, 0], remindTime: '09:30', status: 'cancelled',
+      cancelledAt: '2027-01-15', serviceEndMemo: '2027-01-25',
+    },
+  ]
+
+  const summary = M.computeSubscriptionSummary(ledger, '2027-01-15')
+  assert.equal(summary.activeCount, 3)
+  assert.equal(summary.cancelledCount, 2)
+  assert.equal(summary.reminderSeriesCount, 3) // 2 + 1 + 0 (syncToCalendar=false excluded)
+  assert.equal(summary.upcoming[0].sub.id, 'sub_claude')
+  assert.equal(summary.upcoming[0].daysUntil, 3)
+
+  const items = M.buildCalendarManagedItems(ledger)
+  assert.deepEqual(items.map(i => [i.externalId, i.recurrence, i.advanceDays, i.managedTarget]), [
+    ['sub_claude:d3', 'monthly', 3, 'sub_claude'],
+    ['sub_claude:d0', 'monthly', 0, 'sub_claude'],
+    ['sub_trial:d1', 'monthly', 1, 'sub_trial'],
+    ['sub_cancelled_memo:end', 'none', 0, 'sub_cancelled_memo'],
+  ])
+  assert.match(items[0].title, /3天后将自动续费/)
+  assert.match(items[1].title, /今日续费/)
+  assert.match(items[2].title, /试用结束扣款/)
+  assert.match(items[3].title, /服务到期/)
+  assert.equal(items.some(i => i.managedTarget === 'sub_cancelled_clean'), false)
+  assert.equal(items.some(i => i.managedTarget === 'sub_nosync'), false)
+
+  // Normalization clamps bad offsets/cycles/currencies and drops empty names.
+  const normalized = M.normalizeLedger({
+    accounts: ledger.accounts,
+    entries: [],
+    subscriptions: [
+      { id: 'bad_1', name: '   ', priceCents: 100 },
+      { id: 'ok_1', name: 'Gemini AI\nPro', currency: 'EUR', priceCents: -5, cycle: 'hourly', anchorDate: 'bad', remindOffsets: [99, 7, 7, -1, 0, 1, 3, 14], remindTime: '99:99' },
+    ],
+  })
+  assert.equal(normalized.subscriptions.length, 1)
+  assert.equal(normalized.subscriptions[0].name, 'Gemini AI Pro')
+  assert.equal(normalized.subscriptions[0].currency, 'CNY')
+  assert.equal(normalized.subscriptions[0].priceCents, 1)
+  assert.equal(normalized.subscriptions[0].cycle, 'monthly')
+  assert.deepEqual(normalized.subscriptions[0].remindOffsets, [14, 7, 3, 1])
+  assert.equal(normalized.subscriptions[0].remindTime, '09:30')
+})

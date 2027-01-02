@@ -7,7 +7,9 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-/// <summary>semantics/ledger R-1 to R-8 (D-143): signed bundled Ledger (账本) in a real Host with its isolated Longe.Ledger.Worker.</summary>
+/// <summary>semantics/ledger R-1 to R-10 (D-143, D-150): signed bundled Ledger (账本) in a real Host with its isolated Longe.Ledger.Worker.</summary>
+// route: GET /api/ledger/calendar/status
+// route: POST /api/ledger/calendar/sync
 public sealed class LedgerTests : IDisposable
 {
     private const int PartBytes = 45_000;
@@ -277,6 +279,153 @@ public sealed class LedgerTests : IDisposable
         finally { await host.DisposeAsync(); }
     }
 
+    // D-150 / Ledger R-9, R-10, A-9, A-10.
+    // Subscriptions validation, exports, resource overview exposure, default Ledger -> Calendar wiring,
+    // end-to-end sync/cancellation, and explicit refusal when wiring is revoked or Calendar is disabled.
+    [Fact]
+    public async Task D150_SubscriptionsValidationExportAndDefaultLedgerCalendarWiringSync()
+    {
+        var host = await StartHostAsync(withWorkbench: true, withCalendar: true);
+        try
+        {
+            var page = await OpenLedgerPageAsync(host.Center);
+
+            // 1. Worker validation refuses invalid subscription fields (bad currency, bad cycle, bad offset, control char).
+            byte[] WithSubs(object[] subs) => JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                accounts = new[]
+                {
+                    new { id = 1, glaze = 0, name = "日常账户", type = "活期", balance = 500000, alertFloor = 100000, inNet = true, inBudget = true, lastReconciled = "2027-01-01 已对账" }
+                },
+                entries = Array.Empty<object>(),
+                budgetCap = 1000000,
+                catBudgets = new Dictionary<string, long> { ["订阅医疗"] = 200000 },
+                goal = new { name = "基金", saved = 0, target = 1000000 },
+                subscriptions = subs
+            }, Relaxed);
+
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, WithSubs([
+                new { id = "s1", name = "Claude", currency = "EUR", priceCents = 2000, rateBp = 72500, cycle = "monthly", anchorDate = "2027-01-18", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 3, 0 }, remindTime = "09:30", status = "active" }
+            ]))));
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, WithSubs([
+                new { id = "s1", name = "Claude", currency = "USD", priceCents = 2000, rateBp = 72500, cycle = "hourly", anchorDate = "2027-01-18", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 3, 0 }, remindTime = "09:30", status = "active" }
+            ]))));
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, WithSubs([
+                new { id = "s1", name = "Claude", currency = "USD", priceCents = 2000, rateBp = 72500, cycle = "monthly", anchorDate = "2027-02-31", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 3, 0 }, remindTime = "09:30", status = "active" }
+            ]))));
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, WithSubs([
+                new { id = "s1", name = "Claude", currency = "USD", priceCents = 2000, rateBp = 72500, cycle = "monthly", anchorDate = "2027-01-18", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 45 }, remindTime = "09:30", status = "active" }
+            ]))));
+            Assert.Equal("bad_name", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, WithSubs([
+                new { id = "s1", name = "Bad\u0007Sub", currency = "USD", priceCents = 2000, rateBp = 72500, cycle = "monthly", anchorDate = "2027-01-18", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 3 }, remindTime = "09:30", status = "active" }
+            ]))));
+
+            // 2. Valid subscription saves cleanly, appears in export/ledger-summary.md & longe.resource.read@1 overview.
+            var validBytes = WithSubs([
+                new { id = "sub_claude", name = "Claude Max 5x", plan = "主力编程", currency = "USD", priceCents = 10000, rateBp = 72500, cycle = "monthly", anchorDate = "2027-01-18", accountId = 1, isTrial = false, syncToCalendar = true, remindOffsets = new[] { 3, 0 }, remindTime = "09:30", status = "active" }
+            ]);
+            var saved = await SaveLedgerAsync(host.Center, page, 0, validBytes);
+            AssertNotRefused(saved);
+            Assert.Equal(1, saved.GetProperty("revision").GetInt32());
+
+            var md = File.ReadAllText(Path.Combine(PrivateDir, "export", "ledger-summary.md"), Encoding.UTF8);
+            Assert.Contains("周期订阅", md);
+            Assert.Contains("Claude Max 5x", md);
+
+            var wbKey = AppKey(host.Center, "ai.longe.workbench");
+            var wbOpen = await host.Center.OpenAsync(wbKey);
+            var ledgerKey = AppKey(host.Center, "ai.longe.zhangben");
+            var overview = await ResourceAsync(host.Center, wbKey, wbOpen.Generation, ledgerKey, "readItem",
+                new { containerId = "ledger-main", itemId = "overview" });
+            Assert.Equal("secret", overview.GetProperty("sensitivity").GetString());
+            Assert.Contains("Claude Max 5x", overview.GetProperty("item").GetProperty("body").GetString()!);
+
+            // 3. Default bundled Ledger -> Calendar wiring (Host R-35) is ready immediately with zero-spawn status.
+            var status = host.Center.LedgerCalendarStatus();
+            Assert.True(status.Ready);
+            Assert.Equal("ready", status.State);
+
+            // Sync two renewal reminders for Claude Max 5x (3 days before + billing day) via Host trusted bridge.
+            var syncInput = JsonSerializer.SerializeToElement(new
+            {
+                items = new[]
+                {
+                    new
+                    {
+                        externalId = "sub_claude:d3",
+                        title = "[续费预警] Claude Max 5x 3天后将自动续费",
+                        date = "2027-01-18",
+                        time = "09:30",
+                        notes = "账本订阅 · 每月续费 · 预计扣款 $100（约 ¥725.00）",
+                        recurrence = "monthly",
+                        advanceDays = 3,
+                        source = "ledger",
+                        sourceLabel = "来自账本",
+                        managedTarget = "sub_claude"
+                    },
+                    new
+                    {
+                        externalId = "sub_claude:d0",
+                        title = "[今日续费] Claude Max 5x · $100/月",
+                        date = "2027-01-18",
+                        time = "09:30",
+                        notes = "账本订阅 · 每月续费 · 账单金额 $100（约 ¥725.00）",
+                        recurrence = "monthly",
+                        advanceDays = 0,
+                        source = "ledger",
+                        sourceLabel = "来自账本",
+                        managedTarget = "sub_claude"
+                    }
+                }
+            }, Relaxed);
+            var syncResult = await host.Center.SyncLedgerCalendarRemindersAsync(syncInput);
+            Assert.True(syncResult.Ok);
+            Assert.Equal(2, syncResult.Synced);
+            Assert.Equal(0, syncResult.Removed);
+
+            // Verify Calendar sees both active managed reminders on Jan 15 (3 days early) and Jan 18 (due day), and zero pending inbox items.
+            Assert.Equal(1, host.Center.ReadCalendarSummaryNoSpawn("2027-01-15").DueTodayCount);
+            Assert.Equal(1, host.Center.ReadCalendarSummaryNoSpawn("2027-01-18").DueTodayCount);
+            Assert.Equal(0, host.Center.ReadCalendarSummaryNoSpawn("2027-01-15").PendingCount);
+
+            // 4. Cancel subscription -> sync empty list clears all future Calendar reminders.
+            var cancelSync = await host.Center.SyncLedgerCalendarRemindersAsync(
+                JsonSerializer.SerializeToElement(new { items = Array.Empty<object>() }, Relaxed));
+            Assert.True(cancelSync.Ok);
+            Assert.Equal(0, cancelSync.Synced);
+            Assert.Equal(2, cancelSync.Removed);
+            Assert.Equal(0, host.Center.ReadCalendarSummaryNoSpawn("2027-01-15").DueTodayCount);
+            Assert.Equal(0, host.Center.ReadCalendarSummaryNoSpawn("2027-01-18").DueTodayCount);
+
+            // 5. Revoking the Ledger -> Calendar wiring makes status explicitly non-ready and refuses sync with WIRING_MISSING.
+            var wiringRow = host.Center.WiringState().Rows.Single(r =>
+                r.User.PackageId == "ai.longe.zhangben" &&
+                r.Interface == Admission.CalendarReminderInterface &&
+                r.Provider?.PackageId == "ai.longe.rili");
+            host.Center.RevokeWiring(new WiringChange(
+                wiringRow.User.Key!, wiringRow.Provider!.Key!, Admission.CalendarReminderInterface,
+                wiringRow.User.Revision, wiringRow.Provider.Revision));
+
+            var revokedStatus = host.Center.LedgerCalendarStatus();
+            Assert.False(revokedStatus.Ready);
+            Assert.Equal("wiring_missing", revokedStatus.State);
+            var missingErr = await Assert.ThrowsAsync<HostError>(() => host.Center.SyncLedgerCalendarRemindersAsync(syncInput));
+            Assert.Equal("WIRING_MISSING", missingErr.Code);
+
+            // Re-confirming wiring restores sync immediately.
+            host.Center.ConfirmWiring(new WiringChange(
+                wiringRow.User.Key!, wiringRow.Provider!.Key!, Admission.CalendarReminderInterface,
+                wiringRow.User.Revision, wiringRow.Provider.Revision));
+            Assert.Equal("ready", host.Center.LedgerCalendarStatus().State);
+            var reSynced = await host.Center.SyncLedgerCalendarRemindersAsync(syncInput);
+            Assert.True(reSynced.Ok);
+            Assert.Equal(2, reSynced.Synced);
+
+            host.Center.LeaveWiring(page);
+        }
+        finally { await host.DisposeAsync(); }
+    }
+
     // ---- Helpers ----
 
     private sealed class Host(HostRuntime runtime, BuiltinServices services, ApplicationCenter center) : IAsyncDisposable
@@ -295,18 +444,22 @@ public sealed class LedgerTests : IDisposable
         }
     }
 
-    private async Task<Host> StartHostAsync(bool withWorkbench = false)
+    private async Task<Host> StartHostAsync(bool withWorkbench = false, bool withCalendar = false)
     {
         var services = new BuiltinServices(home);
         var runtime = new HostRuntime();
         await runtime.StartAsync();
         var center = new ApplicationCenter(home, runtime, services) { WorkerLimits = Quick, RestLimit = TimeSpan.FromSeconds(3) };
         services.ResourceBridge = (userKey, userGen) => new HostResourceBridge(center, userKey, userGen);
+        services.CalendarBridge = (userKey, userGen) => new HostCalendarBridge(center, userKey, userGen);
         await center.StartAsync();
         var byId = services.Included.ToDictionary(
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
-        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.zhangben" } : new[] { "ai.longe.zhangben" };
+        var wanted = new List<string>();
+        if (withWorkbench) wanted.Add("ai.longe.workbench");
+        if (withCalendar) wanted.Add("ai.longe.rili");
+        wanted.Add("ai.longe.zhangben");
         foreach (var id in wanted)
         {
             if (center.State().Applications.All(a => a.Id != id))

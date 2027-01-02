@@ -44,6 +44,8 @@ const vessel = createGlazeVessel({
   onSelectMonth: idx => setMonth(idx),
 })
 
+let subsCtrl = null
+
 // ---- 保存状态、自动保存、多窗冲突与故障保护 (R-2..R-5) ----
 
 let savedDelayTimer = 0
@@ -170,6 +172,9 @@ async function flushSaves() {
       storeState.hasData = true
       storeState.problem = null
       storeState.retry = 0
+      if (subsCtrl?.calState.pendingSync) {
+        void subsCtrl.syncNow({ silent: true })
+      }
     } catch (err) {
       storeState.dirty = true
       storeState.problem = err
@@ -217,7 +222,11 @@ async function restoreBackupDay(day) {
     storeState.problem = null
     storeState.dirty = false
     await bootFromWorker()
-    if (!storeState.closed) showToast(`已从 ${day} 每日副本恢复`, `新修订 #${storeState.revision}`)
+    if (!storeState.closed) {
+      subsCtrl?.markSyncNeeded()
+      void subsCtrl?.syncNow({ silent: true })
+      showToast(`已从 ${day} 每日副本恢复`, `新修订 #${storeState.revision}`)
+    }
   } catch (err) {
     showToast('副本恢复失败', reasonText(err))
   }
@@ -236,6 +245,7 @@ function rollMonths() {
 
 async function refreshOnFocus() {
   if (rollMonths()) refreshAllStats()
+  void subsCtrl?.probeCalendarStatus(true)
   if (storeState.closed || storeState.dirty || storeState.running || storeState.problem) return
   if (typeof Longe !== 'undefined' && Longe.checking) return
   try {
@@ -294,6 +304,7 @@ async function bootFromWorker() {
     storeState.copies = copies
     const loaded = await readLedgerRemote()
     applyLoadedLedger(loaded)
+    void subsCtrl?.probeCalendarStatus(false)
   } catch (err) {
     storeState.closed = { code: err.code || 'silent', message: reasonText(err) }
     renderSavedStatus()
@@ -529,8 +540,8 @@ function remainingDaysNote(ym) {
 
 // R-5. Nothing of the owner's would be lost by replacing it.
 function untouched() {
-  const { accounts, entries, goal } = ui.ledger
-  return !entries.length && accounts.length === 1 && !accounts[0].balance && !goal.saved && !storeState.copies.length
+  const { accounts, entries, goal, subscriptions } = ui.ledger
+  return !entries.length && !(subscriptions && subscriptions.length) && accounts.length === 1 && !accounts[0].balance && !goal.saved && !storeState.copies.length
 }
 
 function renderHeaderAndContext() {
@@ -540,7 +551,8 @@ function renderHeaderAndContext() {
   const cap = ui.ledger.budgetCap
   const over = cur.exp - cap
   const nw = M.fmtCents(M.computeNetWorthCents(ui.ledger), true)
-  const titles = ['总览', '明细', '账户', '预算']
+  const subSum = M.computeSubscriptionSummary(ui.ledger)
+  const titles = ['总览', '明细', '账户', '预算', '订阅']
   const subs = [
     ui.ledger.entries.length === 0
       ? `${M.fullMonthLabel(curYm)} · 当前为空账本，可直接记一笔或载入示例数据`
@@ -550,6 +562,9 @@ function renderHeaderAndContext() {
     `${M.fullMonthLabel(curYm)} · 共 ${ui.ledger.entries.length} 条本地流水，支持筛选、导入与删除回滚`,
     `共 ${ui.ledger.accounts.length} 个记账账户 · 计入净资产合计 ${nw}`,
     `${M.fullMonthLabel(curYm)} · 分项预算上限与存钱计划进度`,
+    subSum.activeCount > 0
+      ? `生效中 ${subSum.activeCount} 项 · 折合月度固定 ${M.fmtCents(subSum.monthlyCents)} · 与日历联动提醒`
+      : '登记周期 AI 订阅与账单周期，自动联动日历续费提醒直至取消',
   ]
   byId('pageTitle').textContent = titles[ui.tab]
   byId('pageSub').textContent = subs[ui.tab]
@@ -958,9 +973,14 @@ function refreshAllStats() {
   renderGoalSlabs()
   syncCardFaces()
   renderLedgers()
+  subsCtrl?.renderOverviewSubCard()
   if (ui.tab === 1) renderCashflowView()
   if (ui.tab === 2) renderAccountControls()
   if (ui.tab === 3) renderBudgetView()
+  if (ui.tab === 4) {
+    subsCtrl?.renderSubscriptionsView()
+    requestAnimationFrame(() => updatePlate(byId('subFilterTray'), true))
+  }
 }
 
 // ---- 快速记一笔抽屉 ----
@@ -1155,9 +1175,10 @@ function switchTab(next) {
   ui.flipped = false
   ui.acctPanel = null
   if (next !== 0) closeQuickEntry()
-  document.querySelectorAll('.view').forEach((v, i) => v.classList.toggle('is-active', i === next))
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('is-active', v.id === 'view-' + next))
   document.querySelectorAll('#mainNav [data-tab]').forEach(b => b.setAttribute('aria-selected', String(Number(b.dataset.tab) === next)))
   updatePlate(byId('mainNav'))
+  if (next === 4) void subsCtrl?.probeCalendarStatus(true)
   renderHeaderAndContext()
 
   mountCardsForTab(false)
@@ -1412,6 +1433,7 @@ function replaceLedger(next) {
   ui.displayBalances.clear()
   for (const a of ui.ledger.accounts) ui.displayBalances.set(a.id, a.balance)
   for (const [id, el] of [...cardElMap.entries()]) { el.remove(); cardElMap.delete(id) }
+  subsCtrl?.markSyncNeeded()
   markDirty()
   mountCardsForTab(false)
   renderDeckDots()
@@ -1610,7 +1632,8 @@ byId('modalCloseBtn').addEventListener('click', closeModal)
 modalBackdrop.addEventListener('click', e => { if (e.target === modalBackdrop) closeModal() })
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (modalBackdrop.classList.contains('is-open')) closeModal()
+    if (subsCtrl?.hasOpenModal()) subsCtrl.closeAnyModal()
+    else if (modalBackdrop.classList.contains('is-open')) closeModal()
     else if (ui.entrySeal !== null) closeQuickEntry()
     else if (ui.tab !== 0) switchTab(0)
   }
@@ -1625,7 +1648,16 @@ document.addEventListener('visibilitychange', () => {
 })
 addEventListener('pagehide', () => { if (storeState.dirty && !storeState.problem) saveNow() })
 addEventListener('focus', refreshOnFocus)
-addEventListener('longe:workspace', event => useTheme(event.detail?.preferences?.theme))
+addEventListener('longe:workspace', event => {
+  useTheme(event.detail?.preferences?.theme)
+  if (event.detail?.ledgerFocus && typeof event.detail.ledgerFocus.openSubscription === 'string') {
+    subsCtrl?.focusSubscription(event.detail.ledgerFocus.openSubscription)
+  }
+})
+
+subsCtrl = createSubscriptionsController({
+  M, ui, storeState, byId, escHtml, markDirty, nextEntryId, animateAcctBalance, refreshAllStats, showToast, switchTab, noRoom,
+})
 
 renderQuickSeals()
 mountCardsForTab(false)

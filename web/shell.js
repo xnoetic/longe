@@ -2622,7 +2622,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
         calendarExportIcs:(text,name)=>call('calendarExportIcs',{text,name}),
         calendarResolveReminder:(id,action)=>call('calendarResolveReminder',{id,action}),
+        calendarOpenLedgerSubscription:subscriptionId=>call('calendarOpenLedgerSubscription',{subscriptionId}),
         calendarChanged:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ calendarChanged:true }) }) },
+        // D-150 / Ledger R-10. Host-trusted Ledger <-> Calendar subscription reminder sync & deep link.
+        ledgerCalendarStatus:()=>call('ledgerCalendarStatus',{}),
+        ledgerCalendarSync:payload=>call('ledgerCalendarSync',payload),
+        ledgerOpenCalendar:date=>call('ledgerOpenCalendar',{date}),
         // M15 #334 (S-82, R-87). Open a registered longe:// pointer via the Host kind registry (never spoofed apps).
         openReference:uri=>call('openReference',uri),
         // S-27. Asks the Host window to check again or to show the details. It can change nothing else.
@@ -3460,7 +3465,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
         return
       }
-      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs' || operation==='calendarOpenLedgerSubscription') {
         const isBundledCalendar = app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
@@ -3522,6 +3527,56 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
           return
         }
+        if (operation === 'calendarOpenLedgerSubscription') {
+          if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+          const subId = typeof data.text?.subscriptionId === 'string' ? data.text.subscriptionId.trim() : ''
+          if (subId.length > 80 || /[\u0000-\u001f\u007f]/.test(subId)) return reply({error:'BAD_INPUT'})
+          const ledgerApp = bundledLedgerApp()
+          if (!ledgerApp || !ledgerApp.running) return reply({error:'UNAVAILABLE'})
+          try {
+            await openApp(ledgerApp)
+            notifyBundledLedger({ openSubscription: subId })
+            reply({value:{ ok:true }})
+          } catch (e) {
+            reply({error:e.code || 'UNAVAILABLE'})
+          }
+          return
+        }
+      }
+      if (operation==='ledgerCalendarStatus' || operation==='ledgerCalendarSync' || operation==='ledgerOpenCalendar') {
+        const isBundledLedger = app.id === 'ai.longe.zhangben' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledLedger) return reply({error:'DENIED'})
+        if (operation === 'ledgerCalendarStatus') {
+          try { reply({value:await api('ledger/calendar/status')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if (operation === 'ledgerCalendarSync') {
+          const payload = data.text && typeof data.text === 'object' ? data.text : null
+          if (!payload || !Array.isArray(payload.items)) return reply({error:'BAD_INPUT'})
+          try {
+            const res = await api('ledger/calendar/sync', { items: payload.items })
+            scheduleCalendarAlertRefresh()
+            notifyBundledCalendar({ refresh: true })
+            reply({value:res})
+          } catch (e) {
+            reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+          }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        const date = typeof data.text?.date === 'string' ? data.text.date.trim() : ''
+        if (date && !/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+        const cal = bundledCalendarApp()
+        if (!cal || !cal.running) return reply({error:'UNAVAILABLE'})
+        try {
+          await openApp(cal)
+          notifyBundledCalendar(date ? { openDate: date } : { openToday: true })
+          reply({value:{ ok:true }})
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE'})
+        }
+        return
       }
       if (operation==='calendarResolveReminder') {
         if (target !== homePage() || target.expired) return reply({error:'DENIED'})
@@ -3749,6 +3804,16 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         const pendingReference = target.pendingReference
         delete target.pendingReference
         deliverReference(target,pendingReference)
+      }
+      if (target.pendingCalendarUpdated) {
+        const pendingCalendarUpdated = target.pendingCalendarUpdated
+        delete target.pendingCalendarUpdated
+        try { target.port.postMessage({ calendarUpdated: pendingCalendarUpdated }) } catch {}
+      }
+      if (target.pendingLedgerFocus) {
+        const pendingLedgerFocus = target.pendingLedgerFocus
+        delete target.pendingLedgerFocus
+        try { target.port.postMessage({ ledgerFocus: pendingLedgerFocus }) } catch {}
       }
     }
   }
@@ -4007,12 +4072,32 @@ async function handleNoteCapture(session, answerSeq) {
 function bundledCalendarApp() {
   return snapshot?.applications?.find(a => a.id === 'ai.longe.rili' && snapshot?.bundled?.some(b => b.key === a.key)) || null
 }
+function bundledLedgerApp() {
+  return snapshot?.applications?.find(a => a.id === 'ai.longe.zhangben' && snapshot?.bundled?.some(b => b.key === a.key)) || null
+}
 function notifyBundledCalendar(payload) {
   const cal = bundledCalendarApp()
   if (!cal) return
   for (const p of pages) {
-    if (!p.expired && p.port && p.key === cal.key) {
-      try { p.port.postMessage({ calendarUpdated: payload }) } catch {}
+    if (!p.expired && p.key === cal.key) {
+      if (p.port) {
+        try { p.port.postMessage({ calendarUpdated: payload }) } catch {}
+      } else {
+        p.pendingCalendarUpdated = payload
+      }
+    }
+  }
+}
+function notifyBundledLedger(payload) {
+  const ledgerApp = bundledLedgerApp()
+  if (!ledgerApp) return
+  for (const p of pages) {
+    if (!p.expired && p.key === ledgerApp.key) {
+      if (p.port) {
+        try { p.port.postMessage({ ledgerFocus: payload }) } catch {}
+      } else {
+        p.pendingLedgerFocus = payload
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-// D-121, D-129, D-138, Calendar R-1..R-8. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
+// D-121, D-129, D-138, D-150, Calendar R-1..R-9. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
 const Almanac = globalThis.LongeAlmanac
 const Scenes = globalThis.LongeCalendarScenes
 const Controls = globalThis.LongeCalendarControls
@@ -13,7 +13,7 @@ const MOODS = [
   ['reflective', '沉思']
 ]
 const RECUR = [
-  ['none', '单次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['yearly', '每年'], ['lunar_yearly', '农历每年']
+  ['none', '单次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季'], ['yearly', '每年'], ['lunar_yearly', '农历每年']
 ]
 const RECUR_LABELS = Object.fromEntries(RECUR)
 const CAT_LABELS = { preference: '偏好', context: '背景', lesson: '经验', status: '状态' }
@@ -114,7 +114,8 @@ function explainError(err) {
     UNAVAILABLE: '服务暂时不可用，请稍后重试。',
     duplicate_login: '该 GitHub 账号已绑定到其他人物。',
     duplicate_name: '人物名称已存在。',
-    limit_exceeded: '已达到数量上限。'
+    limit_exceeded: '已达到数量上限。',
+    managed: '这条提醒由账本管理，请前往账本调整或取消订阅。'
   }
   return map[code] || err?.detail || '操作未完成，请稍后重试。'
 }
@@ -377,25 +378,48 @@ async function stepWeek(dir) {
   renderWeek()
 }
 
+function reminderAdvanceDays(r) {
+  const adv = Number(r?.advanceDays)
+  return Number.isInteger(adv) && adv > 0 && adv <= 30 ? adv : 0
+}
+
+function reminderTriggerDate(r) {
+  const adv = reminderAdvanceDays(r)
+  return adv > 0 ? shiftDate(r.date, -adv) : r.date
+}
+
 function reminderMatchesCell(r, cell) {
-  if (r.date === cell.date) return true
-  if (cell.date < r.date) return false
+  const adv = reminderAdvanceDays(r)
+  const effectiveDate = adv > 0 ? shiftDate(cell.date, adv) : cell.date
+  if (r.date === effectiveDate) return true
+  if (effectiveDate < r.date) return false
   const orig = Almanac.parseDateStr(r.date)
-  if (!orig) return false
+  const eff = adv > 0 ? Almanac.parseDateStr(effectiveDate) : cell
+  if (!orig || !eff) return false
   if (r.recurrence === 'daily') return true
   if (r.recurrence === 'weekly') {
     const ow = new Date(orig.year, orig.month - 1, orig.day).getDay()
-    return ow === cell.weekday
+    const ew = new Date(eff.year, eff.month - 1, eff.day).getDay()
+    return ow === ew
   }
   if (r.recurrence === 'monthly') {
-    const last = new Date(cell.year, cell.month, 0).getDate()
-    return cell.day === Math.min(orig.day, last)
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.day === Math.min(orig.day, last)
+  }
+  if (r.recurrence === 'quarterly') {
+    const monthsDiff = (eff.year - orig.year) * 12 + (eff.month - orig.month)
+    if (monthsDiff < 0 || monthsDiff % 3 !== 0) return false
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.day === Math.min(orig.day, last)
   }
   if (r.recurrence === 'yearly') {
-    const last = new Date(cell.year, cell.month, 0).getDate()
-    return cell.month === orig.month && cell.day === Math.min(orig.day, last)
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.month === orig.month && eff.day === Math.min(orig.day, last)
   }
-  if (r.recurrence === 'lunar_yearly') return Almanac.matchesLunar(r, cell.lunar)
+  if (r.recurrence === 'lunar_yearly') {
+    const lunar = adv > 0 ? Almanac.dayInfo(effectiveDate)?.lunar : cell.lunar
+    return Almanac.matchesLunar(r, lunar)
+  }
   return false
 }
 
@@ -403,6 +427,12 @@ function reminderMatchesCell(r, cell) {
 
 const sessionOf = r => r.sessionPointer?.startsWith('longe://session/') ? r.sessionPointer.slice('longe://session/'.length) : ''
 const openSession = id => window.Longe.calendarOpenSession(id).catch(() => {})
+const openLedgerSubscription = target => {
+  if (typeof window.Longe.calendarOpenLedgerSubscription !== 'function') return
+  window.Longe.calendarOpenLedgerSubscription(target || '').catch(() => {
+    setStatus('未能打开账本，请确认账本应用处于运行状态。', 'error')
+  })
+}
 
 function inboxRows(items) {
   return items.map(r => {
@@ -503,46 +533,78 @@ function nearDate(ds) {
 
 function repeatText(r) {
   const info = Almanac.dayInfo(r.date)
-  if (!info) return RECUR_LABELS[r.recurrence] || r.recurrence
-  return {
-    daily: '每天', weekly: '每' + info.weekdayText.replace('星期', '周'), monthly: `每月 ${info.day} 日`, yearly: `每年 ${info.month} 月 ${info.day} 日`,
+  const base = !info ? (RECUR_LABELS[r.recurrence] || r.recurrence) : ({
+    daily: '每天',
+    weekly: '每' + info.weekdayText.replace('星期', '周'),
+    monthly: `每月 ${info.day} 日`,
+    quarterly: `每季 ${info.day} 日`,
+    yearly: `每年 ${info.month} 月 ${info.day} 日`,
     lunar_yearly: '农历每年' + Almanac.lunarLabel(r)
-  }[r.recurrence] || r.recurrence
+  }[r.recurrence] || r.recurrence)
+  const adv = reminderAdvanceDays(r)
+  return adv > 0 ? `${base}（提前 ${adv} 天）` : base
 }
 
 function buildReminderRow(r, showDate = false, dateSaid = false) {
   const repeats = !!r.recurrence && r.recurrence !== 'none'
+  const managed = !!r.managed || r.source === 'ledger'
+  const adv = reminderAdvanceDays(r)
   const done = showDate ? r.status === 'done' : isDoneHere(r)
-  const row = node('div', null, 'remRow' + (done ? ' done' : ''))
+  const row = node('div', null, 'remRow' + (done ? ' done' : '') + (managed ? ' managed' : ''))
   row.dataset.id = r.id
+  if (managed) row.dataset.managed = 'true'
   const cb = document.createElement('input')
   cb.type = 'checkbox'
   cb.checked = done
-  const action = !repeats ? (done ? '标为未完成' : '标为已完成')
+  const action = managed && showDate
+    ? '由账本自动维护，请前往账本调整或取消订阅'
+    : !repeats ? (done ? '标为未完成' : '标为已完成')
     : showDate ? (done ? '恢复整条重复提醒' : '结束整条重复提醒')
     : r.status === 'done' ? '整条重复提醒已结束，可在「提醒」里恢复' : done ? '标为当天未完成' : '标为当天已完成，以后照常提醒'
   cb.dataset.tip = action
   cb.setAttribute('aria-label', `${action}：${r.title}`)
-  cb.disabled = !showDate && repeats && r.status === 'done'
-  cb.onchange = () => showDate ? toggleReminderDone(r) : toggleOccurrence(r)
+  cb.disabled = (managed && showDate) || (!showDate && repeats && r.status === 'done')
+  cb.onchange = () => {
+    if (managed && showDate) { cb.checked = done; return }
+    return showDate ? toggleReminderDone(r) : toggleOccurrence(r)
+  }
 
   // 当天只写标题和时刻，来源和备注指到时再说；「提醒」里照实写全
-  const main = node('div'), facts = [r.source === 'agent' ? r.sourceLabel || 'Agent' : '', r.notes].filter(Boolean)
+  const main = node('div')
+  const sourceFact = managed ? (r.sourceLabel || '来自账本') : (r.source === 'agent' ? r.sourceLabel || 'Agent' : '')
+  const advFact = adv > 0 && (!repeats || !showDate) ? `提前 ${adv} 天` : ''
+  const facts = [sourceFact, advFact, r.notes].filter(Boolean)
   if (showDate && repeats) facts.unshift(nearDate(r.date) + '起')
-  main.append(node('div', r.title, 'remTitle'))
+  const titleEl = node('div', r.title, 'remTitle')
+  main.append(titleEl)
   if (showDate && facts.length) {
     const meta = node('div', null, 'remMeta')
-    meta.append(...facts.map(f => node('span', f)))
+    if (managed) meta.append(node('span', '来自账本', 'managedTag'))
+    meta.append(...facts.filter(f => !managed || f !== (r.sourceLabel || '来自账本')).map(f => node('span', f)))
     main.append(meta)
-  } else if (!showDate && (facts.length || r.title.length > 24)) {
-    main.dataset.tip = [r.title, ...facts].join(' · ')
-    if (facts.length) main.append(node('span', facts.join('，'), 'vh'))
+  } else {
+    if (managed) {
+      const subLine = node('div', null, 'remMeta')
+      subLine.append(node('span', '来自账本', 'managedTag'))
+      if (adv > 0) subLine.append(node('span', `提前 ${adv} 天`))
+      main.append(subLine)
+    }
+    if (!showDate && (facts.length || r.title.length > 24)) {
+      main.dataset.tip = [r.title, ...facts].join(' · ')
+      if (facts.length && !managed) main.append(node('span', facts.join('，'), 'vh'))
+    }
   }
 
   const ops = node('div', null, 'rowActs'), sid = sessionOf(r)
-  if (sid) ops.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
-  ops.append(iconButton('trash', '删除提醒：' + r.title, 'danger', () => removeReminder(r.id)))
-  const day = !showDate ? (repeats ? RECUR_LABELS[r.recurrence] : '') : dateSaid ? '' : repeats ? repeatText(r) : nearDate(r.date)
+  if (managed) {
+    ops.append(iconButton('jump', '前往账本调整或取消订阅：' + r.title, '', () => openLedgerSubscription(r.managedTarget || '')))
+  } else {
+    if (sid) ops.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
+    ops.append(iconButton('trash', '删除提醒：' + r.title, 'danger', () => removeReminder(r.id)))
+  }
+  const day = !showDate
+    ? (repeats ? RECUR_LABELS[r.recurrence] : '')
+    : dateSaid ? '' : repeats ? repeatText(r) : nearDate(reminderTriggerDate(r))
   const when = [day, r.time || (day && !showDate ? '' : '全天')].filter(Boolean).join(' ')
   const side = node('div', null, 'remSide')
   side.append(node('span', when, 'at'), ops)
@@ -632,7 +694,7 @@ function paintHub() {
 function renderRemindersHub() {
   const today = Almanac.todayStr()
   const active = allReminders.filter(r => r.status === 'active'), done = allReminders.filter(r => r.status === 'done')
-  const byTime = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99'))
+  const byTime = (a, b) => (reminderTriggerDate(a) + (a.time || '99')).localeCompare(reminderTriggerDate(b) + (b.time || '99'))
   const once = active.filter(r => !r.recurrence || r.recurrence === 'none').sort(byTime)
   const group = (title, rows, { late = false, dateSaid = false } = {}) => {
     const box = node('section', null, 'group'), head = node('div', null, 'groupHead')
@@ -642,9 +704,9 @@ function renderRemindersHub() {
     return box
   }
   const groups = [
-    ['之前未完成', once.filter(r => r.date < today), { late: true }],
-    ['今天', once.filter(r => r.date === today), { dateSaid: true }],
-    ['接下来', once.filter(r => r.date > today)],
+    ['之前未完成', once.filter(r => reminderTriggerDate(r) < today), { late: true }],
+    ['今天', once.filter(r => reminderTriggerDate(r) === today), { dateSaid: true }],
+    ['接下来', once.filter(r => reminderTriggerDate(r) > today)],
     ['重复提醒', active.filter(r => r.recurrence && r.recurrence !== 'none').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))]
   ].filter(([, rows]) => rows.length)
   keepFocus($('activeRemList').parentElement, () => {
@@ -1247,7 +1309,10 @@ async function runSearch() {
   }
   const rows = [
     ...(res.hits || []).map(h => go(h.date, `${nearDate(h.date)}${h.title ? ' · ' + h.title : ''}`, h.snippet || '')),
-    ...(res.reminders || []).map(r => go(r.date, `提醒 · ${r.title}`, `${nearDate(r.date)} ${r.time || '全天'}${r.notes ? ' · ' + r.notes : ''}`))
+    ...(res.reminders || []).map(r => {
+      const targetDate = reminderTriggerDate(r)
+      return go(targetDate, `提醒 · ${r.title}`, `${nearDate(targetDate)} ${r.time || '全天'}${r.notes ? ' · ' + r.notes : ''}`)
+    })
   ]
   searchList.replaceChildren(...rows.length ? rows : [node('p', `没有找到「${q}」。`, 'emptyHint')])
   rows.forEach((b, i) => { b.tabIndex = i ? -1 : 0 })
@@ -1472,6 +1537,12 @@ window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail.calendarUpdated.openToday) {
     switchTab('calendar')
     void selectDate(Almanac.todayStr())
+  } else if (typeof detail.calendarUpdated.openDate === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(detail.calendarUpdated.openDate)) {
+    const targetDate = detail.calendarUpdated.openDate
+    void busyDone.then(async () => {
+      await loadState(+targetDate.slice(0, 4), +targetDate.slice(5, 7))
+      await visit(targetDate)
+    }).catch(() => {})
   } else void busyDone.then(refreshAll).catch(() => {})
 })
 
