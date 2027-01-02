@@ -783,6 +783,8 @@ public sealed class RemoteWorkbenchStreamTests
             }
             else if (f.Op == "turn.delta")
             {
+                Assert.Null(f.Resync);
+                Assert.Null(f.AccumulatedText);
                 dev1Epoch = f.StreamEpoch!.Value;
                 dev1DeltaSeq = f.DeltaSeq!.Value;
                 dev1Text.Append(f.Delta);
@@ -803,7 +805,12 @@ public sealed class RemoteWorkbenchStreamTests
         {
             var f2 = await Harness.ReceiveWsAsync(ws2, TimeSpan.FromSeconds(5));
             Assert.NotNull(f2);
-            if (f2!.Op == "turn.delta") dev2Text.Append(f2.Delta);
+            if (f2!.Op == "turn.delta")
+            {
+                Assert.Null(f2.Resync);
+                Assert.Null(f2.AccumulatedText);
+                dev2Text.Append(f2.Delta);
+            }
         }
         Assert.Equal("CHUNK-1|CHUNK-2|CHUNK-3|CHUNK-4|", dev2Text.ToString());
 
@@ -824,6 +831,8 @@ public sealed class RemoteWorkbenchStreamTests
                 if (f!.Op == "turn.delta")
                 {
                     Assert.True(f.DeltaSeq > dev1DeltaSeq, "Must only replay unseen deltas");
+                    Assert.Null(f.Resync);
+                    Assert.Null(f.AccumulatedText);
                     dev1DeltaSeq = f.DeltaSeq!.Value;
                     dev1Text.Append(f.Delta);
                 }
@@ -872,6 +881,8 @@ public sealed class RemoteWorkbenchStreamTests
                 if (f.Op == "turn.delta")
                 {
                     Assert.True(f.DeltaSeq > dev1DeltaSeq);
+                    Assert.Null(f.Resync);
+                    Assert.Null(f.AccumulatedText);
                     dev1DeltaSeq = f.DeltaSeq!.Value;
                     dev1Text.Append(f.Delta);
                 }
@@ -1299,5 +1310,88 @@ public sealed class RemoteWorkbenchStreamTests
         {
             session = sid, task = sub2.GetProperty("task").GetString()
         });
+    }
+
+    // =========================================================================
+    // 7. R-73: Mid-Stream Snapshot Resync Carries Full Text While Live Deltas
+    //    Omit AccumulatedText
+    // =========================================================================
+
+    [Fact]
+    public async Task RemoteStream_MidStreamFreshSubscribe_SendsSnapshotResyncWithFullText_AndLiveDeltasOmitAccumulatedText()
+    {
+        await using var h = new Harness();
+        var (_, _, opToken, _) = await h.PairAndAuthAsync("Op-Phone", role: "operator", maxMode: "ask");
+
+        var sid = Guid.NewGuid().ToString("N");
+        await h.PostRemoteAsync(opToken, "/remote/v1/workbench/command", "create", new { session = sid, workspaceId = h.WorkspaceA });
+        var (_, snap) = await h.PostRemoteAsync(opToken, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        await h.PostRemoteAsync(opToken, "/remote/v1/workbench/command", "route", new
+        {
+            session = sid, expected = snap.GetProperty("seq").GetInt64(), model = "remote-test-model",
+            references = Array.Empty<long>(), external = false
+        });
+        (_, snap) = await h.PostRemoteAsync(opToken, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        await h.PostRemoteAsync(opToken, "/remote/v1/workbench/command", "draft", new
+        {
+            session = sid, version = snap.GetProperty("draftVersion").GetInt64(), text = "快照重同步测试"
+        });
+        (_, snap) = await h.PostRemoteAsync(opToken, "/remote/v1/workbench/query", "snapshot", new { session = sid, after = 0 });
+        var baselineSeq = snap.GetProperty("seq").GetInt64();
+
+        var midStream = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseTail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Model.Enqueue(async (_, onText, ct) =>
+        {
+            onText("PART-A|");
+            onText("PART-B|");
+            midStream.TrySetResult();
+            await releaseTail.Task.WaitAsync(ct);
+            onText("PART-C");
+            return new Completion("PART-A|PART-B|PART-C", [], new Usage(20, 10));
+        });
+
+        var reqId = Guid.NewGuid().ToString("N");
+        var (subSt, _) = await h.PostRemoteAsync(opToken, "/remote/v1/workbench/command", "submit", new
+        {
+            session = sid, request = reqId, expected = baselineSeq,
+            draftVersion = snap.GetProperty("draftVersion").GetInt64(),
+            revision = snap.GetProperty("revision").GetString(),
+            model = "remote-test-model", text = "快照重同步测试", write = false
+        }, requestId: reqId);
+        Assert.Equal(HttpStatusCode.OK, subSt);
+        await midStream.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Subscribe mid-stream with LastStreamEpoch=0 -> must receive snapshot resync carrying full accumulated text.
+        using var ws = await h.ConnectWsAsync(opToken);
+        await Harness.SendWsAsync(ws, new RemoteStreamClientMessage(
+            "subscribe", SessionId: sid, AfterCommittedSeq: baselineSeq, LastStreamEpoch: 0, LastDeltaSeq: 0));
+
+        RemoteStreamServerFrame? resyncFrame = null;
+        while (resyncFrame is null)
+        {
+            var f = await Harness.ReceiveWsAsync(ws, TimeSpan.FromSeconds(5));
+            Assert.NotNull(f);
+            if (f!.Op == "turn.delta") resyncFrame = f;
+        }
+        Assert.True(resyncFrame.Resync);
+        Assert.Equal("PART-A|PART-B|", resyncFrame.AccumulatedText);
+        Assert.Equal("PART-A|PART-B|", resyncFrame.Delta);
+
+        // Subsequent live delta arrives with Resync == null and AccumulatedText == null.
+        releaseTail.TrySetResult();
+        RemoteStreamServerFrame? liveFrame = null;
+        var sawAnswer = false;
+        while (!sawAnswer)
+        {
+            var f = await Harness.ReceiveWsAsync(ws, TimeSpan.FromSeconds(5));
+            Assert.NotNull(f);
+            if (f!.Op == "turn.delta") liveFrame = f;
+            if (f.Op == "journal.event" && f.Kind == "answer") sawAnswer = true;
+        }
+        Assert.NotNull(liveFrame);
+        Assert.Null(liveFrame!.Resync);
+        Assert.Null(liveFrame.AccumulatedText);
+        Assert.Equal("PART-C", liveFrame.Delta);
     }
 }
