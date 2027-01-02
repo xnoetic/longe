@@ -82,6 +82,8 @@
 
 ### Workbench / UI
 
+- [390-settings-tag-draft.md](390-settings-tag-draft.md) — 刷新设置时丢失正在输入的会话标签名，连续填写高级设置时提前提交下一项（PR #390）
+
 - [313-lead-legion-json.md](313-lead-legion-json.md) — 主干切换 JSON 源生成后，协作请求无法读写（PR #313）
 
 - [274-advanced-settings-refresh.md](274-advanced-settings-refresh.md) — 后台刷新使高级设置折回（PR #295）
