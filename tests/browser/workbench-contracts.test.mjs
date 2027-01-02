@@ -712,7 +712,12 @@ test('#226 / ThreadStateLedger dual-window concurrent streaming, reconnect, Send
   // Tag the exact DOM element before server acceptance to prove zero destroy/recreate.
   await pendingRow.evaluate(el=>{el.dataset.testIdentity='kept'})
 
-  submitGate.resolve()
+  // A-190. A pending receipt prevents autosave of the next input, so Cmd+Q must protect it.
+  try{
+    await desk1.locator('#input').fill('回执还没到，已经写下一句')
+    assert.equal(await w1.evaluate(()=>window.__longeFlushDrafts()),false)
+    assert.equal(await desk1.locator('#input').inputValue(),'回执还没到，已经写下一句')
+  }finally{submitGate.resolve()}
   await desk1.locator('#phase').filter({hasText:'运行中'}).waitFor()
   const acceptedRow=desk1.locator(`#record > article[data-send-key="${sendKey}"]`)
   assert.equal(await acceptedRow.getAttribute('data-delivery-state'),null)

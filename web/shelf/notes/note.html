@@ -39,19 +39,20 @@ header:has(+ textarea:focus-visible) { border-color:#9f3427 }
 <textarea aria-label="正文" placeholder="写下第一行…" rows="9"></textarea>
 <script>
 const text = document.querySelector('textarea')
-let revision
+let revision, savedText = ''
 const status = document.querySelector('[role=status]')
 const save = document.getElementById('save')
 text.disabled = save.disabled = true
 window.Longe.read().then(data => {
-  text.value = data.text
+  text.value = savedText = data.text
   revision = data.revision
   text.disabled = save.disabled = false
   status.textContent = '已打开'
   window.Longe.ready()
 })
 // D-18. A receipt confirms only the submitted text, including when the user kept typing.
-text.addEventListener('input',() => { status.textContent = '有修改未保存' })
+// R-103. Discarding a restored draft puts the formal text back in the editor.
+text.addEventListener('input',() => { status.textContent = text.value === savedText ? '已打开' : '有修改未保存' })
 save.onclick = async () => {
   const submitted = text.value
   save.disabled = true
@@ -59,6 +60,7 @@ save.onclick = async () => {
   try {
     const result = await window.Longe.save(submitted,revision)
     revision = result.revision
+    savedText = submitted
     status.textContent = text.value === submitted ? '已保存' : '有修改未保存'
   } catch (error) {
     status.textContent = error.message === 'DENIED' ? '保存失败，请保留原文并重新打开。' :

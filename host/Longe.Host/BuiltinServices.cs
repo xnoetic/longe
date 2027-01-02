@@ -496,7 +496,8 @@ internal sealed class BuiltinServices : IApplicationServices
              LibrarySource=currentWorkbench ? LibrarySource?.Invoke(binding.Owner.Key,binding.Generation) : null,
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null,
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
-             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
+             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null,
+             BundledWorkbench=currentWorkbench},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
         if (bundled) desk.IsRemoteDeviceRevoked=id=>IsRemoteDeviceRevoked?.Invoke(id) ?? true;

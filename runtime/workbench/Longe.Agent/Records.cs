@@ -38,6 +38,9 @@ public sealed record DeskBinding(string Identity, string Store, long Generation,
     public Func<string, bool, SensitivityLevel>? ModelMaxSensitivity { get; init; }
     // D-108 (#273, #274). Live runtime guard & stream watchdog thresholds from Host trusted settings.
     public Func<Longe.Agent.Core.AgentGuardSettings>? GuardSettings { get; init; }
+    // D-149, R-10, R-22. True only when the Host verified both the publisher identity and exact
+    // digest of its bundled workbench catalogue entry. Never supplied by an application or model.
+    public bool BundledWorkbench { get; init; }
 }
 // R-8, D-41, D-59. Only the Host names this place, and only for the workbench bundled with it. Earlier lists
 // the partitions the same bundled workbench used under older development signatures.

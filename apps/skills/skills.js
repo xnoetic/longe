@@ -223,7 +223,7 @@ function libraryRows() {
   return out
 }
 
-const noMatch = () => nothing('没有找到','没有哪一份的名称或说明里带' + quoted(typed()) + '。',button('清空筛选',() => { $('filter').value = ''; drawRows(); $('filter').focus() },'side'))
+const noMatch = () => nothing('没有找到','没有哪一份的名称或说明里带' + quoted(typed()) + '。',button('清空筛选',() => { $('filter').value = ''; markFilterScratch(); drawRows(); $('filter').focus() },'side'))
 function fold(which,words,open) {
   const item = button(words,() => { unfolded[which] = !open; drawRows() },'fold','fold:' + which)
   item.setAttribute('aria-expanded',String(open))
@@ -461,6 +461,7 @@ function turnTo(name,id) {
   drawRows()
   reopen(!!id)
   if (name === 'discover' && library && !found) rescan()
+  markFilterScratch()
 }
 /** What was open on this side, or the first of the library where there is room for both. */
 function reopen(picked) {
@@ -560,7 +561,37 @@ async function rescan() {
   box.setAttribute('aria-busy','false')
   if (!Longe.signal.aborted) drawRows()
 }
+// D-127, R-103. Keep non-empty filter/path text in the Host scratchpad so closing never pops a modal.
+let filterEpoch = 0, filterSavedEpoch = 0, filterTimer = 0, filterInFlight = null
+function markFilterScratch() {
+  if (Longe.checking || !Longe.draft) return
+  filterEpoch++
+  Longe.draft.setDirty?.(!!$('filter').value)
+  clearTimeout(filterTimer)
+  if (!Longe.signal.aborted) filterTimer = setTimeout(flushFilterScratch, 400)
+}
+function flushFilterScratch() {
+  clearTimeout(filterTimer)
+  return filterInFlight ||= persistFilterScratch().finally(() => { filterInFlight = null })
+}
+async function persistFilterScratch() {
+  while (filterSavedEpoch !== filterEpoch) {
+    const ep = filterEpoch, filter = $('filter').value
+    try {
+      if (Longe.signal.aborted) throw new Error('DENIED')
+      if (filter) await Longe.draft.write({ kind: 'skills.v1', tab, filter })
+      else await Longe.draft.clear()
+      filterSavedEpoch = ep
+    } catch (err) {
+      if (ep === filterEpoch) return { saved: false, hasUnsaved: !!filter, reason: err?.message || 'UNAVAILABLE' }
+    }
+  }
+  Longe.draft?.setDirty?.(false)
+  return { saved: true, hasUnsaved: !!$('filter').value }
+}
+
 async function start() {
+  const beforeLoad = filterEpoch
   quiet()
   failed = null
   drawTop()
@@ -568,6 +599,23 @@ async function start() {
   try { await load() } catch (error) { failed = why(error) }
   if (Longe.signal.aborted) return
   if (library && !library.skills.length) tab = 'discover'
+  let restoredFilter = ''
+  if (!Longe.checking && Longe.draft && beforeLoad === 0) {
+    try {
+      const saved = await Longe.draft.read()
+      if (!Longe.signal.aborted && filterEpoch === beforeLoad && saved?.exists && typeof saved.payload === 'string') {
+        const parsed = JSON.parse(saved.payload)
+        if (parsed?.kind === 'skills.v1' && typeof parsed.filter === 'string' && parsed.filter) {
+          if (parsed.tab === 'library' || parsed.tab === 'discover') tab = parsed.tab
+          restoredFilter = parsed.filter
+        }
+      }
+    } catch { /* ignore invalid scratchpad */ }
+  }
+  if (restoredFilter && !$('filter').value) {
+    $('filter').value = restoredFilter
+    filterSavedEpoch = filterEpoch
+  }
   drawTop()
   drawRows()
   reopen()
@@ -584,7 +632,7 @@ document.querySelector('[role=tablist]').onkeydown = event => {
   turnTo(tab === 'library' ? 'discover' : 'library')
   $(tab === 'library' ? 'tabLibrary' : 'tabDiscover').focus()
 }
-$('filter').oninput = drawRows
+$('filter').oninput = () => { drawRows(); markFilterScratch() }
 $('filter').onkeydown = event => {
   if (library && event.key === 'Enter' && !event.isComposing && tab === 'discover' && isPath(typed())) openTyped()
   if (event.key === 'ArrowDown') { event.preventDefault(); $('rows').querySelector('.pick')?.focus() }
@@ -602,6 +650,7 @@ window.addEventListener('longe:workspace',({ detail }) => {
 })
 // This window of it is over. What is written here can still be copied.
 Longe.signal.addEventListener('abort',() => { for (const item of document.querySelectorAll('button,input')) item.disabled = true })
+Longe.draft?.onFlush(flushFilterScratch)
 Longe.ready()
 // A copy on trial has no worker to ask (host R-38).
 if (!Longe.checking) start()

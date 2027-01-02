@@ -69,6 +69,7 @@
 
 ### Host / Browser
 
+- [392-draft-recovery.md](392-draft-recovery.md) — 另一窗口保存时清掉了未接手的草稿，部分满额草稿写入后无法读回（PR #392）
 - [385-split-layout.md](385-split-layout.md) — 缩窄窗口后项目栏遮住主区，超宽屏调到尽头又回跳（PR #385）
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
@@ -79,6 +80,7 @@
 
 ### Host / 应用管理
 
+- [020-bundled-key-rotation-drops-account-consent.md](020-bundled-key-rotation-drops-account-consent.md) — 升级 Longe 轮换随附应用开发签名后，GitHub 登录授权状态丢失
 - [016-tun-fake-ip-refused.md](016-tun-fake-ip-refused.md) — 本机启用 TUN Fake-IP 透明代理时，直连 HTTPS 登录与代发请求误报 `NETWORK_ADDRESS_REFUSED`
 - [388-production-pack.md](388-production-pack.md) — 正式档案要求排除调试标记，但打包只认调试标记（PR #388）
 - [359-wiring-late-refresh.md](359-wiring-late-refresh.md) — 旧查询覆盖确认或撤回后的接线列表（PR #359）
@@ -114,6 +116,7 @@
 ### Workbench / UI
 
 - [470-collaboration-review-and-ui.md](470-collaboration-review-and-ui.md) — 协作模式可切本机 Agent 绕过工具剥离、路径租约未接通及界面违背视觉规范（PR #470）
+- [021-account-consent-modal-layout-and-clipping.md](021-account-consent-modal-layout-and-clipping.md) — 账户授权弹窗窄栏堆叠双黄框、信息失序且底部说明被裁剪
 - [018-github-zero-install-missing-url.md](018-github-zero-install-missing-url.md) — GitHub 应用零仓库授权提示缺少可点击的安装链接
 - [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交

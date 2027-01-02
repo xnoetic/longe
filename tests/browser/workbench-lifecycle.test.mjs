@@ -360,6 +360,51 @@ test('S-6 / a delayed decision from a disabled generation cannot publish after r
     code:rejection.code,writes:0,receipts:0,externalRequests:0,authorityRestored:false}))
 })
 
+test('D-127 / incognito text stays out of ordinary projects and a conflicting draft survives close',
+  {timeout:90000},async t=>{
+  const {launch,temp,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page),input=desk.locator('#input')
+  const folder=join(temp,'草稿测试项目')
+  mkdirSync(folder)
+  await addFolder(page,folder)
+  await desk.locator('#projectLabel').filter({hasText:'草稿测试项目'}).waitFor()
+
+  // A-191. Select an existing project with an empty composer, the normal draft-carry path.
+  const writes=[]
+  page.on('request',r=>{
+    if(new URL(r.url()).pathname==='/api/service'&&r.postDataJSON()?.operation==='draft')writes.push(r.postDataJSON().input.text)
+  })
+  await desk.locator('#more').click()
+  await desk.getByRole('menuitem',{name:'新建无痕会话（零记忆）'}).click()
+  await desk.locator('#incognitoBadge').waitFor()
+  await input.fill('只在无痕会话里输入')
+  await desk.locator('#chooseProject').click()
+  await desk.getByRole('menuitem',{name:'草稿测试项目'}).click()
+  await desk.locator('#projectLabel').filter({hasText:'草稿测试项目'}).waitFor()
+  await desk.locator('#chooseProject:enabled').waitFor()
+  assert.equal(await input.inputValue(),'')
+  await input.fill('普通会话草稿')
+  await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  assert.deepEqual(writes,['普通会话草稿'])
+
+  // A-190. Hold this window's write while the other window advances its revision.
+  const other=await launch(),otherDesk=await openApp(other)
+  await until(async()=>await otherDesk.locator('#input').inputValue()==='普通会话草稿','shared draft')
+  const gate=await hold(page,'service',b=>b.operation==='draft'&&b.input.text==='先前窗口的新输入')
+  try{
+    await input.fill('先前窗口的新输入')
+    await gate.held
+    await otherDesk.locator('#input').fill('另一个窗口的更新')
+    await otherDesk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
+  }finally{gate.release()}
+  await desk.locator('#draft').filter({hasText:'草稿有冲突'}).waitFor()
+  await button(page.locator('#opened'),'关闭'+appName+'的页面').click()
+  await button(page.locator('#modal'),'留下').click()
+  assert.equal(await input.inputValue(),'先前窗口的新输入')
+  assert.equal(await otherDesk.locator('#input').inputValue(),'另一个窗口的更新')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
   const {launch,run,errors,outside}=await entry(t)
@@ -394,8 +439,8 @@ test('S-17 / thirty real close and reopen cycles with a long retained draft',
       times.push(Math.round(performance.now()-start))
     }
     await button(page.locator('#opened'),'关闭'+appName+'的页面').click()
-    await button(page.locator('#modal'),'关闭页面').click()
     await page.locator('#library').waitFor()
+    assert.ok(!await page.locator('#modal').isVisible(),'Routine close must not show confirmation modal (D-127)')
     assert.equal(await page.locator('#surface iframe').count(),0)
     // Leave the closing control and let the desk paint before counting retained DOM and handlers.
     await page.mouse.move(0,0)
