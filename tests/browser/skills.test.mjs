@@ -256,6 +256,8 @@ test('S-3, A-7, A-8, A-15, A-16 / what changed in the folder is shown before it 
   rmSync(source,{ recursive:true })
   await tap(page,'检查更新')
   await said(page,'原来的文件夹找不到了。库里的两版不变。')
+  // Longe comes back on another port. A window left open keeps asking the old one, which then counts as outside.
+  await page.close()
   own.run('bash','build/local.sh','down')
   own.up = false
   own.origin = own.run('./desktop/应用管理.command').origin

@@ -39,6 +39,11 @@ internal static class AcpReplayBudget
 
         """;
 
+    internal const string TextOnlyHeader = """
+        这次只处理下面给出的文字，直接回复结果：不要使用任何工具，不要读文件，也不要联网。
+
+        """;
+
     // Conservative, deterministic estimator: 1 token per non-ASCII rune (CJK-safe), ceil(asciiBytes / 4),
     // plus a small per-message framing allowance.
     internal static int EstimateTokens(string text)
