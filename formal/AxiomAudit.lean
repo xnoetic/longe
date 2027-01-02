@@ -1181,8 +1181,6 @@ import Formal
 #print axioms Formal.LiupeiGate.measure_quick_progress
 #print axioms Formal.LiupeiGate.measure_full_progress
 #print axioms Formal.LiupeiGate.review_progress
-#print axioms Formal.LiupeiGate.v4_irreversible_never_done
-#print axioms Formal.LiupeiGate.v4_quiet_independent_of_openHeavy
 #print axioms Formal.LiupeiGate.run_irreversible_progress
 #print axioms Formal.LiupeiGate.verify_irreversible_progress
 
