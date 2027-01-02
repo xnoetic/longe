@@ -286,7 +286,8 @@ def formal():
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+    # PR #445 (#64) extended harness-protocol-vectors.json from 604 to 672 cases.
+    if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
     liupei_cases = json.loads(liupei)["vectors"]
