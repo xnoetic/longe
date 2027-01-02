@@ -4,7 +4,7 @@ using Longe.Agent;
 
 namespace Longe.Agent.Tests;
 
-// S-107, R-22 T-122 (#420). A refused path says where the file really is, and never what lies outside.
+// S-107, R-22 (#420). A refused path says where the file really is, and never what lies outside.
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability","CA1416",Justification="Longe runs on macOS and Linux.")]
 public sealed class ProjectToolsNearPathTests : IDisposable
 {

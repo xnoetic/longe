@@ -71,7 +71,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
     internal const int MaxOutput=32*1024,MaxArtifactCaptureBytes=4*1024*1024;
     private static readonly HashSet<string> Skipped=new(StringComparer.OrdinalIgnoreCase)
         {".git","node_modules","bin","obj",".venv","__pycache__",".lake",".next","dist","target"};
-    // T-122 (S-107, #420). Folders whose contents never show up as a suggested path, even inside the project.
+    // R-22 (S-107, #420). Folders whose contents never show up as a suggested path, even inside the project.
     private static readonly HashSet<string> Private=new(StringComparer.OrdinalIgnoreCase){".ssh",".gnupg",".aws",".config",".kube"};
     internal int NearScan { get; init; }=10_000;
     internal TimeSpan NearTime { get; init; }=TimeSpan.FromMilliseconds(50);
@@ -355,7 +355,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
         return path!=real && Inside(path,real) ? Path.GetRelativePath(real,path) : path;
     }
 
-    // T-122. Same checks as Bytes, with the requested path and a next step in the refusal.
+    // R-22, S-107. Same checks as Bytes, with the requested path and a next step in the refusal.
     private byte[] Load(string path)
     {
         if (Directory.Exists(path))
@@ -372,7 +372,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
             : $"{what}不存在：{Label(path)}。请先用 {Find} 按文件名模式定位。");
     }
 
-    // T-122. At most three paths inside the project, found within a fixed budget. Links, skipped build folders,
+    // R-22, S-107. At most three paths inside the project, found within a fixed budget. Links, skipped build folders,
     // Longe's own folders and private folders such as .ssh are never entered, so nothing outside is ever probed.
     private string[] Near(string path,bool folders)
     {
