@@ -270,7 +270,8 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(inputs) != 700 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations to the 700 prior cases.
+    if len(inputs) != 734 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]
@@ -668,6 +669,16 @@ def browser():
     run(["python3","-B","build/check-results.py","desk.xml"])
     if len(list(ET.parse(output("desk.xml")).iter("testcase"))) < 5:
         raise ValueError("Missing desk and local Agent checks")
+    # Calendar A-1 to A-9 (D-121, D-129). The almanac on its own, then the whole application on the prebuilt Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "calendar.xml"),
+         "tests/calendar-almanac.test.mjs","tests/browser/calendar.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","calendar.xml"])
+    if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 9:
+        raise ValueError("Missing calendar checks")
+    for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
+        output(image + ".png")
     # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
     for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
                                     ("team.xml","tests/browser/team.test.mjs",2)):

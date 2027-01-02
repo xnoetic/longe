@@ -194,7 +194,9 @@ internal sealed record Note(string Kind, string Text="", string? Task=null, JobS
     // Skills R-13. Only report findings confirmed against the job's local catalogue.
     SkillReviewReport? SkillReview=null,
     // R-68. Validated rendering data belongs to a completed answer, separate from its shareable text.
-    string? Ui=null);
+    string? Ui=null,
+    // S-12. An opaque binding only. No key, address, prompt, file or pending operation.
+    ChatChoice? ChatReceipt=null, bool? EffortOnly=null);
 internal sealed record MemoryNoticeRecord(
     string Kind,
     string? MemoryId=null,

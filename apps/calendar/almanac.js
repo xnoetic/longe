@@ -201,6 +201,17 @@ const LongeAlmanac = (() => {
     return ZODIAC[offset]
   }
 
+  // R-3, S-8. An annual lunar reminder carries its own month/day, separate from its start date.
+  function lunarLabel({ lunarMonth, lunarDay, lunarLeap }) {
+    if (!LUNAR_MONTHS[lunarMonth] || !LUNAR_DAYS[lunarDay]) return ''
+    return (lunarLeap ? '闰' : '') + LUNAR_MONTHS[lunarMonth] + '月' + LUNAR_DAYS[lunarDay]
+  }
+
+  function matchesLunar({ lunarMonth, lunarDay, lunarLeap }, lunar) {
+    return !!lunar && lunar.month === lunarMonth && lunar.isLeap === !!lunarLeap &&
+      lunar.day === Math.min(lunarDay, lunar.daysInMonth)
+  }
+
   function lunarForDate(y, m, d) {
     const target = dayNumber(y, m, d)
     let ly = y
@@ -225,6 +236,7 @@ const LongeAlmanac = (() => {
           month: mo.month,
           day,
           isLeap: mo.isLeap,
+          daysInMonth: mo.days,
           isLastDayOfYear,
           ganZhi: ganZhiYear(ly),
           zodiac: zodiacYear(ly),
@@ -345,6 +357,8 @@ const LongeAlmanac = (() => {
     solarTermForDate,
     solarTermDatesInYear,
     lunarForDate,
+    lunarLabel,
+    matchesLunar,
     dayInfo,
     monthGrid
   })
