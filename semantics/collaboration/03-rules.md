@@ -94,19 +94,23 @@ App/项目元数据、任务正文、Agent 产出的技能、知识图谱边及�
 
 会议室的规则由独立夹具在体验之前冻结。两次脚本体验使用各自的新会话，只接收任务、入口与获准的合成输入。验收直接读取隔离目录中的候选，验证实际内容摘要、错误候选和拒绝路径。合成的采纳或拒绝只记为演练，不能写成真实所有者已采纳。
 
-## CR-21 只读能力图谱投影与撤权不可恢复（#70、CR-10）
+## CR-21 只读能力图谱投影与撤权不可恢复（要形式化 · #70、CR-10）
 
-图谱由 `#63` 能力快照与 `#67`/`#69`/`#71`/`#72` 权威事实单向投影生成，任何图谱边永不授予权限或覆盖源记录。能力/技能被撤回后，新任务发现不再返回该版本，旧任务仍可查当时的权限内证据但不得复用已撤授权；从权威事实全量重建图谱时绝不恢复已撤销能力。
+图谱由 `#63` 能力快照与 `#67`/`#69`/`#71`/`#72` 权威事实单向投影生成，任何图谱边永不授予权限或覆盖源记录。能力/技能被撤回后，新任务发现不再返回该版本，旧任务仍可查当时的权限内证据但不得复用已撤授权；从权威事实全量重建图谱时绝不恢复已撤销能力，并支持权威快照导出与重建校验：重建后版本号不变，启用集合与版本号不符或记录重复的快照拒绝重建。
 
-## CR-22 技能候选沉淀与 R-13 边界（#70、R-13、R-14）
+## CR-22 技能候选沉淀与 R-13 边界（要形式化 · #70、R-13、R-14）
 
 沉淀候选须记录来源、维护人、作用域、有效版本与独立回归证据，经人类批准后才可进入候选目录并保留修订号支持回退与撤回。按工作台 [R-13](../workbench/03-rules.md) 现行规则，随工作台交付的签名目录仍只认随附技能；将沉淀技能正式纳入随附目录须先修订 R-13 并由所有者裁定。
 
 同一能力与版本只绑定一个内容摘要。维护者不能给自己验收或批准。发现和复用都须核对当前能力快照、应用代次和可见范围。撤回后，同步去掉以该能力为任一端点的所有关联，不向旧投影追加事实。
 
-## CR-23 零真实支出异构/影子成本对比账本（#70）
+## CR-23 零真实支出异构对照、双向误判、组织涌现沙箱与影子经济账本（要形式化 · #70）
 
 对照实验期间固定提供方与模型（禁止智能路由静默换源），无授权不得切模或继续支出。影子账本明确区分实付（本机离线恒为 `0`）、估算节省与真实收入（恒为 `0`），不启用钱包或交易；指标按每个验收通过产出的成本（含失败、重跑、监督与人工时间）与工期核算，不以 issue 数、发言数或自评当价值。
+
+1. **双向误判度量（防伪严格空转）**：对照账本与异构试验运行器（`HeterogeneousExperimentRunner`）在统计「误放行数（`MissedDefectCount` / `FalseAcceptanceRate`）」的同时，必须并列核算「**误拒数（`FalseRejectionCount` / `FalseRejectionRate`）**」、误拒浪费 Token（`FalseRejectionWastedTokens`）、迫使用户手动绕过次数（`UserBypassCount`）与「净有效交付比（`NetEffectiveDeliveryRatio`）」。拒绝一切合规候选的流程即便零漏放，其净有效交付比恒为 `0`。误放行率以有缺陷的样本为分母，误拒率以合规样本为分母；没有对应样本或缺少真值时不给比率。净有效交付比以全部样本为分母，只可在同一批样本之间比较。运行结果与冻结样本的真值、提供方或模型不符时，整次对照作废。
+2. **组织涌现同预算沙箱（`OrganizationEmergenceSandbox`）**：仅允许提出新的角色分工并在相同预算上限与冻结样本上对照固定分工；严禁自行任命、合并职责分离角色（如执行者与批准者/评审与盲测）或扩权，不得超出基线预算。权限上限按角色逐一比对，基线没有的角色只能只读，批准者不得更换；提案者不得给自己增加角色。预算按实际请求数与 Token 累计，固定分工自身超支时对照无效。漏放增多不算提升；净有效交付相同时，漏放更少或单位成本更低才算改进。若建议分工相对固定分工无净有效交付提升，必须显式返还 `NoGainDiscard` 结束实验，不伪报收益。
+3. **影子经济闭环与对账停机（`ShadowEconomyLedger`）**：对报价、预算上限与不可变哈希链影子回执独立对账，实付（`ActualSpend`）与真实收入（`RealRevenue`）恒为 `0`，禁止启用真实钱包；触发预算上限超支（`SHADOW_BUDGET_HALT`）或回执链对账失配（`SHADOW_RECONCILE_MISMATCH`）时确定性停机并拒收后续记录。同一 `EntryId` 只能入账一次。账本目前只在内存中，尚无产品入口。
 
 用量、耗时和影子成本不得为负数。没有验收通过的产出时，单位成本和单位耗时记为不可计算。授权切换后锁定新的模型与提供方。
 
@@ -165,6 +169,7 @@ Legion 支持 `relay`、`pincer`、`race`、`cover` 四种显式阵型编排执�
 | CR-1、CR-2、CR-3、CR-4 | `formal/Formal/WorkOwnership.lean` | `WorkOwnershipDecisions`（`WorkItemOwnership.cs`） |
 | CR-5、CR-6 | `formal/Formal/WorkOwnership.lean` | `CrossRoleBudgetDecisions`（`CrossRoleBudgetLedger.cs`） |
 | CR-7、CR-8、CR-9、CR-10、CR-11 | `formal/Formal/CharterGate.lean` | `CharterGateDecisions`（`ExecutableCharterGate.cs`） |
+| CR-21、CR-22、CR-23 | `formal/Formal/CapabilityEconomy.lean` | `CapabilityEconomyDecisions`（`CapabilityLedgerAndGraph.cs`） |
 | CR-24、CR-25、CR-26、CR-27 | `formal/Formal/TaskBoard.lean` | `TaskBoardDecisions`（`TaskBoard.cs`） |
 | CR-30、CR-31、CR-32、CR-34、CR-36、CR-37、CR-38 | `formal/Formal/LeadLegion.lean` | `LeadLegionDecisions`（`LeadCoordinator.cs`） |
 
