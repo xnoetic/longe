@@ -69,6 +69,7 @@ POST_SAMPLES = {
           "daemon/devices/{deviceId}/update", "daemon/devices/{deviceId}/revoke",
           "daemon/disconnect-all", "daemon/preserved-commands/{id}/stop", "daemon/notices/{id}/dismiss",
           "models/key/set", "models/key/clear", "projects", "projects/remove",
+          "shiye/suban/agent-preference", "shiye/suban/typeset",
           "remote-bridge/pair", "remote-bridge/hosts/{hostId}/address", "remote-bridge/hosts/{hostId}/remove",
           "remote-bridge/hosts/{hostId}/connect", "remote-bridge/hosts/{hostId}/query",
           "remote-bridge/hosts/{hostId}/command", "remote-bridge/hosts/{hostId}/approve",
@@ -557,6 +558,8 @@ def sample_body(path: str) -> bytes:
         "/api/models/key/clear": {"route": "openai"},
         "/api/projects": {"path": "/nonexistent"},
         "/api/projects/remove": {"idOrPath": "missing"},
+        "/api/shiye/suban/agent-preference": {},
+        "/api/shiye/suban/typeset": {"bookId": "missing", "noteId": "missing"},
         "/api/remote-bridge/pair": {},
         "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:17311"},
         "/api/remote-bridge/hosts/{hostId}/query": {"operation": "state", "input": {}},
@@ -686,7 +689,7 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         elif path in ("/api/developer/folder", "/api/preferences/instructions-folder"):
             # Native macOS osascript folder picker cannot run headless; verify UI-only auth guard (403).
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
-        elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/")) and path != "/api/remote/enabled") or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
+        elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/", "/api/shiye/suban/")) and path != "/api/remote/enabled") or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
             # Exercise the group-level UI/cli-admin guard with an ordinary lg owner credential.
             # Never start daemons, create pairings, connect remote hosts, or mutate projects/keys in this sweep.
             req_path = actual_path + ("?sessionId=s1" if path == "/api/remote-bridge/hosts/{hostId}/pending" else "")
@@ -827,7 +830,7 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         require(status == 200 and entry.get("json") == {"hosts": []}, check + " remote bridge hosts empty")
     elif method == "GET" and path in ("/api/projects", "/api/models/providers"):
         require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no workbench desk")
-    elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/"))) or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
+    elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/", "/api/shiye/suban/"))) or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
         require(status == 403 and entry.get("json", {}).get("code") == "DENIED", check + " no implicit consent")
     elif path == "/api/rail/groups":
         require(status == 200 and entry.get("json") == {"collapsedGroups": [], "revision": 0},
