@@ -139,7 +139,9 @@ internal static class Contracts
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && webTools && method==null ? new[]{WebTools.Search,WebTools.Fetch} : Array.Empty<string>(),
-            ..executor=="longe" ? project?.Offered ?? [] : []
+            ..executor=="longe" ? project?.Offered ?? [] : [],
+            // R-44 to R-47 (#418). 六辔 Agent works with the same project tools plus the three ledger tools.
+            ..executor=="longe" && dialogue && project is {Gate:true} && project.Mode!=AccessMode.Plan ? LiupeiGateText.Tools : []
         ];
         var filtered=Longe.Agent.Core.TurnToolGate.FilterToolNames(raw);
         Longe.Agent.Core.TurnSkillGate.AssertNoSkillLoaderTools(filtered);
@@ -174,6 +176,7 @@ internal static class Contracts
         var activeDialogue=executor!="liupei" && dialogue;
         var policy=executor=="liupei" ? (hasGraph ? LiupeiPolicy : LiupeiChat) :
             activeProject==null ? Policy : Policy.Replace("不能声称文件已写入。","没有相应的工具结果，不能声称已写入或已运行。");
+        if (activeDialogue && activeProject is {Gate:true}) policy=LiupeiGateText.Policy+"\n"+policy;
         if (activeDialogue)
             policy=policy.Replace("缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。",
                 "先自行查证现状；遇到真正影响外观、行为或取舍的意图歧义时，不要输出残缺猜想，直接调用 ask_user 发起选择题访谈（给出 2–4 个具体候选、每项附反例并标出推荐项）。");
@@ -428,6 +431,10 @@ internal static class Contracts
             else if (call.Name==Dialogue.Todo)
             {
                 if (!Dialogue.TryTodos(call,out _,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (LiupeiGateText.Known(call.Name))
+            {
+                if (!LiupeiGateText.TryVerify(call,out var err)) errors[call.Id]="错误："+err;
             }
             else if (call.Name==Dialogue.Ask)
             {

@@ -81,7 +81,9 @@ public sealed partial class ApplicationCenter
                 throw new HostError("INTERFACE_NOT_DECLARED");
             if (Worker(page.Key,page.Generation) is not { } own || !Answers(own.Worker.Current(page.Generation),false))
                 throw new HostError("PROVIDER_STOPPED");
-            flight = Fly(page,user.Id,null,own.Worker,null,"",structure,input);
+            var appIdentity = slots.TryGetValue(page.Key, out var ownSlot) ? ownSlot.Label.Identity : "";
+            var effectiveInput = InjectGitHubWorkerPartition(appIdentity, input);
+            flight = Fly(page,user.Id,null,own.Worker,null,"",structure,effectiveInput);
         }
         var changesLock = operation is "setSensitivity" ||
             operation is "saveDay" or "renameBook" or "updateManuscript" && input.TryGetProperty("sensitivity", out _);

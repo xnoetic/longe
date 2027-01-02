@@ -39,6 +39,7 @@ internal static class HostRoutes
         AppWorkerRoutes.Map(app, center);
         AppNetworkRoutes.Map(app, center);
         AppAccountRoutes.Map(app, center);
+        GitHubActionRoutes.Map(app, center);
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);
@@ -50,7 +51,8 @@ internal static class HostRoutes
         if (remoteBridge is not null)
             RemoteClientBridgeRoutes.Map(app, remoteBridge);
         CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
-            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher));
+            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher,
+            resolveGitHubWorkerHome: center.GitHubWorkerHome));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
