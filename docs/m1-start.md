@@ -117,7 +117,7 @@ export LONGE_DEV_PREBUILT=1
 - `local-author.pk8` 和 `author.spki` 是首次打包时生成的本机打包密钥。同一调试档案的 `lg pack` 和应用管理的「打包」用同一把。前者只能由当前用户读取，Longe 不提供导出，不要复制、打印或提交。正式档案单独生成和保管密钥。
 - 更新后，Longe 不再读取或写入旧版的开关记录。以前停用的应用仍停用，内容保留。需要使用时，在应用管理中逐个启用（宿主 R-1、S-22）。
 - `workbench-sessions-v1/` 保存随附工作台固定位置的会话、历史、草稿、附件和产物；更换开发签名后照旧使用，首次升级时接管最近一份随附工作台旧分区。旧页面、外发授权、待批准操作和终端补全同意不随之带过来。默认开发档案固定使用回环 `127.0.0.1:17310`，`endpoint.json` 记录当前实例端口和实例标识。
-- `bundled-<应用 ID>-v1/` 是带后台程序的随附应用存东西的固定位置，更换开发签名后照旧使用（宿主 R-45）。技能库在 `bundled-ai.longe.skills-v1/private/library/` 里：收进来的技能各留两版，另有一份登记。思维白板在 `bundled-ai.longe.whiteboard-v1/private/` 里：每块白板一个文件，另有每日副本、图片和文件，以及能直接读的 Markdown。账本在 `bundled-ai.longe.ledger-v1/private/` 里：存放 `ledger.json`、最近七天每日副本与可直接读取的 CSV 和汇总 Markdown。拾页笔记和日历也各有一个。
+- `bundled-<应用 ID>-v1/` 是带后台程序的随附应用存东西的固定位置，更换开发签名后照旧使用（宿主 R-45）。技能在 `bundled-ai.longe.jineng-v1/private/library/` 里：收进来的技能各留两版，另有一份登记。白板在 `bundled-ai.longe.baiban-v1/private/` 里：每块白板一个文件，另有每日副本、图片和文件，以及能直接读的 Markdown。账本在 `bundled-ai.longe.zhangben-v1/private/` 里：存放 `ledger.json`、最近七天每日副本与可直接读取的 CSV 和汇总 Markdown。笔记和日历也各有一个。
 - `applications/<身份摘要>/` 下保存各应用的身份、安装与回执记录，随附工作台以外的应用还在这里保存各自独立的内容文件。带后台程序的应用多两个目录：`private/` 是后台程序存下的文件，停用、升级和卸载都不动它；`program/` 是核对过的程序，卸载时一起删掉（宿主 R-37、R-42）。旧单应用开发档案上的已保存草稿从管理页单独导出。安装记录损坏时先保留原件，避免删除后重新初始化。
 - `./lg reset` 默认只预览。停止实例后，`./lg reset --write` 会将完整开发目录改名保存在相邻位置。它不删除原数据。新档案不会自动信任上个档案制作的包。
 

@@ -65,7 +65,7 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A91_ThisBuildBringsTheWorkbenchAndAWorkingSkillLibrary()
     {
-        const string library = "ai.longe.skills", shiye = "ai.longe.shiye", calendar = "ai.longe.calendar", whiteboard = "ai.longe.whiteboard", ledger = "ai.longe.ledger", github = "ai.longe.github";
+        const string library = "ai.longe.jineng", shiye = "ai.longe.biji", calendar = "ai.longe.rili", whiteboard = "ai.longe.baiban", ledger = "ai.longe.zhangben", github = "ai.longe.github";
         var services = new BuiltinServices(home);
         Assert.Equal([("ai.longe.workbench",true,false),(library,false,true),(shiye,false,true),(calendar,false,true),(whiteboard,false,true),(ledger,false,true),(github,false,true)],services.Included.Select(b =>
             (VerifiedPackage.Inspect(b.Bundle,b.PublicKey).Application!.PackageId,b.Home,b.Program != null)));

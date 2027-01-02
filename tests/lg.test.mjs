@@ -741,7 +741,7 @@ test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once
   if (process.platform !== 'win32') {
     const evilProfile = join(dir, 'evil')
     mkdirSync(evilProfile, { mode: 0o700 })
-    symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.shiye-v1'))
+    symlinkSync(dir, join(evilProfile, 'bundled-ai.longe.biji-v1'))
     assert.throws(() => seedShiyeDemo(evilProfile, pub), { code: 'INVALID_TARGET' })
   }
 })
@@ -763,6 +763,29 @@ test('ui seed previews by default and writes only three standalone synthetic cas
   assert.equal(surface('choices').components.at(-1).action.event.name,'choose')
   assert.equal(surface('readonly').dataModel.total,4280)
   assert.deepEqual(surface('invalid').components[0].children,['missing'])
+})
+
+test('M17 #407. lg data seed agui previews by default, writes synthetic fixtures on --write, and lg why agui explains offline', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-lg-agui-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const preview = cli(dir, ['data', 'seed', 'agui'], 0)
+  assert.equal(preview.status, 'preview')
+  assert.equal(preview.result.changed, false)
+
+  const seeded = cli(dir, ['data', 'seed', 'agui', '--write'], 0)
+  assert.equal(seeded.status, 'ok')
+  assert.equal(seeded.result.syntheticOnly, true)
+  t.after(() => rmSync(seeded.result.directory, { recursive: true, force: true }))
+  assert.ok(existsSync(seeded.result.files.contractFixtures))
+  assert.ok(existsSync(seeded.result.files.baiciSamples))
+  assert.ok(existsSync(seeded.result.files.subagentMatrix))
+
+  const why = cli(dir, ['why', 'agui', 'disable'], 0)
+  assert.equal(why.status, 'ok')
+  assert.equal(why.result.defaultEnabled, false)
+  assert.equal(why.result.enableConfigKey, 'LongeWorker:AgUi:Enabled')
+  assert.equal(why.result.handbook, 'docs/ag-ui-handbook.md')
 })
 
 // M18 (#430): remote-daemon seed, why & doctor diagnostics are read-only / secret-free.

@@ -100,7 +100,7 @@ function writeSyntheticSession(storeDir, owner, sessionId, { incognito = false, 
 }
 
 function readShiyePrivate(profileDir) {
-  const priv = join(profileDir, 'bundled-ai.longe.shiye-v1', 'private')
+  const priv = join(profileDir, 'bundled-ai.longe.biji-v1', 'private')
   const indexPath = join(priv, 'index.json')
   if (!existsSync(indexPath)) return { books: [], fullBooks: [] }
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
@@ -247,7 +247,7 @@ test('M15 #333 / Workbench one-click note capture into Shiye, sourceKey grouping
 
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(wbEntry && shiyeEntry)
   let st = await trusted(page, '/api/state')
   if (!st.applications.some(a => a.key === wbEntry.key)) await installBundle(wbEntry.bundle)
@@ -464,7 +464,7 @@ test('M15 #333 / Workbench one-click note capture into Shiye, sourceKey grouping
   assert.ok(!incogNote.body.includes(sidIncog))
   assert.equal(incogNote.capture?.sessionPointer ?? null, null)
   // Verify ZERO mention of sidIncog anywhere in Shiye private directory!
-  const shiyePrivRoot = join(profileDir, 'bundled-ai.longe.shiye-v1', 'private')
+  const shiyePrivRoot = join(profileDir, 'bundled-ai.longe.biji-v1', 'private')
   const scanFiles = dirPath => readdirSync(dirPath, { withFileTypes: true }).flatMap(e =>
     e.isDirectory() ? scanFiles(join(dirPath, e.name)) : [join(dirPath, e.name)])
   for (const f of scanFiles(shiyePrivRoot)) {

@@ -71,7 +71,7 @@ async function waitForNewBrowserUrl(logFile, previousCount) {
 }
 
 function readShiyePrivate(profileDir) {
-  const priv = join(profileDir, 'bundled-ai.longe.shiye-v1', 'private')
+  const priv = join(profileDir, 'bundled-ai.longe.biji-v1', 'private')
   const indexPath = join(priv, 'index.json')
   if (!existsSync(indexPath)) return { books: [], fullBooks: [], manuscripts: [] }
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
@@ -224,7 +224,7 @@ test('M15 #341 / Clean profile single `./lg data seed --write` creates complete 
   await page.locator('#library').waitFor()
 
   const cat = await trusted(page, '/api/catalogue')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   const preview = await trusted(page, '/api/preview', shiyeEntry.bundle)
   const change = { action: preview.action, requestId: crypto.randomUUID().replaceAll('-', ''), digest: preview.digest, revision: preview.revision, generation: preview.generation }
   const trial = await trusted(page, '/api/trial', { key: preview.key, change, package: shiyeEntry.bundle, seal: preview.seal })
@@ -328,8 +328,8 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   // Install bundled Workbench, bundled Skill Library (with 「灯下排版」), and bundled Shiye Notes!
   const cat = await trusted(page, '/api/catalogue')
   const wbEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.workbench')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
-  const skillsEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.skills')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
+  const skillsEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.jineng')
   assert.ok(wbEntry && shiyeEntry && skillsEntry, 'All bundled apps must exist')
   const st0 = await trusted(page, '/api/state')
   for (const entry of [wbEntry, skillsEntry, shiyeEntry]) {

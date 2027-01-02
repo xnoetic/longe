@@ -96,6 +96,7 @@
 
 ### Workbench / Agent
 
+- [414-agui-handoff.md](414-agui-handoff.md) — 工作台外部交接没有接通真实宿主
 - [010-answer-during-command-drain.md](010-answer-during-command-drain.md) — 后台命令收尾时，已经显示的回答从会话中短暂消失
 - [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
@@ -113,6 +114,7 @@
 
 ### Workbench / UI
 
+- [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
 - [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
 - [011-workbench-redraw.md](011-workbench-redraw.md) — 任务进度刷新时，设置输入被清空，会话组按钮漏掉点击
@@ -131,6 +133,11 @@
 
 ### Worker
 
+- [410-agui-admission.md](410-agui-admission.md) — 无效版本受理和断线后文本缺失
+- [412-agui-receipts.md](412-agui-receipts.md) — 访谈问题过早消费、续答重试与停止归属
+- [413-agui-interop.md](413-agui-interop.md) — 客户端没有真正走完续答与恢复
+- [415-agui-baici.md](415-agui-baici.md) — 从回答正文误提取卡片与可见历史不一致
+
 - [371-worker-a11-script-race.md](371-worker-a11-script-race.md) — A-11 的外部回合抢先取走无效标签工具调用（#294、#295）
 
 ### Memory / AgentCore
@@ -140,3 +147,4 @@
 ### Relay / E2E
 
 - [006-relay-concurrent-frame-order-and-close-boundary.md](006-relay-concurrent-frame-order-and-close-boundary.md) — 并发加密帧乱序破坏单调帧序、关闭后仍有在途交付，以及双端配对码与凭据压缩边界漂移（#244 / PR #254）
+- [469-linux-browser-gate.md](469-linux-browser-gate.md) — Linux 上终端用比例字体绘制，两条浏览器用例只按 macOS 写（修主干门禁时发现）

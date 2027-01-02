@@ -402,7 +402,7 @@ public sealed class ScratchpadHostTests : IDisposable
         foreach (var item in center.State().Bundled.Where(b => b.Prepare))
             await InstallAsync(center, byKey[item.Key]);
 
-        return await center.OpenAsync(center.State().Applications.Single(a => a.Id == "ai.longe.shiye").Key);
+        return await center.OpenAsync(center.State().Applications.Single(a => a.Id == "ai.longe.biji").Key);
     }
 
     [Fact]
@@ -416,11 +416,11 @@ public sealed class ScratchpadHostTests : IDisposable
         var openShiye = await OpenShiyeAsync(center, services);
         var shiyeKey = openShiye.Key;
 
-        // Bundled worker app allows > 256 KiB (up to 2 MiB) and writes to fixed R-45 bundled-ai.longe.shiye-v1/scratchpad.json.
+        // Bundled worker app allows > 256 KiB (up to 2 MiB) and writes to fixed R-45 bundled-ai.longe.biji-v1/scratchpad.json.
         var largeDraft = new string('书', 120 * 1024); // ~360 KiB UTF-8 (> 256 KiB general cap)
         var saved = await center.ScratchpadAsync(new AppScratchpadRequest(shiyeKey, openShiye.Generation, openShiye.Token, "write", largeDraft));
         Assert.True(saved.Exists);
-        var fixedScratch = Path.Combine(home, "bundled-ai.longe.shiye-v1", DevelopmentProfile.Scratchpad);
+        var fixedScratch = Path.Combine(home, "bundled-ai.longe.biji-v1", DevelopmentProfile.Scratchpad);
         Assert.True(File.Exists(fixedScratch));
 
         // Trigger worker private dir creation by calling state, then verify ExportFilesAsync ZIP excludes scratchpad.json.
@@ -432,7 +432,7 @@ public sealed class ScratchpadHostTests : IDisposable
         finally { center.LeaveWiring(page); }
 
         // Create a real file in private dir if needed so ExportFilesAsync produces an archive, and check entries.
-        var privateDir = Path.Combine(home, "bundled-ai.longe.shiye-v1", "private");
+        var privateDir = Path.Combine(home, "bundled-ai.longe.biji-v1", "private");
         Directory.CreateDirectory(privateDir);
         File.WriteAllText(Path.Combine(privateDir, "probe.txt"), "formal");
         using var zipStream = new MemoryStream();

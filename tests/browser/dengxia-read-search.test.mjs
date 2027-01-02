@@ -412,7 +412,7 @@ async function runReader(t, ask) {
     await tab.close()
 
     // S-97. Keeping the reader alive matters when it is already in the side pane.
-    const shiye=cat.find(c=>JSON.parse(c.bundle.manifest).packageId==='ai.longe.shiye')
+    const shiye=cat.find(c=>JSON.parse(c.bundle.manifest).packageId==='ai.longe.biji')
     if (!st1.applications.some(a=>a.key===shiye.key)) await installBundle(shiye.bundle)
     const beside=await openReaderTab(shiye.key)
     await beside.frame.locator('#markStart').fill('0')

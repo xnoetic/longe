@@ -6,7 +6,7 @@
 
 ## R-1 随附身份、默认安装与私有目录保留
 
-1. 日历以 `ai.longe.calendar` 随 Longe 附带，带独立后台工作进程 `Longe.Calendar.Worker.dll` 与私有目录（`bundled-ai.longe.calendar-v1/private/`），遵守宿主 R-37 至 R-45。
+1. 日历以 `ai.longe.rili` 随 Longe 附带，带独立后台工作进程 `Longe.Calendar.Worker.dll` 与私有目录（`bundled-ai.longe.rili-v1/private/`），遵守宿主 R-37 至 R-45。
 2. 工作台首次打开后安静自动安装一次并默认接通工作台的 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1`（宿主 R-35、R-44）；用户停用或卸载后绝不自动装回。
 3. 随附包体（清单 + 内联单页 HTML）严格不超过 512 KiB；日历页面与 `Longe.Calendar.Worker` 保持零外部网络请求（`network` 为空）。「Vibe Coding 痕迹」涉及的 GitHub 查询仅由宿主在用户主动触发时通过本机 `gh` CLI 代为执行（R-8）。
 

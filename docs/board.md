@@ -27,6 +27,7 @@
 | M13 | 团队主机与端到端远程接入 | 进行中 | 17 / 17 |
 | M14 | 选择性对齐 DeepSeek Harness v0.4 | 进行中 | 待拆分 |
 | M15 | 灯下联动：读书、笔记与书稿发布 | 进行中 | 36 / 36 |
+| M17 | AG-UI 接入与工作台互通 | 进行中 | 6 / 6 |
 | M18 | 个人远程守护进程与直连工作台 | 进行中 | 0 / 9 |
 | M19 | 白瓷 GitHub 应用、设备流账户与生态接线 | 进行中 | 0 / 16 |
 
@@ -852,6 +853,30 @@
 | 场景 | 状态 | 当前说明 |
 | --- | --- | --- |
 | S-99 Agent 绝无发布工具，已同意试排的书稿同样发不出去 | 完成 | #340 / F-18：Agent 绝无发布/改分组/撤回工具与无一次性发布许可（M15-13），完全访问档位 + 书稿读写授权 + 已同意并试排通过的书稿下伪造发布工具调用被拒且零出网请求，回执只存拾页不写会话轨迹，已通过 `ExternalPublish.lean`、`ManuscriptTypesetAgentTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
+
+### workbench/F-20　工作台互通外部 AG-UI、白瓷卡片与多 Agent 进度
+
+**已实现**　M17（#398、#399、#404–#407）：工作台受限消费外部 AG-UI（`ExternalAgUiConsumer` + Port 6 受信门禁）、白瓷 `longe.baici.v1` 锁定 27 组件校验/回退/6 字段零回传与多 Agent `(threadId, runId, subagentRunId)` 迟到事件隔离及真实 `LeadCoordinatorService` 投影已在本机 macOS arm64 通过单测与真实 Chromium 验收。待裁定项 #36（外发范围）与 #37（第三方白瓷来源）尚未定稿，真实第三方线上服务未实测，阶段暂记「已实现」。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-103 工作台消费已获准外部 AG-UI Agent 的只读回答 | 完成 | #404：Lean 外部交接与零副作用证明、`ExternalAgUiConsumerTests`（含 Port 6 受信边界）及 `workbench-external-ag-ui.test.mjs` 真实 Chromium 验收通过；外发范围待裁定 #36 暂按逐次确认选中文本收紧，真实第三方线上服务未实测。 |
+| S-104 通过 AG-UI 传递受信白瓷完整卡片并保留文字与本地草稿 | 完成 | #405：`AgUiBaiciContractTests`、`AgUiBaiciDeliveryTests`、`ExternalAgUiConsumerTests` 及 `ag-ui-baici.test.mjs` 真实 Chromium 6 字段零回传与负对照通过；第三方白瓷来源待裁定 #37 暂限受信 Longe 源，桌面内建 `draw_ui` 未变动。 |
+| S-105 按会话、运行和子调用展示多 Agent 进度并隔离迟到事件 | 完成 | #406：`AgUiSubagentProgressTests` 四组并发/迟到/脱敏/无归属回退矩阵与 `LeadAgUiProgressTests` 真实 `LeadCoordinatorService` 投影及原子级联停机回执对拍通过；Worker 分布式多 Agent 路径尚不存在、以合成事件对拍。 |
+
+### worker/F-7　业务页面通过 AG-UI 1.0 只读调用 Longe Worker
+
+**已实现**　M17（#398–#407）：`AgUiProtocol.lean` 25 条定理 + 329 条向量回放通过；Worker `POST /v1/ag-ui`、只读收窄、流式/回执恢复、按任务停止、单次访谈续答、双独立客户端（`@ag-ui/client@1.0.9` + `AgUiHttpSseClient`）、可选受信白瓷与关闭/重开演练已在本机 SQLite 回环与真实 Chromium 通过。会话范围与业务写入待负责人裁定（`open-questions.md`），真实企业 ERP/SSO 与外部 PostgreSQL 生产环境未验证，阶段暂记「已实现」。
+
+[场景](../semantics/worker/02-scenarios.md) · [规则](../semantics/worker/03-rules.md) · [进度原文](../semantics/worker/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-16 业务页面用 AG-UI 1.0 完成合同只读对比、追问和续答 | 完成 | #398/#399/#400/#402/#403：329 条 Lean 向量回放、Worker 回环单测与双独立客户端合同只读对比/访谈续答通过（重复执行/越权/写入均为 0）；会话范围与业务写入待裁定项保留于 `open-questions.md`，真实企业 ERP/SSO 未实测。 |
+| S-17 AG-UI 1.0 断线按原回执恢复，防重复执行、撤权停流与防错停 | 完成 | #399/#401：断线回执查询（`GET /v1/ag-ui/runs/{threadId}/{runId}`）、撤权逐帧停流、重启后 `OUTCOME_UNKNOWN` 与按 `taskId` 精准停止已在本机回环通过；多节点共享数据库未验证。 |
+| S-18 两个独立 AG-UI 客户端互通复核与原嵌入页零回归 | 完成 | #403/#405/#407：官方 `@ag-ui/client@1.0.9` 与独立 .NET 客户端均通过真实回环 Worker 互通，白瓷回退由独立专项覆盖；关闭入口返回 `503 AGUI_DISABLED`、原入口查回旧回执及重开零重放演练通过；真实业务系统与公开部署未验证。 |
 
 ### host/F-29　个人远程守护进程与直连工作台
 

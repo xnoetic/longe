@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "@ag-ui/client": "1.0.9",
+    "@ag-ui/core": "1.0.9",
     "playwright-core": "1.62.1"
   }
 }

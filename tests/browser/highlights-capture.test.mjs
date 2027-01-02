@@ -62,7 +62,7 @@ function packMockReader(dir, origin, env) {
 }
 
 function readShiyePrivate(profileDir) {
-  const priv = join(profileDir, 'bundled-ai.longe.shiye-v1', 'private')
+  const priv = join(profileDir, 'bundled-ai.longe.biji-v1', 'private')
   const indexPath = join(priv, 'index.json')
   if (!existsSync(indexPath)) return { books: [], fullBooks: [] }
   const index = JSON.parse(readFileSync(indexPath, 'utf8'))
@@ -160,7 +160,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
 
   // Install bundled Shiye Notes + allow mock loopback + install local-signed Dengxia minimal reader.
   const cat = await trusted(page, '/api/catalogue')
-  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.shiye')
+  const shiyeEntry = cat.find(c => JSON.parse(c.bundle.manifest).packageId === 'ai.longe.biji')
   assert.ok(shiyeEntry, 'bundled Shiye must exist in catalogue')
   let st = await trusted(page, '/api/state')
   if (!st.applications.some(a => a.key === shiyeEntry.key)) await installBundle(shiyeEntry.bundle)

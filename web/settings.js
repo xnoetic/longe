@@ -264,9 +264,14 @@ export function createSettingsPage(ctx) {
   let appsNotice = ''
   let appsNoticeBad = false
   let accountsNotice = ''
-  let accountsNoticeBad = false
+  let accountsNoticeTone = ''
+  let accountsNoticeUrl = ''
   let accountsPollTimer = 0
+  let accountsCountdownTimer = 0
   let accountsActiveLogins = new Map() // loginId -> { appKey, slotId }
+  let accountsPollSnapshots = new Map() // loginId -> last observed state fingerprint
+  let accountsExpandedPerms = new Set() // `${appId}:${slotId}`
+  let accountsDeviceFeedback = new Map() // loginId -> { copied, statusText, statusTone, copyTimer }
   let accountsBusy = false
   const appsNoticeEl = node('p', '', 'spAppsNotice')
   appsNoticeEl.id = 'settingsAppsNotice'
@@ -2193,21 +2198,85 @@ export function createSettingsPage(ctx) {
     }
   }
 
-  // R-83..R-86, D-118, D-119. Trusted 「账户」 page grouped by (issuer, clientId).
+  // R-83..R-86, D-118, D-119, R-112. Trusted 「账户」 page grouped by (issuer, clientId).
   // Shows clientId beside issuer ONLY when the same issuer has more than one clientId (D-119 #3).
+  function setAccountsNotice(text, tone = '', url = '') {
+    accountsNotice = text || ''
+    accountsNoticeTone = tone || ''
+    accountsNoticeUrl = url || ''
+  }
+
+  function clearAccountsDeviceFeedback() {
+    for (const fb of accountsDeviceFeedback.values()) {
+      if (fb.copyTimer) clearTimeout(fb.copyTimer)
+    }
+    accountsDeviceFeedback.clear()
+  }
+
+  function formatDeviceCountdown(expiresAt, slowedDown, intervalSec) {
+    if (!expiresAt) return '等待授权…'
+    const remSec = Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000))
+    const mins = Math.floor(remSec / 60)
+    const secs = String(remSec % 60).padStart(2, '0')
+    const base = remSec > 0 ? `剩余 ${mins} 分 ${secs} 秒` : '即将过期'
+    return slowedDown ? `${base} · 已放慢轮询（每 ${intervalSec || 10} 秒）` : base
+  }
+
+  function refreshDeviceCountdownsInPlace() {
+    if (!isOpen || activeTab !== 'accounts') return
+    const pending = ctx.accountsState?.()?.pendingLogins || []
+    let hasDevice = false
+    for (const p of pending) {
+      if (p.phase !== 'pending' || p.authFlow !== 'github_device_code') continue
+      hasDevice = true
+      const el = contentEl.querySelector(`[data-device-countdown="${CSS.escape(p.loginId)}"]`)
+      if (el) el.textContent = formatDeviceCountdown(p.expiresAt, p.slowedDown, p.intervalSec)
+    }
+    if (!hasDevice && accountsCountdownTimer) {
+      clearInterval(accountsCountdownTimer)
+      accountsCountdownTimer = 0
+    }
+  }
+
+  function ensureAccountsCountdownTimer() {
+    const pending = ctx.accountsState?.()?.pendingLogins || []
+    const hasDevice = pending.some(p => p.phase === 'pending' && p.authFlow === 'github_device_code')
+    if (!hasDevice) {
+      if (accountsCountdownTimer) {
+        clearInterval(accountsCountdownTimer)
+        accountsCountdownTimer = 0
+      }
+      return
+    }
+    if (!accountsCountdownTimer) {
+      accountsCountdownTimer = setInterval(refreshDeviceCountdownsInPlace, 1000)
+    }
+  }
+
   function stopAccountsPolling() {
     if (accountsPollTimer) {
       clearInterval(accountsPollTimer)
       accountsPollTimer = 0
     }
+    if (accountsCountdownTimer) {
+      clearInterval(accountsCountdownTimer)
+      accountsCountdownTimer = 0
+    }
+    accountsPollSnapshots.clear()
   }
 
   function ensureAccountsPolling() {
     const state = ctx.accountsState?.()
     const pending = state?.pendingLogins || []
     for (const p of pending) {
-      if (p.phase === 'pending') accountsActiveLogins.set(p.loginId, { appKey: p.appKey, slotId: p.slotId })
+      if (p.phase === 'pending') {
+        accountsActiveLogins.set(p.loginId, { appKey: p.appKey, slotId: p.slotId })
+        if (!accountsPollSnapshots.has(p.loginId)) {
+          accountsPollSnapshots.set(p.loginId, `${p.phase}|${p.slowedDown ? 1 : 0}|${p.intervalSec || ''}|${p.userCode || ''}`)
+        }
+      }
     }
+    ensureAccountsCountdownTimer()
     if (!accountsActiveLogins.size) {
       stopAccountsPolling()
       return
@@ -2222,26 +2291,31 @@ export function createSettingsPage(ctx) {
           const st = await ctx.pollAccountLogin(loginId)
           if (st.phase !== 'pending') {
             accountsActiveLogins.delete(loginId)
+            accountsPollSnapshots.delete(loginId)
+            const fb = accountsDeviceFeedback.get(loginId)
+            if (fb?.copyTimer) clearTimeout(fb.copyTimer)
+            accountsDeviceFeedback.delete(loginId)
             anyTerminal = true
             if (st.phase === 'completed') {
-              accountsNotice = '已完成账户授权。'
-              accountsNoticeBad = false
+              setAccountsNotice('已完成账户授权。', 'ok')
               ctx.notifyPagesAccountChanged?.()
             } else if (st.phase === 'cancelled') {
-              accountsNotice = '已取消本次浏览器登录授权。'
-              accountsNoticeBad = false
+              setAccountsNotice('已取消本次登录授权。')
             } else if (st.phase === 'timeout') {
-              accountsNotice = ctx.message?.('ACCOUNT_LOGIN_TIMEOUT') || '登录等待已超时，临时回调监听已关闭。'
-              accountsNoticeBad = true
+              setAccountsNotice(ctx.message?.('ACCOUNT_LOGIN_TIMEOUT') || '登录等待已超时，请重新发起。', 'bad')
             } else {
-              accountsNotice = ctx.message?.(st.errorCode || 'ACCOUNT_LOGIN_FAILED') || '登录未完成，请重试。'
-              accountsNoticeBad = true
+              setAccountsNotice(ctx.message?.(st.errorCode || 'ACCOUNT_LOGIN_FAILED') || '登录未完成，请重试。', 'bad')
             }
-          } else if (st.authFlow === 'github_device_code') {
-            anyUpdated = true
+          } else {
+            const sig = `${st.phase}|${st.slowedDown ? 1 : 0}|${st.intervalSec || ''}|${st.userCode || ''}`
+            if (accountsPollSnapshots.get(loginId) !== sig) {
+              accountsPollSnapshots.set(loginId, sig)
+              anyUpdated = true
+            }
           }
         } catch {
           accountsActiveLogins.delete(loginId)
+          accountsPollSnapshots.delete(loginId)
           anyTerminal = true
         }
       }
@@ -2250,16 +2324,16 @@ export function createSettingsPage(ctx) {
         await ctx.readAccounts?.().catch(() => {})
         if (isOpen && activeTab === 'accounts') renderAccounts()
       }
-    }, 350)
+    }, 500)
   }
 
   async function openAccountConsentModal(appKey, slotId, chooseAccount = false) {
     if (accountsBusy || ctx.isEnded()) return
     accountsBusy = true
-    accountsNotice = ''
-    accountsNoticeBad = false
+    setAccountsNotice('')
     try {
       const preview = await ctx.previewAccountConsent(appKey, slotId, chooseAccount)
+      const isDeviceFlow = preview.authFlow === 'github_device_code'
       const body = []
       if (preview.borrowingExistingLogin) {
         const banner = node('div', null, 'flagNote')
@@ -2273,37 +2347,44 @@ export function createSettingsPage(ctx) {
         )
         banner.append(svgUse('info'), copy)
         body.push(banner)
+      } else if (isDeviceFlow) {
+        body.push(node('p', chooseAccount
+          ? '确认后将生成 8 位一次性验证码。在 GitHub 登录新账户后自动切换，原账户留在本机。'
+          : '确认后将生成 8 位一次性验证码，复制到 GitHub 完成授权。登录凭据由系统安全存储保管。'))
       } else {
         body.push(node('p', chooseAccount
           ? '在浏览器里选择账户。登录成功后切换，原账户留在本机。取消时保留当前账户。'
           : '在系统浏览器里选择账户。登录凭据由系统安全存储保管。'))
       }
-      const dl = node('dl')
+      const dl = node('dl', null, 'spAccountConsentDl')
       const rowsData = [
         ['应用', `${preview.appName}（${preview.appId}）`],
         ['发布者', preview.publisher],
         ['身份提供方', preview.issuer],
         ['客户端标识', preview.clientId],
         ['槽位与目的地', `${preview.slotId} → ${preview.destination}（${preview.audience}）`],
-        ['申请范围', (preview.scopes || []).join('、')],
-        ['允许路径', (preview.paths || []).join('、')],
-        ['允许方法', (preview.methods || []).join('、')]
+        [isDeviceFlow ? 'Longe 内许可' : '申请范围', buildPermChips(preview.scopes)],
+        ['允许路径', buildPermChips(preview.paths)],
+        ['允许方法', buildPermChips(preview.methods)]
       ]
       for (const [k, v] of rowsData) {
-        dl.append(node('dt', k), node('dd', v, ['身份提供方', '客户端标识', '槽位与目的地', '申请范围', '允许路径', '允许方法'].includes(k) ? 'mono' : ''))
+        const dd = node('dd', typeof v === 'string' ? v : null, ['身份提供方', '客户端标识', '槽位与目的地'].includes(k) ? 'mono' : '')
+        if (typeof v !== 'string') dd.append(v)
+        dl.append(node('dt', k), dd)
       }
       body.push(dl)
       if (preview.scopesNotice) {
         body.push(node('p', preview.scopesNotice, 'note'))
       }
       if (preview.borrowingExistingLogin && preview.needsBrowserConsent) {
-        body.push(node('p', '该应用需要的受众或范围尚未全部同意，确认后将在系统浏览器打开免密增量同意页面。', 'note'))
+        body.push(node('p', isDeviceFlow
+          ? '该应用需要补充授权，确认后将生成 8 位验证码并在 GitHub 完成确认。'
+          : '该应用需要的受众或范围尚未全部同意，确认后将在系统浏览器打开免密增量同意页面。', 'note'))
       }
-      const isDeviceFlow = preview.authFlow === 'github_device_code'
       const confirmText = !preview.borrowingExistingLogin
-        ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器登录')
+        ? (isDeviceFlow ? '获取 GitHub 验证码' : '确认并打开浏览器登录')
         : preview.needsBrowserConsent
-          ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器补充同意')
+          ? (isDeviceFlow ? '获取 GitHub 验证码' : '确认并打开浏览器补充同意')
           : '确认授权使用'
       const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
       const okBtn = actionBtn(confirmText, async () => {
@@ -2311,28 +2392,31 @@ export function createSettingsPage(ctx) {
         try {
           const started = await ctx.connectAccount(appKey, slotId, chooseAccount)
           if (started.phase === 'completed') {
-            accountsNotice = `已授权「${preview.appName}」使用该账户槽位。`
-            accountsNoticeBad = false
+            setAccountsNotice(`已授权「${preview.appName}」使用该账户槽位。`, 'ok')
           } else if (started.loginId) {
             accountsActiveLogins.set(started.loginId, { appKey, slotId })
-            accountsNotice = started.authFlow === 'github_device_code'
-              ? `已获取 GitHub 验证码 ${started.userCode || ''}，请在浏览器输入验证码完成授权。`
-              : preview.borrowingExistingLogin
+            accountsPollSnapshots.set(
+              started.loginId,
+              `${started.phase || 'pending'}|0|${started.intervalSec || ''}|${started.userCode || ''}`
+            )
+            if (started.authFlow === 'github_device_code') {
+              // Dedicated Device Flow verification panel appears right below the app row; avoid duplicate top banner.
+              setAccountsNotice('')
+            } else {
+              setAccountsNotice(preview.borrowingExistingLogin
                 ? '已在系统浏览器打开增量同意页面，请在浏览器中完成确认。'
-                : '已在系统浏览器打开登录页面，请在浏览器中完成登录。'
-            accountsNoticeBad = false
+                : '已在系统浏览器打开登录页面，请在浏览器中完成登录。')
+            }
             ensureAccountsPolling()
           }
         } catch (err) {
-          accountsNotice = ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法发起登录授权。'
-          accountsNoticeBad = true
+          setAccountsNotice(ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法发起登录授权。', 'bad')
         }
         if (isOpen && activeTab === 'accounts') renderAccounts()
       }, 'primary', null, 'confirmAccountConsent')
       ctx.modal?.(`授权「${preview.appName}」使用账户`, body, [cancelBtn, okBtn])
     } catch (err) {
-      accountsNotice = ctx.message?.(err?.code || 'BAD_INPUT') || '无法加载账户授权预检。'
-      accountsNoticeBad = true
+      setAccountsNotice(ctx.message?.(err?.code || 'BAD_INPUT') || '无法加载账户授权预检。', 'bad')
       if (isOpen && activeTab === 'accounts') renderAccounts()
     } finally {
       accountsBusy = false
@@ -2348,7 +2432,7 @@ export function createSettingsPage(ctx) {
     for (const saved of group.savedAccounts || []) {
       const info = node('div', null, 'spAccountAppInfo')
       info.append(node('b', saved.displayName || saved.subject || '已保存账户'))
-      if (saved.subject && saved.displayName) info.append(node('small', saved.subject))
+      if (saved.subject && saved.displayName) info.append(node('small', saved.subject, 'mono'))
       const actions = node('div', null, 'spAppActions')
       if (saved.current) actions.append(node('span', '当前账户', 'spPill ok'))
       else {
@@ -2356,17 +2440,15 @@ export function createSettingsPage(ctx) {
           if (accountsBusy) return
           accountsBusy = true
           ctx.closeModal?.()
-          accountsNotice = '正在确认账户…'
-          accountsNoticeBad = false
+          setAccountsNotice('正在确认账户…')
           if (isOpen && activeTab === 'accounts') renderAccounts()
           try {
             await ctx.connectAccount(apps[0].appKey, apps[0].slotId, false, saved.id)
-            accountsNotice = '已切换账户。'
+            setAccountsNotice('已切换账户。', 'ok')
           } catch (err) {
             await ctx.readAccounts?.().catch(() => {})
-            accountsNotice = err?.code === 'ACCOUNT_SIGNIN_REQUIRED'
-              ? '该账户的登录已失效，请重新添加。' : '未能切换账户，请检查网络后重试。'
-            accountsNoticeBad = true
+            setAccountsNotice(err?.code === 'ACCOUNT_SIGNIN_REQUIRED'
+              ? '该账户的登录已失效，请重新添加。' : '未能切换账户，请检查网络后重试。', 'bad')
           } finally {
             accountsBusy = false
             if (isOpen && activeTab === 'accounts') renderAccounts()
@@ -2381,7 +2463,7 @@ export function createSettingsPage(ctx) {
         remove.dataset.accountForget = saved.id
         actions.append(use, remove)
       }
-      const entry = node('div', null, 'spAccountAppRow')
+      const entry = node('div', null, 'spAccountChoiceRow')
       entry.append(info, actions)
       list.append(entry)
     }
@@ -2419,25 +2501,79 @@ export function createSettingsPage(ctx) {
       ctx.closeModal?.()
       try {
         const res = await ctx.signOutAccount(group.issuer, group.clientId, saved?.id)
-        accountsNotice = res.remoteRevoked
-          ? '已从本机移除「' + label + '」。'
-          : res.revokeUrl
-            ? (res.remoteNote || '已清除本机凭据，GitHub 需手动撤销远端授权。') + ' 授权页：' + res.revokeUrl
-            : (res.remoteNote || '已清除本机凭据，远端未确认退出。')
-        accountsNoticeBad = false
+        if (res.remoteRevoked) {
+          setAccountsNotice('已从本机移除「' + label + '」。', 'ok')
+        } else if (res.revokeUrl) {
+          setAccountsNotice(res.remoteNote || '已清除本机凭据，GitHub 需手动撤销远端授权。', '', res.revokeUrl)
+        } else {
+          setAccountsNotice(res.remoteNote || '已清除本机凭据，远端未确认退出。')
+        }
       } catch (err) {
-        accountsNotice = ctx.message?.(err?.code || 'UNAVAILABLE') || '退出登录失败。'
-        accountsNoticeBad = true
+        setAccountsNotice(ctx.message?.(err?.code || 'UNAVAILABLE') || '退出登录失败。', 'bad')
       }
       if (isOpen && activeTab === 'accounts') renderAccounts()
     }, 'danger', null, 'confirmAccountSignOut')
     ctx.modal?.(removing ? '移除账户？' : '退出远端账户？', body, [cancelBtn, okBtn])
   }
 
+  function accountProviderDisplay(issuer) {
+    if (issuer === 'https://github.com') return { title: 'GitHub', origin: issuer }
+    return { title: '', origin: issuer }
+  }
+
+  function accountHostLabel(urlStr) {
+    try { return new URL(urlStr).host || urlStr } catch { return urlStr || '' }
+  }
+
+  function buildPermChips(items) {
+    const wrap = node('div', null, 'spPermChips')
+    for (const item of items || []) wrap.append(node('span', item, 'spPermChip mono'))
+    return wrap
+  }
+
+  function renderAccountNotice() {
+    if (!accountsNotice) return null
+    const toneClass = accountsNoticeTone === 'bad' ? ' bad' : accountsNoticeTone === 'ok' ? ' ok' : ''
+    const box = node('div', null, 'spAccountNotice' + toneClass)
+    box.id = 'settingsAccountsNotice'
+    box.setAttribute('role', accountsNoticeTone === 'bad' ? 'alert' : 'status')
+    const iconName = accountsNoticeTone === 'bad' ? 'alert' : accountsNoticeTone === 'ok' ? 'check-circle' : 'info'
+    box.append(svgUse(iconName))
+    const body = node('div', null, 'spAccountNoticeBody')
+    body.append(node('p', accountsNotice))
+    if (accountsNoticeUrl) {
+      const linkLine = node('div', null, 'spAccountNoticeLink')
+      linkLine.append(node('span', '撤销授权页：'), node('span', accountsNoticeUrl, 'mono'))
+      const copyUrlBtn = node('button', null, 'spAccountInlineCopy')
+      copyUrlBtn.type = 'button'
+      copyUrlBtn.append(svgUse('copy'), node('span', '复制链接'))
+      copyUrlBtn.onclick = async () => {
+        try {
+          await navigator.clipboard?.writeText(accountsNoticeUrl)
+          copyUrlBtn.replaceChildren(svgUse('done'), node('span', '已复制'))
+          copyUrlBtn.classList.add('copied')
+        } catch {}
+      }
+      linkLine.append(copyUrlBtn)
+      body.append(linkLine)
+    }
+    const dismiss = node('button', null, 'spAccountNoticeClose')
+    dismiss.type = 'button'
+    dismiss.setAttribute('aria-label', '关闭提示')
+    dismiss.append(svgUse('close'))
+    dismiss.onclick = () => {
+      setAccountsNotice('')
+      if (isOpen && activeTab === 'accounts') renderAccounts()
+    }
+    box.append(body, dismiss)
+    return box
+  }
+
   function renderAccounts() {
     const state = ctx.accountsState?.() || { readable: true, vaultAvailable: true, groups: [], pendingLogins: [] }
     ensureAccountsPolling()
     const unavailable = ctx.isUnavailable() || !!ctx.getStorage()?.admissionPaused
+    const installedApps = ctx.getState?.()?.applications || []
 
     const refreshBtn = actionBtn('刷新', () => {
       ctx.readAccounts?.().catch(() => {})
@@ -2445,12 +2581,9 @@ export function createSettingsPage(ctx) {
     const head = pageHeader('账户', '切换账户、管理应用授权。登录凭据由系统安全存储保管。', [refreshBtn])
     const blocks = [head]
 
-    if (accountsNotice) {
-      const note = node('p', accountsNotice, 'spAppsNotice' + (accountsNoticeBad ? ' bad' : ''))
-      note.id = 'settingsAccountsNotice'
-      note.setAttribute('role', accountsNoticeBad ? 'alert' : 'status')
-      blocks.push(note)
-    }
+    const noticeEl = renderAccountNotice()
+    if (noticeEl) blocks.push(noticeEl)
+
     if (!state.readable) {
       blocks.push(card(row({ title: '账户账本只读', hint: '本地账户授权账本无法读取，已切换为只读保护。' })))
     }
@@ -2461,29 +2594,39 @@ export function createSettingsPage(ctx) {
     const groups = state.groups || []
     if (!groups.length) {
       const empty = node('div', null, 'spEmptyState')
+      empty.dataset.settingId = 'tab-accounts'
       const ic = node('div', null, 'spEmptyIcon')
       ic.append(svgUse('account'))
       empty.append(
         ic,
         node('h3', '暂无远端账户槽位'),
-        node('p', '安装声明了远端账户槽位（accounts）的应用后，将在这里按身份提供方分组展示并集中管理登录与撤权。')
+        node('p', '安装声明了远端账户槽位的应用后，将在这里按身份提供方分组管理登录与撤权。')
       )
       blocks.push(empty)
-      const wrap = node('div')
-      wrap.dataset.settingId = 'tab-accounts'
-      wrap.append(...blocks)
-      contentEl.replaceChildren(wrap)
+      arrange(contentEl, blocks)
       return
     }
 
+    const listEl = node('div', null, 'spAccountList')
+    listEl.dataset.settingId = 'tab-accounts'
+
     for (const g of groups) {
-      const groupCard = node('div', null, 'spCard spAccountGroup')
+      const groupCard = node('section', null, 'spCard spAccountGroup')
       groupCard.dataset.accountIssuer = g.issuer
       groupCard.dataset.accountClientId = g.clientId
+      const isBuiltInGitHub = g.issuer === 'https://github.com'
 
       const gHead = node('div', null, 'spAccountHead')
       const gTitle = node('div', null, 'spAccountTitle')
-      gTitle.append(node('span', g.issuer, 'mono spAccountIssuer'))
+      const provider = accountProviderDisplay(g.issuer)
+      if (provider.title) {
+        gTitle.append(
+          node('span', provider.title, 'spAccountProviderName'),
+          node('span', provider.origin, 'mono spAccountIssuer')
+        )
+      } else {
+        gTitle.append(node('span', g.issuer, 'mono spAccountIssuer spAccountIssuerPrimary'))
+      }
       if (g.showClientId) {
         gTitle.append(node('span', 'clientId: ' + g.clientId, 'tag spAccountClientTag'))
       }
@@ -2507,85 +2650,99 @@ export function createSettingsPage(ctx) {
       groupCard.append(gHead)
 
       if (g.signedIn) {
-        const metaParts = []
-        if (g.displayName || g.subject) metaParts.push('账户：' + [g.displayName, g.subject].filter(Boolean).join(' · '))
-        if (g.approvedAudiences?.length) metaParts.push('已批受众：' + g.approvedAudiences.join('、'))
-        if (g.approvedScopes?.length) metaParts.push('已批范围：' + g.approvedScopes.join('、'))
-        if (metaParts.length) groupCard.append(node('p', metaParts.join('　|　'), 'spAccountMeta'))
+        const metaStrip = node('div', null, 'spAccountMeta')
+        const acctName = g.displayName || g.subject
+        if (acctName) {
+          const idItem = node('span', null, 'spAccountMetaItem')
+          idItem.append(node('span', '当前账户', 'spAccountMetaLabel'), node('span', acctName, 'spAccountMetaVal'))
+          if (g.displayName && g.subject && g.subject !== g.displayName) {
+            idItem.append(node('span', g.subject, 'mono spAccountMetaSub'))
+          }
+          metaStrip.append(idItem)
+        }
+        if (g.approvedAudiences?.length) {
+          const audItem = node('span', null, 'spAccountMetaItem')
+          audItem.append(
+            node('span', '受众', 'spAccountMetaLabel'),
+            node('span', g.approvedAudiences.join('、'), 'mono spAccountMetaSub')
+          )
+          metaStrip.append(audItem)
+        }
+        if (metaStrip.childNodes.length) groupCard.append(metaStrip)
       }
 
       const appList = node('div', null, 'spAccountApps')
       if (!g.apps?.length) {
         appList.append(row({ title: '暂无已安装应用使用此账户', hint: '可点击右上角「退出登录」清除主凭据。' }))
       } else {
+        const slotCounts = new Map()
+        for (const a of g.apps) slotCounts.set(a.appId, (slotCounts.get(a.appId) || 0) + 1)
+
         for (const app of g.apps) {
           const appRow = node('div', null, 'spAccountAppRow')
           appRow.dataset.accountApp = app.appId
           appRow.dataset.accountSlot = app.slotId
 
-          const info = node('div', null, 'spAccountAppInfo')
-          const nameLine = node('div', null, 'spAppName')
-          nameLine.append(node('b', app.appName), node('span', app.slotId, 'tag'))
-          const statusLabel = app.consented && g.signedIn && !app.needsIncrementalConsent ? '已授权'
-            : app.consented && g.signedIn && app.needsIncrementalConsent ? '待补充同意'
-            : '未授权'
-          const statusTone = statusLabel === '已授权' ? 'ok' : statusLabel === '待补充同意' ? 'warn' : ''
-          nameLine.append(node('span', statusLabel, 'spPill ' + statusTone))
-          info.append(
-            nameLine,
-            node('small', `发布者 ${app.publisher} · 受众 ${app.audience} · 范围 ${(app.scopes || []).join('、')} · 路径 ${(app.paths || []).join('、')} · 方法 ${(app.methods || []).join('、')}`)
-          )
-
           const pendingLogin = (state.pendingLogins || []).find(p =>
             p.phase === 'pending' && p.appKey === app.appKey && p.slotId === app.slotId)
+          const isDevicePending = !!(pendingLogin && pendingLogin.authFlow === 'github_device_code' && pendingLogin.userCode)
+
+          const topBar = node('div', null, 'spAccountAppTop')
+          const lead = node('div', null, 'spAccountAppLead')
+          if (ctx.glyph) {
+            const matched = installedApps.find(a => a.key === app.appKey || a.id === app.appId)
+            const glyphArg = matched || {
+              key: /^[0-9a-f]{2}/i.test(app.appKey || '') ? app.appKey : '00',
+              id: app.appId,
+              name: app.appName || '?'
+            }
+            const gEl = ctx.glyph(glyphArg)
+            gEl.classList.add('spAccountAppGlyph')
+            lead.append(gEl)
+          }
+
+          const info = node('div', null, 'spAccountAppInfo')
+          const nameLine = node('div', null, 'spAppName')
+          nameLine.append(node('b', app.appName))
+          if ((slotCounts.get(app.appId) || 0) > 1) {
+            nameLine.append(node('span', app.slotId, 'tag'))
+          }
+          const statusLabel = app.consented && g.signedIn && !app.needsIncrementalConsent ? '已授权'
+            : app.consented && g.signedIn && app.needsIncrementalConsent ? '待补充同意'
+            : isDevicePending ? '等待验证'
+            : '未授权'
+          const statusTone = statusLabel === '已授权' ? 'ok'
+            : (statusLabel === '待补充同意' || statusLabel === '等待验证') ? 'warn'
+            : ''
+          nameLine.append(node('span', statusLabel, 'spPill ' + statusTone))
+
+          const permKey = `${app.appId}:${app.slotId}`
+          const expanded = accountsExpandedPerms.has(permKey)
+          const subLine = node('div', null, 'spAccountAppSub')
+          const summaryParts = [
+            app.publisher ? `发布者 ${app.publisher}` : '',
+            app.audience ? accountHostLabel(app.audience) : ''
+          ].filter(Boolean)
+          subLine.append(node('span', summaryParts.join(' · ')))
+
+          const permsToggle = node('button', null, 'spAccountPermsToggle')
+          permsToggle.type = 'button'
+          permsToggle.setAttribute('aria-expanded', String(expanded))
+          permsToggle.dataset.accountPermsToggle = permKey
+          permsToggle.append(node('span', '权限明细'), svgUse('chevron-down'))
+          subLine.append(permsToggle)
+
+          info.append(nameLine, subLine)
+          lead.append(info)
+
           const acts = node('div', null, 'spAppActions')
           if (pendingLogin) {
-            if (pendingLogin.authFlow === 'github_device_code' && pendingLogin.userCode) {
-              const deviceBox = node('div', null, 'spDeviceFlowBox')
-              deviceBox.dataset.deviceLoginId = pendingLogin.loginId
-              const codeEl = node('code', pendingLogin.userCode, 'spDeviceUserCode mono')
-              codeEl.dataset.deviceUserCode = pendingLogin.userCode
-              const remSec = pendingLogin.expiresAt
-                ? Math.max(0, Math.ceil((Date.parse(pendingLogin.expiresAt) - Date.now()) / 1000))
-                : null
-              const remLabel = remSec !== null
-                ? `剩余 ${Math.floor(remSec / 60)} 分 ${String(remSec % 60).padStart(2, '0')} 秒`
-                : '等待授权…'
-              const metaText = pendingLogin.slowedDown
-                ? `${remLabel} · 已按远端要求放慢轮询（每 ${pendingLogin.intervalSec || 10} 秒）`
-                : remLabel
-              deviceBox.append(codeEl, node('span', metaText, 'spAccountWaiting'))
-              const copyBtn = actionBtn('复制验证码', async () => {
-                try {
-                  await navigator.clipboard?.writeText(pendingLogin.userCode)
-                  accountsNotice = `已复制验证码 ${pendingLogin.userCode}`
-                  accountsNoticeBad = false
-                  if (isOpen && activeTab === 'accounts') renderAccounts()
-                } catch {}
-              }, 'secondary')
-              copyBtn.dataset.deviceCopy = pendingLogin.loginId
-              const openBtn = actionBtn('打开 GitHub 输入验证码', async () => {
-                try {
-                  await ctx.openAccountLoginBrowser?.(pendingLogin.loginId)
-                } catch (err) {
-                  accountsNotice = ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法打开系统浏览器。'
-                  accountsNoticeBad = true
-                  if (isOpen && activeTab === 'accounts') renderAccounts()
-                }
-              }, 'primary')
-              openBtn.dataset.deviceOpen = pendingLogin.loginId
-              const cancelBtn = actionBtn('取消', async () => {
-                await ctx.cancelAccountLogin(pendingLogin.loginId)
-                accountsActiveLogins.delete(pendingLogin.loginId)
-                if (isOpen && activeTab === 'accounts') renderAccounts()
-              }, 'secondary')
-              cancelBtn.dataset.accountCancel = pendingLogin.loginId
-              acts.append(deviceBox, copyBtn, openBtn, cancelBtn)
-            } else {
+            if (!isDevicePending) {
               acts.append(node('span', '等待浏览器授权…', 'spAccountWaiting'))
               const cancelBtn = actionBtn('取消', async () => {
                 await ctx.cancelAccountLogin(pendingLogin.loginId)
                 accountsActiveLogins.delete(pendingLogin.loginId)
+                accountsPollSnapshots.delete(pendingLogin.loginId)
                 if (isOpen && activeTab === 'accounts') renderAccounts()
               }, 'secondary')
               cancelBtn.dataset.accountCancel = pendingLogin.loginId
@@ -2605,11 +2762,9 @@ export function createSettingsPage(ctx) {
               const revokeBtn = actionBtn('收回授权', async () => {
                 try {
                   await ctx.revokeAppAccount(app.appKey, app.slotId)
-                  accountsNotice = `已收回「${app.appName}」的账户授权，不影响同账户下其他应用。`
-                  accountsNoticeBad = false
+                  setAccountsNotice(`已收回「${app.appName}」的账户授权，不影响同账户下其他应用。`, 'ok')
                 } catch (err) {
-                  accountsNotice = ctx.message?.(err?.code || 'UNAVAILABLE') || '收回授权失败。'
-                  accountsNoticeBad = true
+                  setAccountsNotice(ctx.message?.(err?.code || 'UNAVAILABLE') || '收回授权失败。', 'bad')
                 }
                 if (isOpen && activeTab === 'accounts') renderAccounts()
               }, 'secondary')
@@ -2618,18 +2773,175 @@ export function createSettingsPage(ctx) {
               acts.append(revokeBtn)
             }
           }
-          appRow.append(info, acts)
+
+          topBar.append(lead)
+          if (acts.childNodes.length) topBar.append(acts)
+          appRow.append(topBar)
+
+          const permsPanel = node('div', null, 'spAccountPerms')
+          permsPanel.hidden = !expanded
+          permsPanel.dataset.accountPermsPanel = permKey
+          const dl = node('dl', null, 'spAccountPermsGrid')
+          const permRows = [
+            ['槽位', node('span', app.slotId, 'mono')],
+            ['受众', node('span', app.audience, 'mono')],
+            [isBuiltInGitHub ? 'Longe 内许可' : '许可范围', buildPermChips(app.scopes)],
+            ['允许路径', buildPermChips(app.paths)],
+            ['允许方法', buildPermChips(app.methods)]
+          ]
+          for (const [label, valEl] of permRows) {
+            const dd = node('dd')
+            dd.append(valEl)
+            dl.append(node('dt', label), dd)
+          }
+          permsPanel.append(dl)
+          permsToggle.onclick = () => {
+            const nowOpen = !accountsExpandedPerms.has(permKey)
+            if (nowOpen) accountsExpandedPerms.add(permKey)
+            else accountsExpandedPerms.delete(permKey)
+            permsToggle.setAttribute('aria-expanded', String(nowOpen))
+            permsPanel.hidden = !nowOpen
+          }
+
+          if (isDevicePending) {
+            const fb = accountsDeviceFeedback.get(pendingLogin.loginId) || { copied: false, statusText: '', statusTone: '' }
+            const panel = node('div', null, 'spDevicePanel spDeviceFlowBox')
+            panel.dataset.deviceLoginId = pendingLogin.loginId
+
+            const dHead = node('div', null, 'spDeviceHead')
+            dHead.append(node('span', '在 GitHub 输入以下一次性验证码', 'spDevicePrompt'))
+            const timerEl = node(
+              'span',
+              formatDeviceCountdown(pendingLogin.expiresAt, pendingLogin.slowedDown, pendingLogin.intervalSec),
+              'spDeviceTimer spAccountWaiting'
+            )
+            timerEl.dataset.deviceCountdown = pendingLogin.loginId
+            dHead.append(timerEl)
+
+            const dMain = node('div', null, 'spDeviceMain')
+            const codeWell = node('div', null, 'spDeviceCodeWell')
+            const codeEl = node('code', pendingLogin.userCode, 'spDeviceUserCode mono')
+            codeEl.dataset.deviceUserCode = pendingLogin.userCode
+
+            const statusEl = node('span', fb.statusText || '', 'spDeviceStatus' + (fb.statusTone ? ' ' + fb.statusTone : ''))
+            statusEl.dataset.deviceStatus = pendingLogin.loginId
+            statusEl.hidden = !fb.statusText
+
+            const copyBtn = node('button', null, 'spDeviceCopyBtn' + (fb.copied ? ' copied' : ''))
+            copyBtn.type = 'button'
+            copyBtn.dataset.deviceCopy = pendingLogin.loginId
+            const paintCopyBtn = copied => {
+              copyBtn.classList.toggle('copied', copied)
+              copyBtn.replaceChildren(svgUse(copied ? 'done' : 'copy'), node('span', copied ? '已复制' : '复制'))
+            }
+            paintCopyBtn(!!fb.copied)
+
+            const markDeviceFeedback = ({ copied = false, statusText = '', statusTone = '' }) => {
+              const prev = accountsDeviceFeedback.get(pendingLogin.loginId)
+              if (prev?.copyTimer) clearTimeout(prev.copyTimer)
+              const entry = { copied, statusText, statusTone, copyTimer: 0 }
+              if (copied) {
+                entry.copyTimer = setTimeout(() => {
+                  const cur = accountsDeviceFeedback.get(pendingLogin.loginId)
+                  if (!cur) return
+                  cur.copied = false
+                  cur.copyTimer = 0
+                  if (copyBtn.isConnected) paintCopyBtn(false)
+                }, 2200)
+              }
+              accountsDeviceFeedback.set(pendingLogin.loginId, entry)
+              if (copyBtn.isConnected) paintCopyBtn(copied)
+              if (statusEl.isConnected) {
+                statusEl.textContent = statusText
+                statusEl.className = 'spDeviceStatus' + (statusTone ? ' ' + statusTone : '')
+                statusEl.hidden = !statusText
+              }
+            }
+
+            const copyCodeSilently = async () => {
+              try {
+                if (navigator.clipboard?.writeText) {
+                  await navigator.clipboard.writeText(pendingLogin.userCode)
+                  return true
+                }
+              } catch {}
+              return false
+            }
+
+            copyBtn.onclick = async () => {
+              const ok = await copyCodeSilently()
+              if (ok) {
+                markDeviceFeedback({ copied: true, statusText: '已复制验证码，请切到 GitHub 粘贴。', statusTone: 'ok' })
+              } else {
+                markDeviceFeedback({ copied: false, statusText: '未能写入剪贴板，请直接选中上方验证码复制。', statusTone: 'bad' })
+              }
+            }
+
+            codeWell.append(codeEl, copyBtn)
+
+            const dActions = node('div', null, 'spDeviceActions')
+            const openBtn = actionBtn('复制验证码并打开 GitHub', async () => {
+              const copied = await copyCodeSilently()
+              markDeviceFeedback({
+                copied,
+                statusText: copied ? '已复制验证码，正在打开 GitHub…' : '正在打开 GitHub，请复制上方验证码输入…',
+                statusTone: copied ? 'ok' : ''
+              })
+              try {
+                await ctx.openAccountLoginBrowser?.(pendingLogin.loginId)
+                markDeviceFeedback({
+                  copied,
+                  statusText: copied ? '已复制验证码并打开 GitHub，在浏览器粘贴即可完成授权。' : '已打开 GitHub，请复制上方验证码输入。',
+                  statusTone: 'ok'
+                })
+              } catch (err) {
+                markDeviceFeedback({
+                  copied,
+                  statusText: ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法打开系统浏览器，请手动访问下方地址。',
+                  statusTone: 'bad'
+                })
+              }
+            }, 'primary')
+            openBtn.dataset.deviceOpen = pendingLogin.loginId
+
+            const cancelBtn = actionBtn('取消', async () => {
+              await ctx.cancelAccountLogin(pendingLogin.loginId)
+              accountsActiveLogins.delete(pendingLogin.loginId)
+              accountsPollSnapshots.delete(pendingLogin.loginId)
+              const prev = accountsDeviceFeedback.get(pendingLogin.loginId)
+              if (prev?.copyTimer) clearTimeout(prev.copyTimer)
+              accountsDeviceFeedback.delete(pendingLogin.loginId)
+              if (isOpen && activeTab === 'accounts') renderAccounts()
+            }, 'secondary')
+            cancelBtn.dataset.accountCancel = pendingLogin.loginId
+
+            dActions.append(openBtn, cancelBtn)
+            dMain.append(codeWell, dActions)
+
+            const dFoot = node('div', null, 'spDeviceFoot')
+            const uriHint = node('span', null, 'spDeviceUri')
+            uriHint.append(
+              node('span', '验证页 '),
+              node('span', pendingLogin.verificationUri || 'https://github.com/login/device', 'mono'),
+              node('span', ' · 授权完成后自动更新')
+            )
+            dFoot.append(uriHint, statusEl)
+
+            panel.append(dHead, dMain, dFoot)
+            appRow.append(panel)
+          }
+
+          appRow.append(permsPanel)
+
           appList.append(appRow)
         }
       }
       groupCard.append(appList)
-      blocks.push(groupCard)
+      listEl.append(groupCard)
     }
 
-    const wrap = node('div')
-    wrap.dataset.settingId = 'tab-accounts'
-    wrap.append(...blocks)
-    contentEl.replaceChildren(wrap)
+    blocks.push(listEl)
+    arrange(contentEl, blocks)
   }
 
   function helpPracticeBridge() {
@@ -3762,8 +4074,8 @@ export function createSettingsPage(ctx) {
     appsNotice = ''
     appsNoticeBad = false
     paintAppsNotice()
-    accountsNotice = ''
-    accountsNoticeBad = false
+    setAccountsNotice('')
+    clearAccountsDeviceFeedback()
     stopAccountsPolling()
     prefMessage = ''
     prefMessageBad = false
@@ -3793,8 +4105,8 @@ export function createSettingsPage(ctx) {
     appsNotice = ''
     appsNoticeBad = false
     paintAppsNotice()
-    accountsNotice = ''
-    accountsNoticeBad = false
+    setAccountsNotice('')
+    clearAccountsDeviceFeedback()
     stopAccountsPolling()
     cancelPendingHighlight()
     activeConfirmClose?.()

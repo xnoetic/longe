@@ -102,7 +102,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   }
   let browser, page, running = false
   const outside = [], pageErrors = [], consoleErrors = [], warnings = []
-  const boardsDir = join(dir, 'profile', 'bundled-ai.longe.whiteboard-v1', 'private', 'boards')
+  const boardsDir = join(dir, 'profile', 'bundled-ai.longe.baiban-v1', 'private', 'boards')
   const readBoards = () => existsSync(boardsDir) ? readdirSync(boardsDir).filter(name => name.endsWith('.json'))
     .map(name => JSON.parse(readFileSync(join(boardsDir, name), 'utf8'))) : []
   const boardNamed = name => readBoards().find(board => board.name === name)
