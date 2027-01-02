@@ -83,11 +83,23 @@ public sealed class ExternalAgUiConsumer(
     HttpClient? httpClient = null,
     TimeProvider? timeProvider = null)
 {
-    private readonly HttpClient http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+    private readonly HttpClient http = httpClient ?? CreateDefaultHttpClient();
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, ExternalAgUiEndpoint> endpoints = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<ExternalAgUiDisplayRecord>> transcriptsBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, InFlightExternalRun> activeRuns = new(StringComparer.Ordinal);
+
+    internal static SocketsHttpHandler CreateDefaultHttpHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    };
+
+    private static HttpClient CreateDefaultHttpClient() => new(CreateDefaultHttpHandler())
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+    };
 
     private sealed record InFlightExternalRun(
         ExternalAgUiEndpoint Endpoint,
@@ -100,20 +112,142 @@ public sealed class ExternalAgUiConsumer(
     public static bool IsAllowedEndpointUrl(string? url, out Uri? parsed)
     {
         parsed = null;
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        var trimmed = url.Trim();
+        if (trimmed.Any(char.IsControl) || trimmed.Contains('\\') || HasAuthorityUserInfoSeparator(trimmed))
+            return false;
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return false;
+        if (!IsAllowedEndpointUri(uri))
+            return false;
+        parsed = uri;
+        return true;
+    }
+
+    public static bool TryResolveAllowedStopUri(
+        string? endpointUrl,
+        string? stopEndpointPath,
+        out Uri? resolved,
+        string? threadId = null,
+        string? runId = null)
+    {
+        resolved = null;
+        if (!IsAllowedEndpointUrl(endpointUrl, out var baseUri) || baseUri is null)
+            return false;
+        if (string.IsNullOrWhiteSpace(stopEndpointPath))
+            return false;
+
+        if (threadId is null && runId is null)
+        {
+            // Validate with two distinct placeholders so {threadId}/{runId} cannot occupy scheme, host, port, or userinfo.
+            if (!TryResolveSingleStopUri(baseUri, stopEndpointPath, "longe-thread-a", "longe-run-a", out var probeA) ||
+                !TryResolveSingleStopUri(baseUri, stopEndpointPath, "longe-thread-b", "longe-run-b", out _))
+                return false;
+            resolved = probeA;
+            return true;
+        }
+
+        return TryResolveSingleStopUri(
+            baseUri,
+            stopEndpointPath,
+            threadId ?? "longe-thread-a",
+            runId ?? "longe-run-a",
+            out resolved);
+    }
+
+    private static bool TryResolveSingleStopUri(
+        Uri baseUri,
+        string stopTemplate,
+        string threadId,
+        string runId,
+        out Uri? resolved)
+    {
+        resolved = null;
+        if (string.IsNullOrWhiteSpace(stopTemplate))
+            return false;
+        var trimmed = stopTemplate.Trim();
+        if (trimmed.Any(char.IsControl) || trimmed.Contains('\\'))
+            return false;
+
+        var expanded = trimmed
+            .Replace("{threadId}", Uri.EscapeDataString(threadId), StringComparison.Ordinal)
+            .Replace("{runId}", Uri.EscapeDataString(runId), StringComparison.Ordinal);
+
+        if (expanded.Any(char.IsControl) || expanded.Contains('\\') || HasAuthorityUserInfoSeparator(expanded))
+            return false;
+
+        Uri candidate;
+        if (expanded.StartsWith('/'))
+        {
+            if (expanded.StartsWith("//", StringComparison.Ordinal))
+                return false;
+            if (!Uri.TryCreate(expanded, UriKind.Relative, out var relRoot) ||
+                !Uri.TryCreate(baseUri, relRoot, out var combinedRoot))
+                return false;
+            candidate = combinedRoot;
+        }
+        else if (Uri.TryCreate(expanded, UriKind.Absolute, out var absUri))
+        {
+            candidate = absUri;
+        }
+        else
+        {
+            if (HasColonInFirstRelativeSegment(expanded))
+                return false;
+            if (!Uri.TryCreate(expanded, UriKind.Relative, out var relUri) ||
+                !Uri.TryCreate(baseUri, relUri, out var combined))
+                return false;
+            candidate = combined;
+        }
+
+        if (!IsAllowedEndpointUri(candidate) || !IsSameOrigin(baseUri, candidate))
+            return false;
+
+        resolved = candidate;
+        return true;
+    }
+
+    private static bool IsAllowedEndpointUri(Uri uri)
+    {
+        if (!uri.IsAbsoluteUri || string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo))
             return false;
         if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = uri;
             return true;
-        }
         if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
             (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
-        {
-            parsed = uri;
             return true;
-        }
         return false;
+    }
+
+    private static bool IsSameOrigin(Uri a, Uri b) =>
+        string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        a.Port == b.Port &&
+        string.IsNullOrEmpty(a.UserInfo) &&
+        string.IsNullOrEmpty(b.UserInfo);
+
+    private static bool HasAuthorityUserInfoSeparator(string rawUri)
+    {
+        var schemeEnd = rawUri.IndexOf("://", StringComparison.Ordinal);
+        if (schemeEnd <= 0)
+            return false;
+        var firstDelimiter = rawUri.IndexOfAny(['/', '?', '#']);
+        if (firstDelimiter >= 0 && firstDelimiter < schemeEnd)
+            return false;
+        var authorityStart = schemeEnd + 3;
+        var authorityEnd = rawUri.IndexOfAny(['/', '?', '#'], authorityStart);
+        var authority = authorityEnd < 0
+            ? rawUri.AsSpan(authorityStart)
+            : rawUri.AsSpan(authorityStart, authorityEnd - authorityStart);
+        return authority.Contains('@');
+    }
+
+    private static bool HasColonInFirstRelativeSegment(string rawRelative)
+    {
+        var firstDelimiter = rawRelative.IndexOfAny(['/', '?', '#']);
+        var firstSegment = firstDelimiter < 0 ? rawRelative.AsSpan() : rawRelative.AsSpan(0, firstDelimiter);
+        return firstSegment.Contains(':');
     }
 
     public ExternalAgUiEndpoint RegisterEndpoint(ExternalAgUiEndpoint endpoint, bool fromTrustedSurface)
@@ -124,6 +258,9 @@ public sealed class ExternalAgUiConsumer(
         if (string.IsNullOrWhiteSpace(endpoint.Id) || string.IsNullOrWhiteSpace(endpoint.Name))
             throw new DeskError("BAD_INPUT");
         if (!IsAllowedEndpointUrl(endpoint.EndpointUrl, out _))
+            throw new DeskError("UNSAFE_ENDPOINT_URL");
+        if (!string.IsNullOrWhiteSpace(endpoint.Capabilities.StopEndpointPath) &&
+            !TryResolveAllowedStopUri(endpoint.EndpointUrl, endpoint.Capabilities.StopEndpointPath, out _))
             throw new DeskError("UNSAFE_ENDPOINT_URL");
         if (!string.Equals(endpoint.Capabilities.ProtocolVersion, AgUiProtocolConstants.SupportedProtocolVersion, StringComparison.Ordinal))
             throw new DeskError("UNSUPPORTED_AGUI_VERSION");
@@ -440,18 +577,27 @@ public sealed class ExternalAgUiConsumer(
 
         await inFlight.Cts.CancelAsync().ConfigureAwait(false);
 
-        if (inFlight.Endpoint.Capabilities.Cancel && !string.IsNullOrWhiteSpace(inFlight.Endpoint.Capabilities.StopEndpointPath))
+        if (inFlight.Endpoint.Capabilities.Cancel &&
+            !string.IsNullOrWhiteSpace(inFlight.Endpoint.Capabilities.StopEndpointPath) &&
+            IsAllowedEndpointUrl(inFlight.Endpoint.EndpointUrl, out var endpointUri) &&
+            endpointUri is not null &&
+            TryResolveAllowedStopUri(
+                inFlight.Endpoint.EndpointUrl,
+                inFlight.Endpoint.Capabilities.StopEndpointPath,
+                out var stopUri,
+                inFlight.RemoteThreadId,
+                runId) &&
+            stopUri is not null)
         {
             try
             {
-                var stopUrl = inFlight.Endpoint.Capabilities.StopEndpointPath!
-                    .Replace("{threadId}", Uri.EscapeDataString(inFlight.RemoteThreadId), StringComparison.Ordinal)
-                    .Replace("{runId}", Uri.EscapeDataString(runId), StringComparison.Ordinal);
-                using var stopReq = new HttpRequestMessage(HttpMethod.Post, stopUrl);
+                using var stopReq = new HttpRequestMessage(HttpMethod.Post, stopUri);
                 if (!string.IsNullOrWhiteSpace(inFlight.Endpoint.BearerTokenHeader))
                     stopReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", inFlight.Endpoint.BearerTokenHeader);
                 using var resp = await http.SendAsync(stopReq, ct).ConfigureAwait(false);
-                if (resp.IsSuccessStatusCode)
+                if (resp.IsSuccessStatusCode &&
+                    (resp.RequestMessage?.RequestUri is not { } finalUri ||
+                     (IsAllowedEndpointUri(finalUri) && IsSameOrigin(endpointUri, finalUri))))
                 {
                     return new ExternalAgUiStopOutcome(
                         sessionId, runId, "remote_confirmed_stopped", LocalStopped: true, RemoteStopConfirmed: true,
