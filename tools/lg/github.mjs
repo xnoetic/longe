@@ -164,7 +164,7 @@ export function githubSeed() {
     schema: 1,
     milestone: 'M19',
     synthetic: true,
-    note: '合成演示数据（零真实凭据、零真实 github.com 出网）。配合开发者模式 LONGE_DEV_ORIGIN_MAP 使用。',
+    note: '合成演示数据（零真实凭据、零真实 github.com 出网）。配合调试版 LONGE_DEV_ORIGIN_MAP 使用。',
     mockOriginDefault: 'http://127.0.0.1:17490',
     devOriginMapExample: 'https://github.com=http://127.0.0.1:17490;https://api.github.com=http://127.0.0.1:17490',
     samplePointers: [
