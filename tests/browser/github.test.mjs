@@ -288,7 +288,7 @@ function startFakeGitHubLoopback() {
     privatePullFetched: 0
   }
   const comments = []
-  const control = { holdDeviceAuth: false }
+  const control = { holdDeviceAuth: false, zeroInstallations: false }
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -333,6 +333,9 @@ function startFakeGitHubLoopback() {
       return sendJson(200, { id: 17485381, login: 'e2e-octocat', name: 'E2E Octocat' })
     }
     if (req.method === 'GET' && url.pathname === '/user/installations') {
+      if (control.zeroInstallations) {
+        return sendJson(200, { total_count: 0, installations: [] })
+      }
       return sendJson(200, { total_count: 1, installations: [{ id: 9001, account: { login: 'xnoetic' } }] })
     }
     if (req.method === 'GET' && url.pathname === '/repos/xnoetic/longe') {
@@ -363,6 +366,9 @@ function startFakeGitHubLoopback() {
     }
     if (req.method === 'POST' && url.pathname === '/graphql') {
       if (/\bmutation\b/i.test(rawBody)) counters.graphqlMutationReceived++
+      if (control.zeroInstallations) {
+        return sendJson(200, { data: { search: { nodes: [] } } })
+      }
       return sendJson(200, {
         data: {
           search: {
@@ -673,16 +679,46 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   assert.equal(privMat.json.code, 'WATERMARK_EXCEEDED')
   assert.equal(mock.counters.privatePullFetched, 0, 'Counter 5: private PR content fetched despite watermark refusal')
 
-  // 6. Open real bundled GitHub app in desk, save a draft through real zero-network Longe.GitHub.Worker,
-  //    then sign out and verify partition directory is completely erased (Counter 7 = 0)
+  // 6. Open real bundled GitHub app in desk, verify 0-installation onboarding card with clickable trusted URL,
+  //    then save a draft through real zero-network Longe.GitHub.Worker, sign out and verify partition is erased (Counter 7 = 0)
+  mock.control.zeroInstallations = true
   await page.locator('#deskband .deskTile').filter({ hasText: 'GitHub' }).locator('.deskOpen').click()
   const ghFrame = page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
   await ghFrame.locator('#accountBadge.active').waitFor({ timeout: 20000 })
   await press(page, ghFrame.locator('#refreshBtn'))
+
+  // 0-installation onboarding card shows @login, visible official install URL, hides redundant empty box,
+  // and its primary CTA opens https://github.com/apps/xnoetic-longe/installations/new via Host OS browser launcher.
+  await ghFrame.locator('#zeroInstallBanner:not([hidden])').waitFor({ timeout: 20000 })
+  assert.match(await ghFrame.locator('#zeroInstallTitle').textContent(), /@e2e-octocat/)
+  assert.equal(
+    (await ghFrame.locator('#zeroInstallUrl').textContent()).trim(),
+    'https://github.com/apps/xnoetic-longe/installations/new'
+  )
+  assert.equal(await ghFrame.locator('#inboxEmpty').isVisible(), false, 'Redundant empty box must stay hidden when zero-install card is shown')
+  await press(page, ghFrame.locator('#openInstallUrlBtn'))
+  for (let i = 0; i < 40 && !existsSync(ticket); i++) await new Promise(r => setTimeout(r, 100))
+  assert.equal(existsSync(ticket), true, 'Clicking install CTA must launch OS browser')
+  const launchedInstallUrl = readFileSync(ticket, 'utf8')
+  unlinkSync(ticket)
+  assert.equal(launchedInstallUrl, 'https://github.com/apps/xnoetic-longe/installations/new')
+
+  // Non-GitHub URLs are refused by githubOpenUrl bridge with zero browser launch.
+  const ghPage = await (await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').elementHandle()).contentFrame()
+  const evilOpen = await ghPage.evaluate(async () => {
+    try { await window.Longe.githubOpenUrl('https://evil.example/install'); return 'allowed' }
+    catch (err) { return err?.code || 'rejected' }
+  })
+  assert.notEqual(evilOpen, 'allowed', 'Non-GitHub URL must be refused by githubOpenUrl')
+  assert.equal(existsSync(ticket), false, 'Refused URL must never launch OS browser')
+
+  // Once user authorizes repositories and clicks "我已授权，立即刷新", onboarding card disappears and inbox loads.
+  mock.control.zeroInstallations = false
+  await press(page, ghFrame.locator('#refreshAfterInstallBtn'))
+  await ghFrame.locator('#zeroInstallBanner').waitFor({ state: 'hidden', timeout: 20000 })
   await ghFrame.locator('#inboxList .ghListItem').first().waitFor({ timeout: 20000 })
 
   // Workbench R-77. The shell's pointer opens that very item in the page it came with.
-  const ghPage = await (await page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe').elementHandle()).contentFrame()
   await ghFrame.locator('#navActivity').click()
   const jumped = await ghPage.evaluate(() => window.Longe.openReference('longe://github/xnoetic/longe/pull/433'))
   assert.equal(jumped?.ok, true, `Pointer did not open: ${JSON.stringify(jumped)}`)

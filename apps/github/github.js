@@ -5,6 +5,7 @@
   const Sanitizer = globalThis.LongeFragmentSanitizer
   const DEST = 'github-api'
   const SLOT = 'github'
+  const GITHUB_INSTALL_URL = 'https://github.com/apps/xnoetic-longe/installations/new'
 
   const $ = id => document.getElementById(id)
   const el = (tag, text, cls) => {
@@ -33,6 +34,8 @@
   // Full items seen in this window. Private bodies live only here, never on disk (D-144 Q8).
   const seenItems = new Map()
   let pendingExternalUrl = ''
+  let zeroInstallations = false
+  let installCopyTimer = 0
 
   function setStatus(text) {
     $('statusText').textContent = text
@@ -70,7 +73,33 @@
     container.append(frag)
   }
 
-  // External link click handler: NEVER auto-navigates, displays validated full hostname + copy action.
+  function isTrustedGitHubWebUrl(url) {
+    return typeof url === 'string' && /^https:\/\/github\.com\//.test(url) && url.length <= 2048
+  }
+
+  async function openTrustedGitHubUrl(url) {
+    if (!isTrustedGitHubWebUrl(url)) return false
+    if (typeof Longe?.githubOpenUrl !== 'function') return false
+    await Longe.githubOpenUrl(url)
+    return true
+  }
+
+  function updateZeroInstallCard() {
+    const card = $('zeroInstallBanner')
+    if (!card) return
+    card.hidden = !zeroInstallations
+    const hasVisibleInbox = inboxItems.some(it => it.category === inboxFilter)
+    if (zeroInstallations) {
+      const who = account.displayName ? ` ${account.displayName}` : ''
+      $('zeroInstallTitle').textContent = `已登录${who}，前往 GitHub 选择要授权的仓库`
+      $('zeroInstallUrl').textContent = GITHUB_INSTALL_URL
+      if (!hasVisibleInbox) $('inboxEmpty').hidden = true
+    } else if (!hasVisibleInbox) {
+      $('inboxEmpty').hidden = false
+    }
+  }
+
+  // External link click handler: NEVER auto-navigates, displays validated full hostname + explicit open/copy actions.
   document.addEventListener('click', ev => {
     const btn = ev.target?.closest?.('.gh-ext-link, .gh-ext-img')
     if (!btn) return
@@ -78,8 +107,20 @@
     if (!url) return
     pendingExternalUrl = url
     $('externalUrlText').textContent = '外链地址：' + url
+    $('openExternalUrlBtn').hidden = !(isTrustedGitHubWebUrl(url) && typeof Longe?.githubOpenUrl === 'function')
     $('externalUrlToast').hidden = false
   })
+
+  $('openExternalUrlBtn').onclick = async () => {
+    if (!pendingExternalUrl) return
+    try {
+      await openTrustedGitHubUrl(pendingExternalUrl)
+      $('externalUrlToast').hidden = true
+      setStatus('已在系统浏览器打开 GitHub 链接')
+    } catch (err) {
+      setStatus(err?.detail || err?.message || '无法打开系统浏览器，请点击「复制链接」手动访问')
+    }
+  }
 
   $('copyExternalUrlBtn').onclick = async () => {
     if (!pendingExternalUrl) return
@@ -87,6 +128,33 @@
     setStatus('已复制外链地址')
   }
   $('closeExternalUrlBtn').onclick = () => { $('externalUrlToast').hidden = true }
+
+  $('openInstallUrlBtn').onclick = async () => {
+    try {
+      const opened = await openTrustedGitHubUrl(GITHUB_INSTALL_URL)
+      if (opened) {
+        setStatus('已在浏览器打开 GitHub 应用安装页，选择仓库后回到此处点刷新')
+        return
+      }
+    } catch {}
+    try { await navigator.clipboard?.writeText(GITHUB_INSTALL_URL) } catch {}
+    setStatus('已复制 GitHub 安装页链接，请在浏览器粘贴打开')
+  }
+
+  $('copyInstallUrlBtn').onclick = async () => {
+    try { await navigator.clipboard?.writeText(GITHUB_INSTALL_URL) } catch {}
+    const btn = $('copyInstallUrlBtn')
+    btn.textContent = '已复制'
+    btn.classList.add('ok')
+    clearTimeout(installCopyTimer)
+    installCopyTimer = setTimeout(() => {
+      btn.textContent = '复制链接'
+      btn.classList.remove('ok')
+    }, 2200)
+    setStatus('已复制 GitHub 安装页链接')
+  }
+
+  $('refreshAfterInstallBtn').onclick = () => { void syncInbox() }
 
   function switchView(name) {
     activeView = name
@@ -134,6 +202,7 @@
     $('newIssuePanel').hidden = true
     $('reviewShell').hidden = true
     $('reviewEmpty').hidden = false
+    zeroInstallations = false
     $('zeroInstallBanner').hidden = true
     $('activityMeta').textContent = ''
     showPartialBanner('')
@@ -257,14 +326,17 @@
     let succeeded = 0
 
     // Check /user/installations for 0-installation onboarding notice
+    let hasZeroInstallations = false
     try {
       const inst = await Longe.request(DEST, { path: '/user/installations', method: 'GET', account: SLOT })
       updateRateLimit(inst.headers)
       if (inst.status === 200) {
         const parsed = JSON.parse(inst.body || '{}')
-        $('zeroInstallBanner').hidden = (parsed.total_count ?? 1) > 0
+        hasZeroInstallations = (parsed.total_count ?? 1) === 0
       }
     } catch {}
+    zeroInstallations = hasZeroInstallations
+    updateZeroInstallCard()
 
     const queries = [
       ['inbox-review-requested', 'review', 'is:open is:pr review-requested:@me'],
@@ -334,7 +406,7 @@
     const list = $('inboxList')
     list.replaceChildren()
     const visible = inboxItems.filter(it => it.category === inboxFilter)
-    $('inboxEmpty').hidden = visible.length > 0
+    $('inboxEmpty').hidden = visible.length > 0 || zeroInstallations
     list.hidden = visible.length === 0
 
     for (const it of visible) {
