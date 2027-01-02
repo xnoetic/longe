@@ -1077,3 +1077,16 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+
+-- M9 06 (#70) Capability Ledger, Zero-Real-Spend Heterogeneous Admission, Emergence Sandbox & Shadow Economy (CR-21..CR-23)
+#print axioms Formal.CapabilityEconomy.graph_edge_never_grants_authority
+#print axioms Formal.CapabilityEconomy.revoked_capability_never_visible_on_rebuild
+#print axioms Formal.CapabilityEconomy.capability_visible_iff_authorized_and_unrevoked
+#print axioms Formal.CapabilityEconomy.smart_routing_enabled_always_denied
+#print axioms Formal.CapabilityEconomy.nonzero_real_money_always_denied
+#print axioms Formal.CapabilityEconomy.silent_model_switch_always_denied
+#print axioms Formal.CapabilityEconomy.emergence_forbids_self_appointment_and_escalation
+#print axioms Formal.CapabilityEconomy.emergence_forbids_budget_overflow
+#print axioms Formal.CapabilityEconomy.emergence_no_gain_discards
+#print axioms Formal.CapabilityEconomy.shadow_economy_forbids_real_wallet_spend_or_revenue
+#print axioms Formal.CapabilityEconomy.shadow_economy_halts_on_mismatch_or_budget_overflow
