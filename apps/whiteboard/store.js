@@ -98,7 +98,7 @@ const putRow = row => { app.boards = app.boards.some(one => one.id === row.id) ?
 // R-8。带进来的卡片可能和当前板重号，不能借用画布上量到的高度。
 const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(board === app.board ? withHeights(board) : board))).then(answer => { putRow(answer.board); return answer.board })
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
-const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: Math.round(heights.get(card.id) || card.h || 0) })) })
+const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: card.kind === 'surface' ? card.h : Math.round(heights.get(card.id) || card.h || 0) })) })
 
 // ---- 自动保存，R-1、R-3 ----
 

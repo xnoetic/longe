@@ -10,6 +10,10 @@ internal static partial class GeneratedUiValidator
     // repeated references to the same child, row templates, columns and expression evaluation.
     private sealed partial class Check(Row data)
     {
+        // Only the workbench needs to track editable fields when copying the original answer.
+        // The whiteboard links this validation grammar without the conversation or capture code.
+        partial void MarkInputs(Row node, Row? scope);
+
         private readonly Dictionary<string, Row> nodes = new(StringComparer.Ordinal);
         private readonly HashSet<string> seen = new(StringComparer.Ordinal), active = new(StringComparer.Ordinal);
         private readonly Row empty = new();
@@ -42,6 +46,7 @@ internal static partial class GeneratedUiValidator
             Require(active.Count <= 30 && ++instances <= 512, "界面展开后组件太多或嵌套太深。");
             seen.Add(id);
             CheckNode(Object(Resolve(node, scope)), scope);
+            MarkInputs(node, scope);
             if (node.TryGetValue("child", out var child)) Visit(StringValue(child), scope);
             if (node.TryGetValue("tabs", out var tabs))
                 foreach (var item in List(tabs)) Visit(StringValue(Object(item)["child"]), scope);

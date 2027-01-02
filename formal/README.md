@@ -121,3 +121,7 @@
 ## 工作台回答里的白瓷（R-68）
 
 [GeneratedUi.lean](Formal/GeneratedUi.lean) 枚举提供绘图工具的条件，以及接纳、修正、退回文字和丢弃的分支。两张布尔表各 16 条。[回放](dotnet/Formal.Replay.Tests/GeneratedUiTests.cs) 对照宿主决定。模型不证明组件解析、视觉结果或隔离实现，这些另有协议样例和工作台浏览器场景。
+
+## 交互界面副本（R-104）
+
+[SurfaceCopy.lean](Formal/SurfaceCopy.lean) 对照 [SurfaceCopyPolicy](../host/Longe.Core/SurfaceCopyPolicy.cs)。32 条输入组合覆盖来源有效、用户确认、可写、送到白板和已选目标，具体的回答身份、控件变更、并发修订和写入结果另由集成测试核对。

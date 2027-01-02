@@ -27,5 +27,7 @@ export function uiSeed(){
       userMessage:{'@call':'formatString',args:{value:'我选套餐 $'+'{choice}'}}}}}
   ])
   const invalid=sample('invalid','周一上午还剩两个名额。',{},[{id:'root',component:'Column',children:['missing']}])
-  return {directory,loan,choices,invalid,submitted:false}
+  // D-137 / S-109, S-111. Two independent states for the same source. The owner still chooses a board.
+  const copies={title:'月供试算',kept:{amount:85,rate:3.4,years:30},board:{amount:90,rate:3.4,years:30}}
+  return {directory,loan,choices,invalid,copies,submitted:false}
 }

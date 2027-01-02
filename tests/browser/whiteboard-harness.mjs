@@ -17,7 +17,7 @@ export const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.
 export const POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
 export const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PzWvWQAAAABJRU5ErkJggg=='
 export const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
-export const source = name => readFileSync(join(root, 'apps/whiteboard', name), 'utf8')
+export const source = name => readFileSync(join(root, name === 'baici.generated.js' ? 'apps/workbench' : 'apps/whiteboard', name), 'utf8')
 export const wait = ms => new Promise(done => setTimeout(done, ms))
 
 export async function until(done, what, limit = 15000) {
@@ -57,11 +57,11 @@ export function worker(home = mkdtempSync(join(tmpdir(), 'longe-whiteboard-home-
     answer.failed ? reject(new Error('PROVIDER_FAILED')) : resolve(answer.output)
   })
   child.stdin.write(JSON.stringify({ longe: 1, home }) + '\n')
-  const call = async (operation, input = {}) => {
+  const call = async (operation, input = {}, caller = {}) => {
     await ready
     assert.ok(Buffer.byteLength(JSON.stringify(input)) <= 65536, `${operation}: the call is larger than the Host takes`)
     const id = next++, answer = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
-    child.stdin.write(JSON.stringify({ id, interface: null, operation, input }) + '\n')
+    child.stdin.write(JSON.stringify({ id, interface: null, operation, input, ...caller }) + '\n')
     const output = await answer
     assert.ok(Buffer.byteLength(JSON.stringify(output)) <= 65536, `${operation}: the answer is larger than the Host takes`)
     return output

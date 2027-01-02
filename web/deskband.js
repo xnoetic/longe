@@ -385,7 +385,13 @@ export function createDeskband(ctx) {
     place.setAttribute('aria-haspopup','dialog')
     place.setAttribute('aria-controls','deskStyles')
     place.setAttribute('aria-expanded',String(panel.matches(':popover-open')))
-    line.replaceChildren(names,place)
+    const kept = button(null,ctx.openKept,'icon deskKept')
+    kept.id = 'keptSurfaces'
+    kept.append(icon('surface'),node('span','留着的界面'))
+    kept.title = '留着的界面'
+    kept.setAttribute('aria-label',kept.title)
+    kept.setAttribute('aria-haspopup','dialog')
+    line.replaceChildren(names,kept,place)
     fit()
     const list = node('ul',null,'deskTiles')
     list.append(...apps.map(tile))
