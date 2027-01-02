@@ -663,9 +663,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
 
   // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
   await sp.locator('#settingsTab-apps').click()
-  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  const workbenchRow = sp.locator('.spAppRow',{hasText:appName})
+  await workbenchRow.waitFor()
+  assert.equal(await workbenchRow.locator('.glyph.ofApp svg.appMark[data-app="workbench"]').count(),1)
   await shot(page,'settings-apps')
-  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await workbenchRow.getByRole('button',{name:'管理'+appName}).click()
   await page.locator('#modal[open]').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('#modal').waitFor({state:'hidden'})
