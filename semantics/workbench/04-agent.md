@@ -31,7 +31,7 @@
 - `job_output(resourceId, cursor?)` 读取本轮后台命令的新输出，`job_kill(resourceId)` 停止该命令。资源号不足以授权。计划模式、冷复核与六辔只读探针均不提供。带 `escalationReason` 的命令是单次放宽申请，只接受本轮相同的受限失败命令。
 - 其他工具默认不可用。移除编辑能力不影响查看、继续对话或已授权的读取。`set_yardstick`、`settle_finding` 和 `hold_job` 都不写文件、不跑命令，也不算批准。
 
-第三版（D-98）做好之前，六辔 Agent 没有上面三个新工具，也没有写入和命令，用的仍是第二版的 `stage_liupei_snapshot`，字段见[提交 74145c0 的本页](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/04-agent.md)。
+第 1 步（#418）之后，绑定了项目的六辔 Agent 有上面三个工具和 Longe Agent 的项目工具。没有绑定项目时，它没有这三个工具，也没有写入和命令，用的仍是第二版的 `stage_liupei_snapshot`，字段见[提交 74145c0 的本页](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/04-agent.md)。
 
 ## 六辔 Agent 认得出的命令
 

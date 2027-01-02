@@ -333,7 +333,7 @@ function updatePlaceholder(){
       :'任务进行中，可补发一句话，下一步生效'
   }
   else if(skill)input.placeholder=skillHints[skill.id]||'使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
-  else if(activeAgentId()==='liupei')input.placeholder='用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
+  else if(activeAgentId()==='liupei')input.placeholder=state?.bound?'用白话交代一件事，做完会先自己量、再换人挑错':'用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
   else if(isLocalAgent(activeAgentId()))input.placeholder='交代一件事，'+activeAgent().label+' 只看不写，改法会写给你'
   else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }

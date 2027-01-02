@@ -242,6 +242,14 @@ public sealed partial class AgentDesk
         // R-34 (D-46). Set when 六辔 Agent loads a plain-language task: the case ledger, the move the
         // program allows this round and the readings it was computed from.
         internal LiupeiCase? Case;
+        // R-44 to R-49 (#418). The ledger of the 六辔 Agent work this turn continues; null for every other turn.
+        internal LiupeiJobRecord? Gate;
+        internal bool GateAnswer;
+        internal volatile bool GateDirect;
+        internal string? GateBase;
+        internal CancellationTokenSource GateStop=new();
+        internal string? GateStepText;
+        internal DateTimeOffset GateStepSince;
         internal LiupeiNext? Next;
         internal LiupeiReinsReading Reins;
         internal int Journalled=-1;
@@ -553,6 +561,12 @@ public sealed partial class AgentDesk
             {
                 try { job.WorkspaceBefore=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
+                // R-46 item 6. Remember the version before this work's first change, for the one comparison run.
+                if (job.Gate is {BaseRef:null})
+                {
+                    try { job.GateBase=await Task.Run(()=>WorkspaceAudit.BaseRef(job.Project.Root)).ConfigureAwait(false); }
+                    catch (Exception e) when (e is not OutOfMemoryException) { }
+                }
             }
             lock (sync)
             {
@@ -574,6 +588,12 @@ public sealed partial class AgentDesk
             int left=steps;
             for (var round=1;round<=rounds && left-->0;round++)
             {
+                // R-47 item 9 (#418). After "直接交" the executor finishes the step it was on, and the work is delivered.
+                if (job.Gate!=null && job.GateDirect && round>1)
+                {
+                    if (await GateAsync(job,new("你点了直接交，停在这一步。",[],new(0,0)),true).ConfigureAwait(false)) continue;
+                    return;
+                }
                 var (turn,reply,callErrors,leakedToolCall)=await GenerateAsync(job,round).ConfigureAwait(false);
                 string? ui=null;
                 if (job.Correction!=null || GeneratedUiTools.Handles(turn,reply))
@@ -641,6 +661,7 @@ public sealed partial class AgentDesk
                     continue;
                 }
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceWritePolicy.ToolName or ManuscriptTypesetTool.ToolName ||
+                    LiupeiGateText.Known(c.Name) ||
                     ResourceGrantPolicy.IsReadTool(c.Name) ||
                     Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name) ||
                     CalendarTools.Known(c.Name) ||
@@ -648,6 +669,13 @@ public sealed partial class AgentDesk
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
+                }
+                // R-45 (#418). 六辔 Agent finishing: the verdict table, not the executor, decides what comes next.
+                if (job.Gate!=null && reply.Calls.Length==0 && ui==null && job.Stage==Stage.Answer &&
+                    !reply.NeedsInput && !reply.Text.TrimStart().StartsWith("需要确认",StringComparison.Ordinal) && job.SteerQueue.Count==0)
+                {
+                    if (await GateAsync(job,reply,round>=rounds || left<=0).ConfigureAwait(false)) continue;
+                    return;
                 }
                 // S-9. No background command may write after the turn's final receipt.
                 // A project plan can atomically close this turn and start its successor in Decide.
@@ -1769,6 +1797,7 @@ public sealed partial class AgentDesk
     {
         var all=reply.Calls.Select((c,i)=>(Call:c,Key:turn.Step+"/"+i+"/"+c.Id)).ToArray();
         var notes=all.Where(c=>c.Call.Name==Dialogue.Todo).Select(c=>(c.Call,c.Key,Items:Dialogue.Todos(c.Call))).ToArray();
+        var gateCalls=job.Gate==null ? [] : all.Where(c=>LiupeiGateText.Known(c.Call.Name)).ToArray();
         var externalCalls=all.Where(c=>ResourceGrantPolicy.IsReadTool(c.Call.Name)).ToArray();
         var externalWriteCalls=all.Where(c=>c.Call.Name==ResourceWritePolicy.ToolName).ToArray();
         var typesetCalls=all.Where(c=>c.Call.Name==ManuscriptTypesetTool.ToolName).ToArray();
@@ -1776,7 +1805,7 @@ public sealed partial class AgentDesk
         var calCalls=all.Where(c=>CalendarTools.Known(c.Call.Name)).ToArray();
         var leadCalls=all.Where(c=>LeadTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name) && !LeadTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !LiupeiGateText.Known(c.Call.Name) && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name) && !LeadTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         Longe.Agent.Core.RepeatedCallHit? repeatedHit=null;
         lock (sync)
@@ -1826,6 +1855,23 @@ public sealed partial class AgentDesk
                 SaveTodoSidecar(job.Session,note.Items,job.Session.Seq-2);
                 job.Messages.Add(new("tool",text,Correlation:note.Call.Id));
                 repeatedHit??=job.RepeatedCalls.Observe(note.Key,note.Call.Name,note.Call.Arguments,true,null,text);
+            }
+            // R-44 to R-47 (#418). The ledger tools settle at once; none writes, runs or approves anything.
+            foreach (var g in gateCalls)
+            {
+                var label=g.Call.Name switch
+                {
+                    LiupeiGateText.SetYardstick=>"写明成没成看",
+                    LiupeiGateText.SettleFinding=>"了结一条挑出的错",
+                    _=>"说明这件活的情况"
+                };
+                log.Append(job.Session,new Note("tool",label,job.Id,Step:g.Key,Code:g.Call.Name,Generation:binding.Generation));
+                log.Append(job.Session,new Note("toolStarted",Task:job.Id,Step:g.Key,Generation:binding.Generation));
+                var text=GateTool(job,g.Call);
+                log.Append(job.Session,new Note("toolResult",text,job.Id,Step:g.Key,Code:text.StartsWith("失败",StringComparison.Ordinal) ||
+                    text.StartsWith("没收下",StringComparison.Ordinal) ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                SaveGate(job,label);
+                job.Messages.Add(new("tool",text,Correlation:g.Call.Id));
             }
             foreach (var mc in memCalls)
             {

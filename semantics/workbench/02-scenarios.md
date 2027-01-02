@@ -327,7 +327,7 @@ Longe Agent 想读 `src/TaskDriver.cs`，项目里实际是 `runtime/workbench/L
 ## F-12 用六辔 Agent 把一件活做到成
 里程碑：M3
 
-F-11（S-66 至 S-76）是第二版的场景，按 [D-98](../decisions.md) 撤回或暂缓，编号不再用，原文见[提交 74145c0](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/02-scenarios.md)。第三版第 3 步拆掉旧代码之前，桌面程序仍照其中已经实现的部分跑。
+F-11（S-66 至 S-76）是第二版的场景，按 [D-98](../decisions.md) 撤回或暂缓，编号不再用，原文见[提交 74145c0](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/02-scenarios.md)。第 1 步（#418）之后，绑定了项目的会话改走 S-77 起的第三版；第 3 步拆掉旧代码之前，没有绑定项目的会话仍照其中已经实现的部分跑。
 
 ### S-77 改一处代码，做到成
 

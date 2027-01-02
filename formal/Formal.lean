@@ -28,6 +28,8 @@ import Formal.DeveloperMode
 import Formal.DeveloperModeVectors
 import Formal.TurnCheck
 import Formal.TurnCheckVectors
+import Formal.LiupeiGate
+import Formal.LiupeiGateVectors
 import Formal.ColdReview
 import Formal.ColdReviewVectors
 import Formal.WorkerIsolation

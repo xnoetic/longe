@@ -1,0 +1,329 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Longe.Agent;
+
+// R-44 to R-49, D-98, #418. The ledger of one piece of work (T-99). Every change appends a full snapshot
+// note of kind "liupeiJob"; the latest one wins after a restart. No file contents, only names and digests.
+internal sealed record LiupeiCheck(string Command,string Cwd,string Scope,int Seconds);
+internal sealed record LiupeiCheckResult(string Command,string Scope,string Gauge,int? ExitCode=null,bool FailedBefore=false,string Note="");
+internal sealed record LiupeiFinding(string Id,string Path,int Start,int End,string Category,string Severity,string Quote,
+    string Trigger,string Outcome,int Round,string Status,string? Evidence=null,string? Verdict=null,string? At=null);
+internal sealed record LiupeiJobRecord(
+    string Job,
+    string[] Files,
+    LiupeiCheck[] Checks,
+    string[] Manual,
+    LiupeiCheckResult[] Results,
+    LiupeiFinding[] Findings,
+    string[] Approved,
+    string State="open",
+    string? BaseRef=null,
+    string? Version=null,
+    string? Head=null,
+    bool Looked=false,
+    bool UserSet=false,
+    string Quick="notMeasured",
+    string Full="notMeasured",
+    string? MeasuredVersion=null,
+    string Review="notReviewed",
+    string? ReviewedVersion=null,
+    int Rounds=0,
+    string? Reminded=null,
+    int Reminders=0,
+    string? Stuck=null,
+    bool Irreversible=false,
+    bool Direct=false,
+    string? Title=null,
+    string[]? Card=null,
+    string? YardstickNote=null)
+{
+    internal static LiupeiJobRecord Open(string job)=>new(job,[],[],[],[],[],[]);
+
+    internal bool HasYardstick=>Checks.Length>0 || Manual.Length>0;
+    internal bool Settled=>State!="open";
+    internal GateGauge QuickGauge=>Parse(Quick);
+    internal GateGauge FullGauge=>Parse(Full);
+    internal GateReview ReviewState=>Review switch { "reviewed"=>GateReview.Reviewed, "unavailable"=>GateReview.Unavailable, _=>GateReview.NotReviewed };
+    internal bool OpenHeavy=>Findings.Any(f=>f.Severity=="heavy" && f.Status=="open");
+    internal bool Disputed=>Findings.Any(f=>f.Status=="disputed");
+    internal bool MustLook=>Manual.Length>0 && !Looked;
+
+    internal static GateGauge Parse(string value)=>value switch
+    {
+        "pass"=>GateGauge.Pass,
+        "newFail"=>GateGauge.NewFail,
+        "noResult"=>GateGauge.NoResult,
+        _=>GateGauge.NotMeasured
+    };
+    internal static string Name(GateGauge gauge)=>gauge switch
+    {
+        GateGauge.Pass=>"pass",
+        GateGauge.NewFail=>"newFail",
+        GateGauge.NoResult=>"noResult",
+        _=>"notMeasured"
+    };
+    internal static string Name(GateReview review)=>review switch
+    {
+        GateReview.Reviewed=>"reviewed",
+        GateReview.Unavailable=>"unavailable",
+        _=>"notReviewed"
+    };
+}
+
+internal static partial class LiupeiGateText
+{
+    internal const string SetYardstick="set_yardstick",SettleFinding="settle_finding",HoldJob="hold_job";
+    internal static readonly string[] Tools=[SetYardstick,SettleFinding,HoldJob];
+    internal static bool Known(string name)=>name is SetYardstick or SettleFinding or HoldJob;
+    internal const int MaxSeconds=4*60*60,DefaultSeconds=60*60;
+
+    internal sealed record CheckArgs(string Command,string? Cwd=null,string? Scope=null,int? Seconds=null);
+    internal sealed record YardstickArgs(CheckArgs[]? Checks=null,string[]? Manual=null);
+    internal sealed record SettleArgs(string Id,string How,string? Evidence=null);
+    internal sealed record HoldArgs(string Kind,string Reason);
+
+    // Shown to the executor. Plain words; the words of the verdict table never reach the user.
+    internal const string Policy="你是六辔 Agent。和 Longe Agent 一样用项目工具干活，只差一处：这件活做没做完，不由你说了算，由程序照账判断。"
+        +"动第一笔前后，用 "+SetYardstick+" 写明「成没成看」：能跑的检查写命令和目录（scope 写 quick 或 full），要用户亲自看的写进 manual。"
+        +"检查里不要用 ||、; 或 & 把失败盖过去，程序会拒收。没有用户的话时只能加检查，不能删、不能换。"
+        +"你说做完了，程序先在后台量、再派没看过过程的人挑错；挑出的错用 "+SettleFinding+" 了结：改了记 fixed，不成立记 rebut 并写可核对的证据。"
+        +"这条只是回答、活还没完，或者这一步你做不了，用 "+HoldJob+" 说明；这只能让结论变弱。合并、推主干、关 issue、发布、部署、删远端分支这类收不回的动作一律不要做，交付时写明要用户自己做。";
+
+    [GeneratedRegex(@"(\|\||(?<!\\);|(?<![&>])&(?![&>]))",RegexOptions.CultureInvariant)]
+    private static partial Regex HidesFailure();
+
+    // R-46 item 2. A check that can hide a failure is refused with the reason.
+    internal static string? Refuse(LiupeiCheck check)
+    {
+        if (string.IsNullOrWhiteSpace(check.Command) || check.Command.Length>2000 || check.Command.Contains('\0'))
+            return "命令为空或过长。";
+        if (HidesFailure().IsMatch(Unquoted(check.Command)))
+            return "命令带 ||、; 或 &，会把失败盖过去，不收。请拆成几条检查分别写。";
+        if (check.Scope is not ("quick" or "full")) return "scope 只能写 quick 或 full。";
+        if (check.Seconds is <1 or >MaxSeconds) return $"seconds 要在 1 至 {MaxSeconds} 之间。";
+        if (check.Cwd.Contains("..",StringComparison.Ordinal) || check.Cwd.StartsWith('/') || check.Cwd.StartsWith('~'))
+            return "cwd 要写项目里的相对目录。";
+        return null;
+    }
+
+    private static string Unquoted(string command)
+    {
+        var text=new StringBuilder();
+        char quote='\0';
+        foreach (var c in command)
+        {
+            if (quote!='\0') { if (c==quote) quote='\0';continue; }
+            if (c is '\'' or '"') { quote=c;continue; }
+            text.Append(c);
+        }
+        return text.ToString();
+    }
+
+    internal static LiupeiCheck Normalize(CheckArgs args)=>new(args.Command.Trim(),
+        string.IsNullOrWhiteSpace(args.Cwd) || args.Cwd.Trim() is "." or "./" ? "." : args.Cwd.Trim().TrimEnd('/'),
+        string.IsNullOrWhiteSpace(args.Scope) ? "full" : args.Scope.Trim(),args.Seconds ?? DefaultSeconds);
+
+    internal static string Key(LiupeiCheck check)=>check.Cwd+"\n"+check.Command;
+
+    // The one line above the input box (UI item 1).
+    internal static string Line(LiupeiJobRecord job)=>
+        job.Checks.Length==0 && job.Manual.Length==0 ? "" :
+        "成没成看："+string.Join("；",job.Checks.Select(c=>c.Command).Concat(job.Manual.Select(m=>"你看："+m)))
+        +(job.Checks.Length==0 ? "（这件只能你看）" : "");
+
+    // A finding is the same one when the normalized path, an overlapping range and the category match.
+    internal static string NormalizePath(string path)=>ProjectPlan.NormalizeRelPath(path).ToLowerInvariant();
+    internal static bool SameAnchor(LiupeiFinding a,LiupeiFinding b)=>
+        NormalizePath(a.Path)==NormalizePath(b.Path) &&
+        a.Start<=b.End+3 && b.Start<=a.End+3 &&
+        string.Equals(Category(a.Category),Category(b.Category),StringComparison.Ordinal);
+    internal static string Category(string text)=>text.Trim().ToLowerInvariant() switch
+    {
+        "loss" or "丢东西" or "data_loss" or "dataloss"=>"loss",
+        "crash" or "hang" or "崩溃" or "卡死" or "崩溃或卡死"=>"crash",
+        "privilege" or "越权" or "security"=>"privilege",
+        "false_done" or "说成做成" or "把没做成说成做成"=>"false_done",
+        "mismatch" or "与用户要的不符" or "requirement"=>"mismatch",
+        var other=>other
+    };
+    internal static bool IsHeavy(string category)=>Category(category) is "loss" or "crash" or "privilege" or "false_done" or "mismatch";
+
+    // R-47 item 3. Line-level quote check against the current file text.
+    internal static bool QuoteMatches(string[] lines,int start,int end,string quote)
+    {
+        if (start<1 || end<start || start>lines.Length) return false;
+        var slice=string.Join("\n",lines[(start-1)..Math.Min(lines.Length,end)]);
+        static string Squash(string s)=>Regex.Replace(s,@"\s+"," ").Trim();
+        var q=Squash(quote);
+        return q.Length>0 && Squash(slice).Contains(q,StringComparison.Ordinal);
+    }
+
+    // R-47 item 7. The review budget follows the size of the change.
+    internal static int ReviewSteps(int files,int lines)=>Math.Clamp(6+files*2+lines/40,6,24);
+
+    // R-49. The title, from the top down.
+    internal static string Title(LiupeiJobRecord job,GateMove move)
+    {
+        var newFails=job.Results.Count(r=>r.Gauge=="newFail");
+        var openHeavy=job.Findings.Count(f=>f.Severity=="heavy" && f.Status=="open");
+        var disputed=job.Findings.Count(f=>f.Status=="disputed");
+        if (move==GateMove.DeliverDone) return "做成了";
+        if (job.Direct) return "照你说的直接交";
+        if (newFails>0) return $"检查有 {newFails} 项不过";
+        if (openHeavy>0) return $"还有 {openHeavy} 处错没改";
+        if (disputed>0) return $"有 {disputed} 处说不准，要你定";
+        if (job.Checks.Length>0 && (job.QuickGauge is GateGauge.NoResult or GateGauge.NotMeasured || job.FullGauge is GateGauge.NoResult or GateGauge.NotMeasured))
+            return "没量成";
+        if (job.ReviewState!=GateReview.Reviewed) return "最后这一版没人挑过";
+        if (job.MustLook) return "等你看";
+        if (job.Irreversible) return "等你一句话";
+        return "停在半路";
+    }
+
+    // R-49 paragraphs 2 to 4, written from the ledger only.
+    internal static string[] Card(LiupeiJobRecord job,GateMove move,long? lastWriteSeq)
+    {
+        var measured=job.Results.Length==0 ? "没量。" :
+            string.Join("；",job.Results.Select(r=>$"`{r.Command}`（{(r.Scope=="quick" ? "小尺" : "全尺")}）"+r.Gauge switch
+            {
+                "pass"=>"通过",
+                "newFail"=>"不过",
+                "noResult"=>"没有结果："+r.Note,
+                _=>"没量"
+            }+(r.FailedBefore ? "，改之前就不过" : "")))
+            +(job.MeasuredVersion!=null && job.MeasuredVersion==job.Version ? "。晚于最后一次改动。" : "。最后一次改动之后没有重量。");
+        var heavy=job.Findings.Where(f=>f.Severity=="heavy").ToArray();
+        var light=job.Findings.Where(f=>f.Severity!="heavy").ToArray();
+        var fixedCount=job.Findings.Count(f=>f.Status is "fixed" or "verified");
+        var reviewed=job.Rounds==0 ? "没有挑过。" :
+            $"挑了 {job.Rounds} 轮，挑出 {job.Findings.Length} 处（重的 {heavy.Length} 处），改了 {fixedCount} 处。"
+            +string.Concat(job.Findings.Where(f=>f.Status is not ("fixed" or "verified")).Select(f=>
+                $"\n- {f.Path}:{f.Start}　{(f.Severity=="heavy" ? "重" : "轻")}　{f.Trigger} → {f.Outcome}　"+f.Status switch
+                {
+                    "rebutted"=>"不成立，已了结",
+                    "disputed"=>"说不准，要你定",
+                    "dismissed"=>"你定了不用改",
+                    "open" when f.Severity!="heavy"=>"轻的，没改",
+                    _=>"没了结"
+                }))
+            +(job.ReviewedVersion!=null && job.ReviewedVersion!=job.Version ? "\n最后这一版没人挑过。" : "");
+        var missing=new List<string>();
+        if (job.Stuck!=null) missing.Add("走不动了："+job.Stuck);
+        if (job.MustLook) missing.Add("要你亲自看："+string.Join("；",job.Manual));
+        if (job.Irreversible) missing.Add("你要的合并、推送、发布这类收不回的动作没有做，要你自己做。");
+        if (job.Direct) missing.Add("你点了「直接交」。");
+        missing.Add("依据新不新这一步没有查。");
+        return [measured,reviewed,string.Join("\n",missing)];
+    }
+
+    internal static string Brief(LiupeiJobRecord job)=>
+        $"量了 {job.Results.Length} 条，挑出 {job.Findings.Length} 处，改了 {job.Findings.Count(f=>f.Status is "fixed" or "verified")} 处";
+
+    internal static string Invariant(FormattableString text)=>text.ToString(CultureInfo.InvariantCulture);
+}
+
+internal static partial class LiupeiGateText
+{
+    internal static System.Text.Json.Nodes.JsonObject? Schema(string name)
+    {
+        static System.Text.Json.Nodes.JsonObject Field(string type,string about)=>new() { ["type"]=type, ["description"]=about };
+        static System.Text.Json.Nodes.JsonArray Names(params string[] values)=>
+            new(values.Select(v=>(System.Text.Json.Nodes.JsonNode)System.Text.Json.Nodes.JsonValue.Create(v)!).ToArray());
+        var (about,required,fields)=name switch
+        {
+            SetYardstick=>("写明这件活成没成看什么：能跑的检查，或要用户亲自看的。程序核过才收；没有用户的话时只能加，不能删、不能换",
+                Array.Empty<string>(),new System.Text.Json.Nodes.JsonObject
+                {
+                    ["checks"]=new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["type"]="array",
+                        ["description"]="能跑的检查，每条一个命令",
+                        ["items"]=new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["type"]="object",
+                            ["properties"]=new System.Text.Json.Nodes.JsonObject
+                            {
+                                ["command"]=Field("string","完整命令，不要用 ||、; 或 & 盖过失败"),
+                                ["cwd"]=Field("string","相对项目根的目录，一般是仓库顶层，省略为项目根"),
+                                ["scope"]=Field("string","quick（修的时候反复量）或 full（只量要交付的那一版），默认 full"),
+                                ["seconds"]=Field("integer","最长秒数，默认 3600，最多 14400")
+                            },
+                            ["required"]=Names("command"),
+                            ["additionalProperties"]=false
+                        }
+                    },
+                    ["manual"]=new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["type"]="array",
+                        ["description"]="要用户亲自看的，每条一句",
+                        ["items"]=new System.Text.Json.Nodes.JsonObject { ["type"]="string" }
+                    }
+                }),
+            SettleFinding=>("了结一条挑出的错：fixed 表示改了；rebut 表示不成立，必须写可核对的证据",["id","how"],
+                new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"]=Field("string","挑错回执里的编号"),
+                    ["how"]=Field("string","fixed 或 rebut"),
+                    ["evidence"]=Field("string","rebut 时必填：指出哪个文件哪几行已经处理了这种情形")
+                }),
+            HoldJob=>("这条只是回答、活还没完（answer），或这一步做不了（stuck）。只能让结论变弱",["kind","reason"],
+                new System.Text.Json.Nodes.JsonObject
+                {
+                    ["kind"]=Field("string","answer 或 stuck"),
+                    ["reason"]=Field("string","一句话说明")
+                }),
+            _=>default((string,string[],System.Text.Json.Nodes.JsonObject))
+        };
+        return about==null ? null : new System.Text.Json.Nodes.JsonObject
+        {
+            ["type"]="function",
+            ["function"]=new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"]=name,
+                ["description"]=about,
+                ["parameters"]=new System.Text.Json.Nodes.JsonObject
+                {
+                    ["type"]="object",
+                    ["properties"]=fields,
+                    ["required"]=Names(required),
+                    ["additionalProperties"]=false
+                }
+            }
+        };
+    }
+
+    internal static bool TryVerify(ToolCall call,out string? error)
+    {
+        error=null;
+        switch (call.Name)
+        {
+            case SetYardstick:
+                if (!Contracts.TryParse<YardstickArgs>(call,out var y,out error)) return false;
+                if ((y!.Checks?.Length ?? 0)+(y.Manual?.Length ?? 0)==0) { error="至少写一条检查或一条要用户亲自看的。";return false; }
+                if ((y.Checks?.Length ?? 0)>12 || (y.Manual?.Length ?? 0)>12) { error="检查和要用户看的各最多 12 条。";return false; }
+                if (y.Manual?.Any(m=>string.IsNullOrWhiteSpace(m) || m.Length>300) == true) { error="要用户看的每条 1 至 300 字。";return false; }
+                return true;
+            case SettleFinding:
+                if (!Contracts.TryParse<SettleArgs>(call,out var f,out error)) return false;
+                if (f!.How is not ("fixed" or "rebut")) { error="how 只能是 fixed 或 rebut。";return false; }
+                if (f.How=="rebut" && string.IsNullOrWhiteSpace(f.Evidence)) { error="rebut 必须写证据。";return false; }
+                return true;
+            case HoldJob:
+                if (!Contracts.TryParse<HoldArgs>(call,out var h,out error)) return false;
+                if (h!.Kind is not ("answer" or "stuck")) { error="kind 只能是 answer 或 stuck。";return false; }
+                if (string.IsNullOrWhiteSpace(h.Reason) || h.Reason.Length>500) { error="reason 写 1 至 500 字。";return false; }
+                return true;
+            default:
+                error="未知工具。";
+                return false;
+        }
+    }
+}
+
+// R-47. What a review round hands back, and what a dispute round answers.
+internal sealed record LiupeiReviewItem(string Path,int Start,int End,string Quote,string Trigger,string Outcome,
+    string Category,string Severity);
+internal sealed record LiupeiReviewAnswer(LiupeiReviewItem[] Findings,bool? YardstickAdequate=null,string? Gap=null);
+internal sealed record LiupeiDisputeAnswer(string Verdict);

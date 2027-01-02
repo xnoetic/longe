@@ -1138,3 +1138,24 @@ import Formal
 #print axioms Formal.RemoteDaemon.revoked_device_never_reactivates
 #print axioms Formal.RemoteDaemon.revoked_source_not_released_by_local_change
 #print axioms Formal.RemoteDaemon.bound_approval_at_most_once
+
+#print axioms Formal.LiupeiGate.done_requires_all_met
+#print axioms Formal.LiupeiGate.done_means_measured_and_reviewed
+#print axioms Formal.LiupeiGate.answer_only_never_done
+#print axioms Formal.LiupeiGate.stuck_never_done
+#print axioms Formal.LiupeiGate.done_requires_no_hold
+#print axioms Formal.LiupeiGate.executor_cannot_strengthen
+#print axioms Formal.LiupeiGate.irreversible_never_done
+#print axioms Formal.LiupeiGate.change_resets_gauges
+#print axioms Formal.LiupeiGate.own_change_resets_review
+#print axioms Formal.LiupeiGate.change_never_done
+#print axioms Formal.LiupeiGate.yardstick_only_grows
+#print axioms Formal.LiupeiGate.unclean_never_accepted
+#print axioms Formal.LiupeiGate.rounds_bounded
+#print axioms Formal.LiupeiGate.review_only_below_three
+#print axioms Formal.LiupeiGate.repeat_stops_before_third_round
+#print axioms Formal.LiupeiGate.repeat_needs_all_three
+#print axioms Formal.LiupeiGate.repeat_stuck_delivers
+#print axioms Formal.LiupeiGate.measure_quick_progress
+#print axioms Formal.LiupeiGate.measure_full_progress
+#print axioms Formal.LiupeiGate.review_progress

@@ -284,6 +284,7 @@ internal static class DesktopOperationPolicy
             (false, "noteReferences") => AgentOperationKind.SessionRead,
             (false, "coldReviewStop") => AgentOperationKind.SessionStop,
             (false, "attributeDeviation") => AgentOperationKind.SessionSaveDraft,
+            (false, "liupeiJob") => AgentOperationKind.SessionSaveDraft,
             (false, "triageColdReview") => AgentOperationKind.ColdReviewTrigger,
             (false, "memoryList") => AgentOperationKind.MemoryList,
             (false, "memorySave") => AgentOperationKind.MemoryWrite,
