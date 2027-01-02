@@ -369,7 +369,10 @@ test('S-11 / compact in the installed app and inspect an original by keyboard',
   for(let n=1;n<=4;n++){
     const text='第 '+n+' 项，核对会议规则。'+'材料 '.repeat(190)+'专属尾标 '+n
     messages.push(text)
+    // R-13. The last answer can be on screen before its turn has ended. Enter would still belong to that turn.
+    await desk.locator('#model:enabled').waitFor()
     await input.fill(text)
+    await desk.locator('#send:enabled').waitFor()
     await input.press('Enter')
     await desk.locator('[data-kind=answer]').nth(n-1).waitFor()
   }
