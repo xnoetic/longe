@@ -135,6 +135,14 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         var official = MakeApp("ai.longe.github", "GitHub", network: net, accounts: acc);
         var verified = VerifiedPackage.Inspect(official, author.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Current);
         Assert.Equal("ai.longe.github", verified.Application!.PackageId);
+
+        // 5. Shipped bundled ai.longe.github manifest carries the official registered clientId!
+        var services = new BuiltinServices(home);
+        var bundledGitHub = services.Included.Single(b =>
+            VerifiedPackage.Inspect(b.Bundle, b.PublicKey, Signer.Bundled, HostFacts.Current).Application!.PackageId == WellKnownAccountProviders.OfficialGitHubPackageId);
+        var bundledManifest = VerifiedPackage.Inspect(bundledGitHub.Bundle, bundledGitHub.PublicKey, Signer.Bundled, HostFacts.Current).Application!;
+        Assert.Equal(WellKnownAccountProviders.OfficialGitHubClientId, Assert.Single(bundledManifest.Accounts!).ClientId);
+        Assert.NotEqual(WellKnownAccountProviders.UnconfiguredClientIdPlaceholder, WellKnownAccountProviders.OfficialGitHubClientId);
     }
 
     // ---- R-112 Device Flow: full lifecycle, slow_down, errors, phishing refusal, no secret leakage ----

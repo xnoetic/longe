@@ -29,7 +29,7 @@
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
 | F-28 | 已实现 | #421、D-140　保存、重开、修改、移除独立界面、指定白板交付，以及用满 3 次提醒并机械打包为独立应用。 |
 | F-29 | 已实现 | M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、333 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。 |
-| F-30 | 已实现 | M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；正式包登录待注册官方 `clientId`（`outsideScope`），完整 `build/verify.sh` 待终验。 |
+| F-30 | 已实现 | M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流（已写入 `xnoetic` 官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；线上真账号联调（`outsideScope`）与完整 `build/verify.sh` 待终验。 |
 
 ## 场景
 
