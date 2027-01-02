@@ -852,11 +852,16 @@ test('D-142 #459 / trajectory right-sidebar panel side-by-side linking, turn-che
   await shot(page,'trace-459-side-pane')
   await side.locator('#closeTraceDrawer').click()
   await side.locator('#trace').waitFor({state:'hidden'})
-  // Back in the main pane the sidebar serves the trace again.
+  // Moved back to the main pane with the drawer open, the sidebar takes over at the same record.
+  await link.click()
+  await side.locator('#inspect').waitFor()
   await page.locator('#promote').click()
+  await page.locator('#tracePane #inspect').waitFor()
+  await page.locator('#tracePane #detailBody').getByText('req-459-alpha').waitFor()
+  assert.equal(await desk.locator('#trace').isVisible(),false)
+  await page.locator('#collapseProjectPanel').click()
   await desk.locator('#record .turnCheck .tcLink').filter({hasText:'查看轨迹'}).first().click()
   await page.locator('#tracePane #inspect').waitFor()
-  assert.equal(await desk.locator('#trace').isVisible(),false)
 
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
