@@ -762,12 +762,13 @@ test('ui seed previews by default and writes only three standalone synthetic cas
   const samples = cli(base,['data','seed','ui','--write'],0).result
   t.after(()=>rmSync(samples.directory,{recursive:true,force:true}))
   assert.equal(samples.submitted,false)
-  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json'])
+  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json','readonly.json'])
   const surface = key => JSON.parse(readFileSync(samples[key],'utf8')).ui.createSurface
   assert.equal(surface('loan').dataModel.amount,80)
   assert.equal(samples.copies.kept.amount,85)
   assert.equal(samples.copies.board.amount,90)
   assert.equal(surface('choices').components.at(-1).action.event.name,'choose')
+  assert.equal(surface('readonly').dataModel.total,4280)
   assert.deepEqual(surface('invalid').components[0].children,['missing'])
 })
 
