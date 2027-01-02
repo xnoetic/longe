@@ -505,6 +505,10 @@ async function selectAgent(nextId){
     const wanted=nextAgent
     nextAgent=null
     if(wanted&&session===targetSession)guard(selectAgent)(wanted)
+    // D-40. An autosave can advance the revision that the executor change is based on.
+    // Keep typing available, then resume draft saves and sending after the last choice settles.
+    if(!aborted&&session===targetSession&&dirty)scheduleSave()
+    actions()
   }
 }
 function agentMenu(){

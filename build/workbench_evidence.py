@@ -64,11 +64,11 @@ WORKBENCH_TEST_FILES = (
     ("workbench-lifecycle.test.mjs", 5),
     ("workbench-flow.test.mjs", 6),
     ("workbench-generated-ui.test.mjs", 1),
-    ("workbench-rail.test.mjs", 6),
+    ("workbench-rail.test.mjs", 7),
     ("workbench-composer.test.mjs", 8),
     ("workbench-tools.test.mjs", 8),
     ("workbench-replay.test.mjs", 6),
-    ("workbench-settings.test.mjs", 10),
+    ("workbench-settings.test.mjs", 11),
     ("workbench-contracts.test.mjs", 9),
 )
 

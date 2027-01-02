@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { until } from './apps-harness.mjs'
 
 const report = join(root, 'artifacts/verification')
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -556,7 +557,14 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   // 4. Busy member blocks archiveGroup; once idle, archiveGroup succeeds and Undo restores exact members
   await sendAndFinish(page, '慢一点回答，用来测忙拦截', { waitDone: false })
   await desk.locator('#stop').waitFor({ state: 'visible' })
-  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await until(() => model.waiting(), 'the held answer')
+  // The page reads its progress several times a second. The bar stays as it is meanwhile, or a press on it is lost.
+  await desk.locator('#groupBar .gbDot.active').waitFor()
+  const more = await desk.locator('#groupBar button[aria-label="会话组操作"]').elementHandle()
+  for (let i = 0; i < 4; i++) await page.waitForResponse(r => new URL(r.url()).pathname === '/api/service' &&
+    r.request().postDataJSON().operation === 'snapshot')
+  assert.equal(await more.evaluate(el => el.isConnected), true)
+  await more.click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
   await desk.locator('#banner').filter({ hasText: '正在执行' }).waitFor()
   model.release()

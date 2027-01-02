@@ -32,10 +32,32 @@ export const trusted = (page,path,body) => page.evaluate(async ([path,body]) => 
 },[path,body])
 // Chrome routes the pointer into a new sandbox a few frames after it is painted. `x`: where to meet it. The first few
 // pixels of a page belong to the divider beside it.
+// The same gap can open again between that and the click. The click then lands on the page around the sandbox, and
+// Playwright reports it as done. So the sandbox itself says whether it was pressed; only a press it never saw is repeated.
 export async function press(page,target,x = 4) {
   for (let i = 0; i < 100; i++) {
     await target.hover({ position:{ x:x + i % 2,y:4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
+    if (await target.evaluate(el => el.matches(':hover'))) {
+      const sandbox = await target.evaluateHandle(el => {
+        const frame = el.ownerDocument.defaultView
+        let pressed = false
+        const note = () => { pressed = true }
+        frame.addEventListener('pointerdown',note,{ capture:true,once:true })
+        return () => {
+          frame.removeEventListener('pointerdown',note,true)
+          return pressed
+        }
+      })
+      // click() has dispatched pointerdown by the time it returns. Only a definite miss permits a retry.
+      // A slow acknowledgement or a page replaced by the click does not mean it missed.
+      let pressed
+      try { await target.click() }
+      finally {
+        pressed = await sandbox.evaluate(read => read()).catch(() => undefined)
+        await sandbox.dispose()
+      }
+      if (pressed !== false) return
+    }
     await page.waitForTimeout(50)
   }
   assert.fail('The application frame never received the pointer')

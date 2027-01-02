@@ -13,7 +13,7 @@ import {
   output, appName, chrome, app, row, dialog, models, access, centre, sheet,
   clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
   managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
-  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, drafted, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
 import { solarTerm } from '../../web/season.js'
@@ -540,6 +540,73 @@ test('R-23 D-96 / a conversation opened from the keyboard leaves the keyboard in
   assert.deepEqual([errors,outside],[[],[]])
 })
 
+// D-27, D-33. The rail belongs to the Host and stays clickable while the page is still busy with the last request.
+test('D-33 / the rail keeps to the conversation being opened, and a click right after an archive is not lost',
+  {timeout:180000},async t=>{
+  const {page,desk,rail,target,menu,settled,errors,outside}=await twoConversations(t,'乙要慢慢整理')
+  const id=name=>target(name).locator('.session').getAttribute('data-session')
+  const [from,to]=[await id('乙要慢慢整理'),await id('甲的交接安排')]
+  // 乙 is running, so the page asks for its progress all the time. An answer about 乙 that comes in after 甲 has been
+  // read would move the mark back to 乙.
+  let asked=false,slow=false,written=false,ask,show,late,again,early,free
+  const asking=new Promise(resolve=>{ask=resolve}),reading=new Promise(resolve=>{show=resolve})
+  const progress=new Promise(resolve=>{late=resolve}),outdated=new Promise(resolve=>{free=resolve})
+  await page.route(url=>url.pathname==='/api/service',async route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='snapshot'&&input.session===to&&!asked){asked=true;ask();await reading}
+    else if(operation==='snapshot'&&input.session===from&&asked)await progress
+    if(operation==='list'&&early){
+      const read=early
+      early=null
+      const response=await route.fetch()
+      read()
+      await outdated
+      return route.fulfill({response})
+    }
+    if(operation==='organize')written=true
+    else if(operation==='list'&&written){written=false;again()}
+    if(slow&&['list','snapshot'].includes(operation))await new Promise(resolve=>setTimeout(resolve,700))
+    await route.fallback()
+  })
+  await target('甲的交接安排').locator('.session').click()
+  await asking
+  await page.waitForTimeout(700)
+  show()
+  const mark=rail.locator('[aria-current=page]')
+  await mark.filter({hasText:'甲的交接安排'}).waitFor()
+  late()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  assert.match(await mark.innerText(),/甲的交接安排/)
+  // Archiving the open conversation moves on to another one. What is clicked meanwhile comes first: after the row has
+  // gone, while the page is on its way, and before that, while the list is still being read again.
+  const startAnew=async(name,gone)=>{
+    slow=true
+    const reread=new Promise(resolve=>{again=resolve})
+    await target(name).locator('.rowMenu').press('Enter')
+    await menu.getByRole('menuitem',{name:'归档',exact:true}).click()
+    await reread
+    if(gone)await target(name).waitFor({state:'hidden'})
+    await page.locator('#newSession').click()
+    await rail.locator('.blankSession[aria-current=page]').waitFor()
+    await desk.locator('#title').filter({hasText:'新会话'}).waitFor({state:'attached'})
+    slow=false
+  }
+  // The list is read again and again while 乙 runs. One that was read before the archive and comes in after it must not
+  // bring 甲 back.
+  await new Promise(resolve=>{early=resolve})
+  await startAnew('甲的交接安排',true)
+  free()
+  await page.waitForTimeout(500)
+  assert.equal(await target('甲的交接安排').count(),0)
+  await say(page,'丙的核对清单')
+  // Wait for the turn's boundary to reach the rail before opening the row menu, or the late list update closes it.
+  await desk.locator('#stop').waitFor({state:'hidden'})
+  await settled()
+  await target('丙的核对清单').waitFor()
+  await startAnew('丙的核对清单',false)
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 test('D-28 / real classic rail, project controls, search, bulk organization and a restored draft',
   {timeout:115000},async t=>{
   const {launch,down,errors,outside,temp}=await entry(t)
@@ -733,7 +800,7 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   assert.equal(await input.inputValue(),'')
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),'先放在这里的草稿')
+  await drafted(input,'先放在这里的草稿')
   // S-54. An attachment moves with the text, content included.
   const note=desk.locator('#fileRail .file:not(.adding)')
   await input.evaluate(el=>{
@@ -752,7 +819,7 @@ test('D-33 / only sent conversations are listed, with the classic quota, order, 
   await page.keyboard.press('Escape')
   await start.click()
   await rail.locator('.chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),'')
+  await drafted(input,'')
   assert.equal(await note.count(),0)
   assert.equal(await list.count(),0)
   // An unsent draft is not a search result.

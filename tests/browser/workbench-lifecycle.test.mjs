@@ -14,7 +14,7 @@ import {
   output, appName, chrome, app, row, dialog, models, access, centre, sheet,
   clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
   managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
-  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, drafted, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
 
@@ -92,7 +92,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   await page.locator('#newSession').click()
   await page.locator('#projects .chatHead.currentProject').waitFor()
-  assert.equal(await input.inputValue(),first)
+  await drafted(input,first)
   assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   assert.equal(await page.locator('#projects .projectHead').count(),1)
   await bind('B')
@@ -109,7 +109,7 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   assert.equal(await input.inputValue(),first)
   await startIn(addB)
   await page.locator(`#projects .projectHead.currentProject [data-ref="${addB}"]`).waitFor({state:'attached'})
-  assert.equal(await input.inputValue(),'另一份独立清单')
+  await drafted(input,'另一份独立清单')
   assert.deepEqual([await rows.count(),await blank.count()],[0,1])
   const names=await page.locator('#projects .projectName').allInnerTexts()
   assert.notEqual(names[0],names[1])
@@ -362,15 +362,20 @@ test('S-6 / a delayed decision from a disabled generation cannot publish after r
 
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
-  const {launch,errors,outside}=await entry(t)
+  const {launch,run,errors,outside}=await entry(t)
   const page=await launch()
   await page.setViewportSize({width:1280,height:800})
+  // Host R-44. Wait for the remaining bundled apps to settle before measuring the
+  // baseline, or their new rows in #library look like leaked nodes and listeners.
+  await until(()=>run('./lg','api','state').bundled.every(item=>!item.offer),'all that came with Longe is in')
   const context=page.context()
   const cdp=await context.newCDPSession(page)
   await cdp.send('Performance.enable')
   const counts=[]
   const message='这段待办只有本地草稿。'+('const greeting = "你好 🌐" \n').repeat(96)
   async function profile(){
+    await page.evaluate(()=>Promise.allSettled(document.getAnimations().filter(a=>a.effect.getTiming().iterations===1).map(a=>a.finished)))
+    await cdp.send('HeapProfiler.collectGarbage')
     await cdp.send('HeapProfiler.collectGarbage')
     const {jsEventListeners,nodes,documents}=await cdp.send('Memory.getDOMCounters')
     const {metrics}=await cdp.send('Performance.getMetrics')

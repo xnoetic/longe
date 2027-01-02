@@ -182,11 +182,25 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
   const page=await launch(),desk=await openApp(page)
   await practice(desk)
+  // D-40. A new label can be painted before the choice is saved. Typing must be safe during that gap.
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
   await desk.locator('#agent').click()
   await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  const message='先聊聊怎么把关系整理成依赖表'
+  const input=desk.locator('#input')
+  try{
+    await switching.held
+    await input.fill(message)
+    assert.equal(await desk.locator('#send').isDisabled(),true)
+    await input.press('Enter')
+    // Let the normal draft debounce elapse while the executor change is still in flight.
+    await page.waitForTimeout(450)
+    assert.equal(await input.inputValue(),message)
+  }finally{switching.release()}
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
   // D-40. Without a dependency table, 六辔 Agent still converses and guides table preparation.
-  await desk.locator('#input').fill('先聊聊怎么把关系整理成依赖表')
+  await desk.locator('#send:enabled').waitFor()
+  assert.equal(await input.inputValue(),message)
   assert.equal(await desk.locator('#send').isDisabled(),false)
   await desk.locator('#send').click()
   await desk.locator('#record [data-kind=answer]').first().filter({hasText:/liupei-graph/}).waitFor()

@@ -1989,7 +1989,12 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   }
   // D-67. Built-in Help & Tutorial embeds directly inside Settings (no #openHelp modal launcher, no #showTutorial switch).
   assert.equal(await page.locator('#rail #openHelp').count(),0)
-  const request = r => requests.push(r.method() + ' ' + new URL(r.url()).pathname)
+  // R-26. The host polls local disk space every 20 s even while Help is open. Only this exact
+  // same-origin read is unrelated to Help. All other requests remain visible, including writes.
+  const request = r => {
+    if (r.method() === 'GET' && r.url() === started.origin + '/api/storage') return
+    requests.push(r.method() + ' ' + new URL(r.url()).pathname)
+  }
   page.on('request',request)
   await context.setOffline(true)
   await settingsBtn.focus()
@@ -2234,7 +2239,7 @@ test('S-6 / built-in help stays offline and preserves the active editor', {timeo
   assert.equal(await editor.inputValue(),draft)
   assert.deepEqual(stateFor(run),before)
   // The two status reads run on their own. Help itself asks for nothing and writes nothing.
-  assert.deepEqual(requests.filter(path => !['GET /api/state','GET /api/storage'].includes(path)),[])
+  assert.deepEqual(requests.filter(path => path !== 'GET /api/state'),[])
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })
