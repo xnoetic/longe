@@ -66,6 +66,7 @@ public sealed class AgUiEntryAdmissionTests
 
         var agUiResp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-disabled-1",
             messages = new[] { new { id = "u1", role = "user", content = "对比合同" } }
@@ -79,6 +80,34 @@ public sealed class AgUiEntryAdmissionTests
         var turnResp = await host.SendAsync(HttpMethod.Post, $"/v1/sessions/{normalSession}/turns", token,
             new SubmitTurnRequest("req-legacy-1", "你好"));
         Assert.Equal(HttpStatusCode.Accepted, turnResp.StatusCode);
+    }
+
+    // R-15 §1: A legacy header or nested hint cannot make an unversioned body a 1.0 request.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("0.9")]
+    [InlineData("2.0")]
+    public async Task OnlyExplicitSupportedRunVersionIsAdmitted(string? version)
+    {
+        await using var host = await WorkerTestHost.StartAsync(configure: opt => opt.AgUi.Enabled = true);
+        await host.SeedAccountAsync("tenant-a", "emp-1");
+        var token = host.IssueDataToken("tenant-a", "client-contract", "emp-1");
+        var sessionId = await CreateSessionAsync(host, token, agUiReadOnly: true);
+        var body = new Dictionary<string, object>
+        {
+            ["threadId"] = sessionId,
+            ["runId"] = "missing-version",
+            ["messages"] = new[] { new { id = "u1", role = "user", content = "比较合同" } },
+            ["forwardedProps"] = new { protocolVersion = "1.0" }
+        };
+        if (version is not null) body["protocolVersion"] = version;
+        using var result = await PostAgUiAsync(host, token, body);
+        Assert.Equal(HttpStatusCode.BadRequest, result.StatusCode);
+        Assert.Equal("application/json", result.Content.Headers.ContentType?.MediaType);
+        Assert.Contains("UNSUPPORTED_PROTOCOL_VERSION", await result.Content.ReadAsStringAsync());
+        Assert.Empty(host.ModelClient.CapturedRequests);
+        Assert.Null(await host.Store.LookupRequestReceiptAsync(sessionId, "agui:missing-version"));
     }
 
     [Fact]
@@ -96,16 +125,18 @@ public sealed class AgUiEntryAdmissionTests
         // Unsupported version
         var badVer = await PostAgUiAsync(host, tokenA, new
         {
+            protocolVersion = "1.0",
             threadId = agUiSession,
             runId = "run-v2",
             messages = new[] { new { id = "u1", role = "user", content = "查合同" } }
         }, protocolVersionHeader: "2.0");
         Assert.Equal(HttpStatusCode.BadRequest, badVer.StatusCode);
-        Assert.Contains("UNSUPPORTED_AGUI_VERSION", await badVer.Content.ReadAsStringAsync());
+        Assert.Contains("UNSUPPORTED_PROTOCOL_VERSION", await badVer.Content.ReadAsStringAsync());
 
         // Non-dedicated regular session refused
         var nonDed = await PostAgUiAsync(host, tokenA, new
         {
+            protocolVersion = "1.0",
             threadId = regularSession,
             runId = "run-regular",
             messages = new[] { new { id = "u1", role = "user", content = "查合同" } }
@@ -116,6 +147,7 @@ public sealed class AgUiEntryAdmissionTests
         // Cross-client write refused even with crossClientSessionRead enabled
         var crossClient = await PostAgUiAsync(host, tokenB, new
         {
+            protocolVersion = "1.0",
             threadId = agUiSession,
             runId = "run-cross",
             messages = new[] { new { id = "u1", role = "user", content = "跨端注入" } }
@@ -125,6 +157,7 @@ public sealed class AgUiEntryAdmissionTests
         // Frontend tools refused
         var withTools = await PostAgUiAsync(host, tokenA, new
         {
+            protocolVersion = "1.0",
             threadId = agUiSession,
             runId = "run-tools",
             messages = new[] { new { id = "u1", role = "user", content = "执行前端工具" } },
@@ -136,6 +169,7 @@ public sealed class AgUiEntryAdmissionTests
         // Untrusted context refused
         var withCtx = await PostAgUiAsync(host, tokenA, new
         {
+            protocolVersion = "1.0",
             threadId = agUiSession,
             runId = "run-ctx",
             messages = new[] { new { id = "u1", role = "user", content = "查合同" } },
@@ -147,6 +181,7 @@ public sealed class AgUiEntryAdmissionTests
         // Shared state refused
         var withState = await PostAgUiAsync(host, tokenA, new
         {
+            protocolVersion = "1.0",
             threadId = agUiSession,
             runId = "run-state",
             messages = new[] { new { id = "u1", role = "user", content = "查合同" } },
@@ -178,6 +213,7 @@ public sealed class AgUiEntryAdmissionTests
 
         var body = new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-dup-1",
             messages = new[] { new { id = "u1", role = "user", content = "对比合同 v1 和 v2" } },
@@ -202,6 +238,7 @@ public sealed class AgUiEntryAdmissionTests
         // Same runId with different content -> 409 REQUEST_CONFLICT and STILL 1 model call
         var conflict = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-dup-1",
             messages = new[] { new { id = "u1", role = "user", content = "改写后的提问" } }
@@ -213,6 +250,7 @@ public sealed class AgUiEntryAdmissionTests
         // Tampered history prefix on run-2 -> 409 AGUI_HISTORY_MISMATCH
         var tampered = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-tamper-2",
             messages = new object[]
@@ -229,6 +267,7 @@ public sealed class AgUiEntryAdmissionTests
         // Stale expectedSeq on run-3 -> 409 STALE_SEQ
         var stale = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-stale-3",
             messages = new[] { new { id = "u3", role = "user", content = "新问题" } },
@@ -302,6 +341,7 @@ public sealed class AgUiEntryAdmissionTests
 
         var resp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-scope-1",
             messages = new[] { new { id = "u1", role = "user", content = "对比合同 v1 与 v2" } }

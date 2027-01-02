@@ -89,27 +89,27 @@ public sealed partial class ApplicationCenter
     public ShiyeCaptureWiringStatus ShiyeCaptureStatus()
     {
         if (unavailable)
-            return new("unavailable", null, null, "拾页笔记", "", 0, null, 0, 0);
+            return new("unavailable", null, null, "笔记", "", 0, null, 0, 0);
         lock (crossApp)
         {
             var wbId = BundledWorkbenchIdentity();
             var shiyePkg = FindBundledShiyePackage();
             var shiyeId = BundledShiyeIdentity();
             if (wbId == null || shiyeId == null || shiyePkg == null)
-                return new("unavailable", null, null, "拾页笔记", "", 0, null, 0, 0);
+                return new("unavailable", null, null, "笔记", "", 0, null, 0, 0);
             var wbKey = Key(wbId);
             if (!slots.TryGetValue(wbKey, out var wbSlot))
-                return new("unavailable", Key(shiyeId), shiyeId, "拾页笔记", shiyePkg.Publisher, 0, wbKey, 0, 0);
+                return new("unavailable", Key(shiyeId), shiyeId, "笔记", shiyePkg.Publisher, 0, wbKey, 0, 0);
             var wbNode = wbSlot.Service.WiringNode(serving: true);
             if (wbNode.State != "active" || wbNode.Pending)
-                return new("unavailable", Key(shiyeId), shiyeId, "拾页笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
+                return new("unavailable", Key(shiyeId), shiyeId, "笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
 
             var shiyeKey = Key(shiyeId);
             if (storage?.Snapshot.AdmissionPaused == true)
-                return new("storage_paused", shiyeKey, shiyeId, "拾页笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
+                return new("storage_paused", shiyeKey, shiyeId, "笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
 
             if (!slots.TryGetValue(shiyeKey, out var shiyeSlot))
-                return new("not_installed", shiyeKey, shiyeId, "拾页笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
+                return new("not_installed", shiyeKey, shiyeId, "笔记", shiyePkg.Publisher, 0, wbKey, wbNode.Revision, wbNode.Generation);
 
             var shiyeState = shiyeSlot.Service.Describe(out var meta);
             var shiyeName = meta?.Name ?? shiyeSlot.Label.Name;

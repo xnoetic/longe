@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace Longe.Core;
 
-// R-2. Neither a publisher label nor a version is an authority. The public development key
+// R-2. Neither a publisher label nor a version is an authority. The public signing key
 // and a stable app ID together identify the owner of the draft.
 public sealed record SignedBundle(string Manifest, string Signature,
     string Runtime = "", string Html = "",
@@ -12,11 +12,8 @@ public sealed record SignedBundle(string Manifest, string Signature,
 public sealed record PackageSource(string Identity, string Publisher, string Fingerprint,
     Func<SignedBundle?, VerifiedPackage?> Verify, Func<string, VerifiedPackage?>? LocalCopy = null)
 {
-    // R-11, R-22. This Longe's facts at the moment of each check: developer mode and the registries.
-    public Func<HostFacts> Facts { get; init; } = () => HostFacts.Closed;
-    // R-48. The same checks and the same key, as if developer mode were on: only for showing the owner what is inside.
-    // Nothing is installed, enabled or run on its answer.
-    public Func<SignedBundle?, VerifiedPackage?> Look { get; init; } = _ => null;
+    // R-11, R-22. This Longe's facts at the moment of each check: the registries and approved origins.
+    public Func<HostFacts> Facts { get; init; } = () => HostFacts.Current;
     // R-13, R-25. Why a recorded copy no longer passes admission: the repair reason. Null when it passes.
     public Func<SignedBundle?, string?> Diagnose { get; init; } = _ => "BAD_PACKAGE";
 }
@@ -57,8 +54,6 @@ public sealed partial class VerifiedPackage
     /// <summary>R-22. Experimental interfaces the package lists.</summary>
     public IReadOnlyList<string> Experimental { get; }
     public Signer Signer { get; }
-    /// <summary>R-22 (reliesOnMode). Installed only because developer mode is on.</summary>
-    public bool ReliesOnMode => DeveloperMode.ReliesOnMode(Signer, Experimental);
 
     internal VerifiedPackage(SignedBundle bundle, string owner, string fingerprint,
         string version, string digest, string html, AdmissionFacts facts, Contract? contract = null,

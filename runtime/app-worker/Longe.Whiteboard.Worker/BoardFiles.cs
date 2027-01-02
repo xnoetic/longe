@@ -33,6 +33,9 @@ internal sealed class BoardEntry
     public string UpdatedAt { get; set; } = "";
     public int Revision { get; set; }
     public int Items { get; set; }
+    public string Sensitivity { get; set; } = "public";
+    // R-14. Keep the public count independent of cards omitted from the Agent projection.
+    public int Surfaces { get; set; }
     public string? DeletedAt { get; set; }
 }
 
@@ -65,13 +68,14 @@ internal sealed partial class BoardFiles
     internal BoardFiles(string home)
     {
         this.home = home;
-        boards = Folder("boards");
-        copies = Folder("copies");
-        assets = Folder("assets");
-        texts = Folder("text");
+        boards = Path.Combine(home, "boards");
+        copies = Path.Combine(home, "copies");
+        assets = Path.Combine(home, "assets");
+        texts = Path.Combine(home, "text");
+        Load();
+        if (newer) return;
         foreach (var part in new[] { home, boards, assets, texts }.SelectMany(at => Directory.EnumerateFiles(at, "*.part"))
             .Concat(Directory.EnumerateFiles(copies, "*.part", SearchOption.AllDirectories))) Drop(part);
-        Load();
     }
 
     /// <summary>The index was unreadable and has been made again from the boards that are there.</summary>
@@ -93,6 +97,12 @@ internal sealed partial class BoardFiles
 
     internal static bool ValidId(string? id) => id != null && IdPattern().IsMatch(id);
 
+    /// <summary>D-130 / Whiteboard R-10: default public; missing or empty reads as public, unknown non-empty fails closed to secret.</summary>
+    internal static string NormalizeSensitivity(string? value) =>
+        string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), "public", StringComparison.OrdinalIgnoreCase)
+            ? "public"
+            : "secret";
+
     // ---- Index ----
 
     private void Load()
@@ -102,13 +112,19 @@ internal sealed partial class BoardFiles
         {
             try
             {
-                var read = JsonSerializer.Deserialize<BoardIndex>(File.ReadAllBytes(path), Disk) ?? throw new JsonException();
-                if (read.Schema > Schema)
+                // R-2. A future index may use a different shape. Check before decoding it or cleaning up its files.
+                using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) throw new JsonException();
+                if (root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.Number &&
+                    schema.TryGetInt32(out var version) && version > Schema)
                 {
                     newer = true;
                     return;
                 }
+                var read = root.Deserialize<BoardIndex>(Disk) ?? throw new JsonException();
                 read.Boards.RemoveAll(entry => !ValidId(entry?.Id));
+                foreach (var entry in read.Boards) entry.Sensitivity = NormalizeSensitivity(entry.Sensitivity);
                 index = read;
             }
             catch (JsonException)
@@ -117,6 +133,7 @@ internal sealed partial class BoardFiles
                 Repaired = true;
             }
         }
+        foreach (var folder in new[] { boards, copies, assets, texts }) Directory.CreateDirectory(folder);
         // A board is written before the index, so after a power cut the board may be one step ahead, or new.
         foreach (var file in Directory.EnumerateFiles(boards, "*.json").Order(StringComparer.Ordinal))
         {
@@ -126,7 +143,7 @@ internal sealed partial class BoardFiles
             if (Header(file) is { } header)
             {
                 if (known == null) index.Boards.Add(header);
-                else (known.Name, known.Revision, known.Items, known.UpdatedAt) = (header.Name, header.Revision, header.Items, header.UpdatedAt);
+                else (known.Name, known.Revision, known.Items, known.Surfaces, known.UpdatedAt, known.Sensitivity) = (header.Name, header.Revision, header.Items, header.Surfaces, header.UpdatedAt, header.Sensitivity);
             }
             else if (known == null) index.Boards.Add(new BoardEntry { Id = id });
         }
@@ -139,9 +156,11 @@ internal sealed partial class BoardFiles
     {
         var next = JsonSerializer.Deserialize<BoardIndex>(JsonSerializer.SerializeToUtf8Bytes(Index, Disk), Disk)!;
         change(next);
-        Write(Path.Combine(home, "index.json"), JsonSerializer.SerializeToUtf8Bytes(next, Disk));
+        WriteIndex(next);
         index = next;
     }
+
+    private void WriteIndex(BoardIndex value) => Write(Path.Combine(home, "index.json"), JsonSerializer.SerializeToUtf8Bytes(value, Disk));
 
     // ---- Boards ----
 
@@ -161,11 +180,20 @@ internal sealed partial class BoardFiles
             json.WriteString("updatedAt", entry.UpdatedAt);
             json.WriteNumber("revision", entry.Revision);
             json.WriteNumber("items", entry.Items);
+            json.WriteString("sensitivity", NormalizeSensitivity(entry.Sensitivity));
+            if (entry.Surfaces > 0) json.WriteNumber("surfaces", entry.Surfaces);
             json.WritePropertyName("board");
             json.WriteRawValue(content, skipInputValidation: true);
             json.WriteEndObject();
         }
         Write(Path.Combine(boards, entry.Id + ".json"), buffer.WrittenSpan);
+        // R-1, R-3. The file is committed. A stale index must never let the next writer reuse the old revision.
+        // Only this derived part of the index is recoverable by Load. Index-only updates still go through Change.
+        var place = index.Boards.FindIndex(other => other.Id == entry.Id);
+        if (place < 0) index.Boards.Add(entry);
+        else index.Boards[place] = entry;
+        try { WriteIndex(index); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(error.Message); }
     }
 
     private static StoredBoard ReadFile(string path)
@@ -185,7 +213,11 @@ internal sealed partial class BoardFiles
                 CreatedAt = root.GetProperty("createdAt").GetString() ?? "",
                 UpdatedAt = root.GetProperty("updatedAt").GetString() ?? "",
                 Revision = root.GetProperty("revision").GetInt32(),
-                Items = root.GetProperty("items").GetInt32()
+                Items = root.GetProperty("items").GetInt32(),
+                Sensitivity = root.TryGetProperty("sensitivity", out var sens) && sens.ValueKind == JsonValueKind.String
+                    ? NormalizeSensitivity(sens.GetString())
+                    : "public",
+                Surfaces = root.TryGetProperty("surfaces", out var count) ? count.GetInt32() : 0
             }, JsonMarshal.GetRawUtf8Value(content).ToArray());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
@@ -227,6 +259,8 @@ internal sealed partial class BoardFiles
                     case "updatedAt": entry.UpdatedAt = json.GetString() ?? ""; break;
                     case "revision": entry.Revision = json.GetInt32(); break;
                     case "items": entry.Items = json.GetInt32(); break;
+                    case "sensitivity": entry.Sensitivity = NormalizeSensitivity(json.GetString()); break;
+                    case "surfaces": entry.Surfaces = json.GetInt32(); break;
                 }
             }
             return null;
@@ -368,8 +402,6 @@ internal sealed partial class BoardFiles
     }
 
     // ---- Files ----
-
-    private string Folder(string name) => Directory.CreateDirectory(Path.Combine(home, name)).FullName;
 
     // R-1. Whoever reads the file finds the content from before or the one from after, never half of it.
     private static void Write(string path, ReadOnlySpan<byte> content)

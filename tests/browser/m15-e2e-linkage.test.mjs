@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { choose as chooseModel, models as modelsDialog } from './workbench-harness.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M15 #341 — Round 1 full-chain end-to-end acceptance (against local dengxia-mock + mock OIDC + scripted loopback model):
@@ -35,7 +37,6 @@ const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLA
 
 const appFrame = page => page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
 const ownerDialog = page => page.locator('dialog.ownerSheet[open]')
-const modelsDialog = page => page.locator('dialog.modelPicker[open]')
 const centre = page => page.locator('#settingsPage:not([hidden]) .modelCentre.embedded, dialog.modelCentre[open]')
 const uiSheet = page => page.locator('dialog.uiDialog[open]').last()
 const modal = page => page.locator('dialog#modal[open]')
@@ -56,15 +57,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 async function waitForNewBrowserUrl(logFile, previousCount) {
   const deadline = Date.now() + 30000
@@ -346,8 +338,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   const wbKey = wbEntry.key
   const shiyeKey = shiyeEntry.key
 
-  // Allow mock loopback origin in Developer Mode (required for LONGE_DEV_ORIGIN_MAP transport rewrite).
-  await trusted(page, '/api/developer', { enabled: true, confirmed: true })
+  // Allow mock loopback origin in Settings (required for LONGE_DEV_ORIGIN_MAP transport rewrite).
   await trusted(page, '/api/network/loopback', { origin: mock.origin, allowed: true })
 
   // Install `ai.dengxia.reader` through real install modal!
@@ -373,8 +364,8 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   }
 
   async function openAppByKey(key, ariaLabel) {
-    if (await page.locator('#openApps').isVisible().catch(() => false)) {
-      await page.locator('#openApps').click()
+    if (await page.locator('#barBrand').isVisible().catch(() => false)) {
+      await page.locator('#barBrand').click()
     }
     await page.locator('#list').waitFor()
     await page.locator(`#list article[data-key="${key}"]`).getByRole('button', { name: '打开', exact: true }).click()
@@ -466,9 +457,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   else await btn(view, '关闭模型提供方').click()
   await view.waitFor({ state: 'hidden' })
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(250)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   async function sendTurn(text) {
@@ -534,7 +523,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
     await deskFrame.locator('.noteCaptureBtn[data-captured="true"]').last().waitFor()
   }
 
-  assert.equal(await page.locator('#surface .appPane[aria-label="拾页笔记"]').count(), 0, 'Shiye window must be closed during capture')
+  assert.equal(await page.locator('#surface .appPane[aria-label="笔记"]').count(), 0, 'Shiye window must be closed during capture')
   await captureLatestAnswer(desk)
   await desk.locator('.noteOpenLink').last().waitFor()
 
@@ -577,9 +566,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk.locator('#menu:popover-open button', { hasText: '新建无痕会话（零记忆）' }).click()
   await desk.locator('#incognitoBadge').waitFor()
   await press(page, desk.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
   mockModel.setHandler(() => ({ text: '无痕会话的一条可收回答。' }))
   await sendTurn('无痕会话测试提问')
@@ -618,7 +605,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await waitForCondition(() => getJiaHighlights().length === 1, 'highlight auto-captured into Shiye')
 
   // Open Shiye -> open 《山林考略》(shanlin-jia) -> switch to 「划线」 -> write personal commentary!
-  const shFrame = await openAppByKey(shiyeKey, '拾页笔记')
+  const shFrame = await openAppByKey(shiyeKey, '笔记')
   const jiaBookId = readShiyePrivate(profileDir).books.find(b => b.sourceKey?.endsWith('/shanlin-jia')).id
   await shFrame.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`).waitFor()
   await press(page, shFrame.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`))
@@ -668,9 +655,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await page.locator('#newSession').click()
   await desk2.locator('#incognitoBadge').waitFor({ state: 'hidden' })
   await press(page, desk2.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   await grantResource(desk2, readerKey, 'shanlin-jia', false)
@@ -709,7 +694,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   // =========================================================================
   // STAGE 6 (丁·整理成书稿 → 登录 → 试排发现问题 → 灯下排版技能 + 差异卡拒绝/接受 → 复试通过, §9 #8, #9):
   // =========================================================================
-  const sh2 = await openAppByKey(shiyeKey, '拾页笔记')
+  const sh2 = await openAppByKey(shiyeKey, '笔记')
   await press(page, sh2.locator(`#bookList .rowItem[data-book-id="${jiaBookId}"]`))
   // Turn captured notebook into standalone manuscript without hand-editing disk!
   await press(page, sh2.locator('#copyBookToManuscriptBtn'))
@@ -753,9 +738,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   await desk3.locator('#input').waitFor()
   await page.locator('#newSession').click()
   await press(page, desk3.locator('#model'))
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).waitFor()
-  await page.waitForTimeout(200)
-  await modelsDialog(page).locator('.mpRow').filter({ hasText: '全链路模型' }).click()
+  await chooseModel(page, '全链路模型')
   await modelsDialog(page).waitFor({ state: 'hidden' })
 
   await grantResource(desk3, shiyeKey, msId, false)
@@ -850,7 +833,7 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   // =========================================================================
   // STAGE 7 (丁·受信确认发布 → 回执 → 分组可见性 → 改分组 → 撤回 → Agent 绝无发布能力, §9 #9):
   // =========================================================================
-  const sh3 = await openAppByKey(shiyeKey, '拾页笔记')
+  const sh3 = await openAppByKey(shiyeKey, '笔记')
   await press(page, sh3.locator('#tabManuscripts'))
   await press(page, sh3.locator(`#manuscriptList .rowItem[data-manuscript-id="${msId}"]`))
   await sh3.locator('#typesetSummaryTitle').filter({ hasText: '试排通过' }).waitFor()

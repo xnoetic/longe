@@ -31,7 +31,7 @@ internal sealed record ShellPreferences(
     string LayoutNav="left",
     string LayoutSide="right",
     int? LayoutNavWidth=null,
-    int LayoutSideWidth=360,
+    int? LayoutSideWidth=null,
     int LayoutSideHeight=330,
     bool LayoutRail=true,
     bool LayoutTabs=true,
@@ -79,6 +79,7 @@ internal sealed record ShellPreferencesPatch(
     int? LayoutNavWidth=null,
     bool ClearLayoutNavWidth=false,
     int? LayoutSideWidth=null,
+    bool ClearLayoutSideWidth=false,
     int? LayoutSideHeight=null,
     bool? LayoutRail=null,
     bool? LayoutTabs=null,
@@ -174,7 +175,7 @@ internal sealed class ShellSettings(string home)
                 patch.LayoutNav ?? current.LayoutNav,
                 patch.LayoutSide ?? current.LayoutSide,
                 patch.ClearLayoutNavWidth ? null : patch.LayoutNavWidth ?? current.LayoutNavWidth,
-                patch.LayoutSideWidth ?? current.LayoutSideWidth,
+                patch.ClearLayoutSideWidth ? null : patch.LayoutSideWidth ?? current.LayoutSideWidth,
                 patch.LayoutSideHeight ?? current.LayoutSideHeight,
                 patch.LayoutRail ?? current.LayoutRail,
                 patch.LayoutTabs ?? current.LayoutTabs,
@@ -255,7 +256,7 @@ internal sealed class ShellSettings(string home)
         value.LayoutNav is "left" or "right" &&
         value.LayoutSide is "left" or "right" &&
         value.LayoutNavWidth is null or (>=144 and <=1024) &&
-        value.LayoutSideWidth is >=144 and <=1024 &&
+        value.LayoutSideWidth is null or (>=144 and <=2400) &&
         value.LayoutSideHeight is >=144 and <=1024 &&
         value.RightPanelWidth is 0 or (>=240 and <=820) &&
         AgentGuardSettings.IsValid(value.RepeatedCallThreshold,value.ReasoningLoopMinSpan,

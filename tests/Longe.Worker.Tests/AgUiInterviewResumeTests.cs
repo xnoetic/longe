@@ -26,7 +26,12 @@ public sealed class AgUiInterviewResumeTests
         var req = new HttpRequestMessage(HttpMethod.Post, "/v1/ag-ui");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         req.Headers.TryAddWithoutValidation(AgUiProtocolConstants.ProtocolVersionHeader, "1.0");
-        req.Content = new StringContent(JsonSerializer.Serialize(body, CoreDigest.Json), Encoding.UTF8, "application/json");
+        var input = JsonSerializer.SerializeToNode(body, CoreDigest.Json)!.AsObject();
+        input["protocolVersion"] = "1.0";
+        input["messages"] ??= new System.Text.Json.Nodes.JsonArray();
+        if (input["resume"] is System.Text.Json.Nodes.JsonObject entry)
+            input["resume"] = new System.Text.Json.Nodes.JsonArray(entry.DeepClone());
+        req.Content = new StringContent(input.ToJsonString(), Encoding.UTF8, "application/json");
         return await host.Client.SendAsync(req);
     }
 
@@ -69,8 +74,9 @@ public sealed class AgUiInterviewResumeTests
         var frames = await ReadFramesAsync(resp);
         var fin = Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
         using var doc = JsonDocument.Parse(fin.DataJson);
-        Assert.Equal("interrupt", doc.RootElement.GetProperty("outcome").GetString());
-        var iv = doc.RootElement.GetProperty("interrupt");
+        var outcomeObj = doc.RootElement.GetProperty("outcome");
+        Assert.Equal("interrupt", outcomeObj.GetProperty("type").GetString());
+        var iv = outcomeObj.GetProperty("interrupts")[0];
         Assert.Equal("ask_user", iv.GetProperty("reason").GetString());
         return iv.GetProperty("id").GetString()!;
     }
@@ -79,6 +85,7 @@ public sealed class AgUiInterviewResumeTests
     public async Task AskUserInterruptAndResume_SeparatesProvenance_AndConsumesOnceUnderConcurrency()
     {
         var continuationCalls = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await using var host = await WorkerTestHost.StartAsync(configure: opt => opt.AgUi.Enabled = true);
@@ -92,6 +99,7 @@ public sealed class AgUiInterviewResumeTests
         host.ModelClient.SetHandler(async (_, onDelta, ct) =>
         {
             Interlocked.Increment(ref continuationCalls);
+            started.TrySetResult();
             await resumeGate.Task.WaitAsync(ct);
             const string reply = "按日期聚焦第二期：条款二交付日期由 2027-02-01 延后至 2027-02-16（+15 天）。";
             await onDelta(reply, ct);
@@ -116,6 +124,7 @@ public sealed class AgUiInterviewResumeTests
 
         // Fire 3 concurrent resume requests: two identical (same runId) + one competing (different runId)!
         var t1 = PostAgUiAsync(host, token, resumePayload);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var t2 = PostAgUiAsync(host, token, resumePayload);
         var t3 = PostAgUiAsync(host, token, new
         {
@@ -129,7 +138,6 @@ public sealed class AgUiInterviewResumeTests
             }
         });
 
-        await Task.Delay(120);
         resumeGate.SetResult();
         var results = await Task.WhenAll(t1, t2, t3);
 
@@ -139,8 +147,9 @@ public sealed class AgUiInterviewResumeTests
         // Same-runId pair both recover 200 OK (one won, one replayed); competitor or loser got 409!
         var okCount = results.Count(r => r.StatusCode == HttpStatusCode.OK);
         var conflictCount = results.Count(r => r.StatusCode == HttpStatusCode.Conflict);
-        Assert.True(okCount >= 1 && okCount <= 2);
-        Assert.Equal(3, okCount + conflictCount);
+        Assert.Equal(2, okCount);
+        Assert.Equal(1, conflictCount);
+        Assert.Equal(HttpStatusCode.Conflict, results[2].StatusCode);
 
         // Verify R-3 provenance separation in persisted session entries!
         var entries = await host.Store.GetEntriesAsync(sessionId);
@@ -237,7 +246,7 @@ public sealed class AgUiInterviewResumeTests
         }))
         {
             Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
-            Assert.Contains("AGUI_MULTI_INTERRUPT_FORBIDDEN", await r.Content.ReadAsStringAsync());
+            Assert.Contains("MULTI_INTERRUPT_UNSUPPORTED", await r.Content.ReadAsStringAsync());
         }
 
         // 2. Mixed new user message in messages rejected
@@ -313,7 +322,7 @@ public sealed class AgUiInterviewResumeTests
             Assert.Equal(HttpStatusCode.OK, cancelResp.StatusCode);
             var frames = await ReadFramesAsync(cancelResp);
             var fin = Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
-            Assert.Equal("cancelled", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetString());
+            Assert.Equal("cancelled", JsonDocument.Parse(fin.DataJson).RootElement.GetProperty("outcome").GetProperty("type").GetString());
         }
 
         using (var afterCancel = await PostAgUiAsync(host, tokenA, new

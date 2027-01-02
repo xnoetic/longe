@@ -5,12 +5,13 @@ using System.Text.Json;
 
 namespace Longe.Whiteboard.Worker;
 
-/// <summary>Whiteboard R-10. What the Agent reads: a board is a container, everything on it and every section is an item.
+/// <summary>Whiteboard R-10. What the Agent reads: a board is a container, each section and non-interactive card is an item.
 /// It never writes. A board that cannot be read fails the request instead of looking empty (R-2).</summary>
 internal sealed partial class WhiteboardStore
 {
-    private const string ResourceRead = "longe.resource.read@1", Sensitivity = "secret";
+    private const string ResourceRead = "longe.resource.read@1";
     private const int AnswerBytes = 48 * 1024, MaxHits = 20, MaxQueryRunes = 256, ListedTitleRunes = 60, ExcerptRunes = 160, SnippetRunes = 40;
+    private static string SensitivityOf(BoardEntry entry) => BoardFiles.NormalizeSensitivity(entry.Sensitivity);
 
     private sealed record Item(string Id, string Title, string Body, string Digest, string ContentDigest);
 
@@ -35,7 +36,7 @@ internal sealed partial class WhiteboardStore
     private Readable Read(BoardEntry entry)
     {
         if (read is { } known && known.Id == entry.Id && known.Revision == entry.Revision && known.Name == entry.Name) return known;
-        var items = BoardText.Items(Content(entry)).Select(item =>
+        var items = BoardText.Items(Content(entry), forAgent: true).Select(item =>
             new Item(item.Id, item.Title, item.Body, Digest(item.Id, item.Title, item.Body), Digest(item.Title, item.Body))).ToList();
         return read = new(entry.Id, entry.Revision, entry.Name, items, Digest([entry.Id, entry.Name, .. items.Select(item => item.Digest)]));
     }
@@ -45,7 +46,7 @@ internal sealed partial class WhiteboardStore
         var room = AnswerBytes;
         var items = Read(entry).Items.Select(item => (object)new { item.Id, title = Clip(item.Title, ListedTitleRunes), entry.UpdatedAt, item.Digest })
             .TakeWhile(row => (room -= Size(row)) >= 0).ToList();
-        return Out(new { container = Container(entry), items, sensitivity = Sensitivity });
+        return Out(new { container = Container(entry), items, sensitivity = SensitivityOf(entry) });
     }
 
     /// <summary>Whole items as long as they fit, then the beginning of one more. The container says how many there are.</summary>
@@ -69,7 +70,7 @@ internal sealed partial class WhiteboardStore
 
             object Row(string body, bool? truncated) => new { item.Id, item.Title, body, excerpt = Clip(item.Body, ExcerptRunes), entry.UpdatedAt, item.Digest, truncated };
         }
-        return Out(new { container = Container(entry), items, digest = board.Digest, sensitivity = Sensitivity });
+        return Out(new { container = Container(entry), items, digest = board.Digest, sensitivity = SensitivityOf(entry) });
     }
 
     private JsonElement ReadItem(BoardEntry? entry, JsonElement input)
@@ -92,7 +93,7 @@ internal sealed partial class WhiteboardStore
             range = new { start, end = part.End },
             totalLength = part.Total,
             nextStart = part.End < part.Total ? (int?)part.End : null,
-            sensitivity = Sensitivity
+            sensitivity = SensitivityOf(entry)
         });
     }
 
@@ -122,15 +123,15 @@ internal sealed partial class WhiteboardStore
                 var start = Runes(body.AsSpan(0, found));
                 var hit = new { itemId = item.Id, itemTitle = item.Title, start, end = start + Runes(body.AsSpan(found, query.Length)), snippet = Snippet(body, found, query.Length), item.Digest };
                 if (hits.Count == MaxHits || Size(hit) > room)
-                    return Out(new { container = Container(entry), hits, nextCursor = $"{item.Id}:{start}", sensitivity = Sensitivity });
+                    return Out(new { container = Container(entry), hits, nextCursor = $"{item.Id}:{start}", sensitivity = SensitivityOf(entry) });
                 room -= Size(hit);
                 hits.Add(hit);
             }
         }
-        return Out(new { container = Container(entry), hits, sensitivity = Sensitivity });
+        return Out(new { container = Container(entry), hits, sensitivity = SensitivityOf(entry) });
     }
 
-    private static object Container(BoardEntry entry) => new { entry.Id, entry.Name, itemCount = entry.Items, entry.UpdatedAt };
+    private static object Container(BoardEntry entry) => new { entry.Id, entry.Name, itemCount = entry.Items - entry.Surfaces, entry.UpdatedAt, sensitivity = SensitivityOf(entry) };
 
     // ---- Text in code points: a cut never goes through the middle of a character ----
 

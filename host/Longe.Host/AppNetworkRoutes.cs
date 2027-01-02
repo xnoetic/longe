@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Longe.Host;
 
-/// <summary>R-77..R-81. HTTP endpoints for application proxied network requests, developer-mode loopback
+/// <summary>R-77..R-81. HTTP endpoints for application proxied network requests, per-profile loopback
 /// allowlist management, and sanitized network diagnostics.</summary>
 internal static class AppNetworkRoutes
 {
@@ -38,7 +38,7 @@ internal static class AppNetworkRoutes
         app.MapGet("/api/network/diagnostics", () =>
             Results.Json(center.NetworkDiagnostics(), HostJsonContext.Strict.NetworkDiagnosticsView));
 
-        // R-77. Developer-mode per-origin loopback allowlist. Reading is safe; changing is UI-only.
+        // R-77. Per-origin loopback allowlist. Reading is safe; changing is UI-only.
         app.MapGet("/api/network/loopback", () =>
             Results.Json(center.LoopbackOriginsState(), HostJsonContext.Strict.LoopbackAllowlistView));
 

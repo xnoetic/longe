@@ -1,0 +1,207 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "signup",
+    "catalogId": "https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+    "dataModel": {
+      "ui": {
+        "name": "林一",
+        "n": 2,
+        "eat": [
+          "不吃辣"
+        ],
+        "car": true,
+        "day": "2027-01-09",
+        "from": "地铁站"
+      }
+    },
+    "components": [
+      {
+        "id": "root",
+        "component": "Column",
+        "children": [
+          "t",
+          "r",
+          "r2",
+          "e",
+          "sw",
+          "go"
+        ]
+      },
+      {
+        "id": "t",
+        "component": "Text",
+        "variant": "title",
+        "text": "周六团建报名"
+      },
+      {
+        "id": "r",
+        "component": "Row",
+        "children": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "id": "a",
+        "component": "TextField",
+        "label": "姓名",
+        "value": {
+          "@path": "/ui/name"
+        },
+        "placeholder": "怎么称呼你",
+        "@checks": [
+          {
+            "condition": {
+              "@call": "required",
+              "args": {
+                "value": {
+                  "@path": "/ui/name"
+                }
+              }
+            },
+            "message": "要填姓名"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "component": "NumberField",
+        "label": "来几个人",
+        "value": {
+          "@path": "/ui/n"
+        },
+        "min": 1,
+        "max": 6,
+        "unit": "人"
+      },
+      {
+        "id": "r2",
+        "component": "Row",
+        "children": [
+          "d",
+          "s"
+        ]
+      },
+      {
+        "id": "d",
+        "component": "DateField",
+        "label": "哪天来",
+        "value": {
+          "@path": "/ui/day"
+        }
+      },
+      {
+        "id": "s",
+        "component": "Select",
+        "label": "在哪上车",
+        "value": {
+          "@path": "/ui/from"
+        },
+        "options": [
+          {
+            "label": "公司楼下",
+            "value": "公司楼下"
+          },
+          {
+            "label": "地铁站",
+            "value": "地铁站"
+          },
+          {
+            "label": "火车站",
+            "value": "火车站"
+          },
+          {
+            "label": "自己过去",
+            "value": "自己过去"
+          }
+        ]
+      },
+      {
+        "id": "e",
+        "component": "Choice",
+        "label": "吃的方面",
+        "value": {
+          "@path": "/ui/eat"
+        },
+        "multiple": true,
+        "options": [
+          {
+            "label": "不吃辣",
+            "value": "不吃辣"
+          },
+          {
+            "label": "吃素",
+            "value": "吃素"
+          },
+          {
+            "label": "海鲜过敏",
+            "value": "海鲜过敏"
+          },
+          {
+            "label": "都可以",
+            "value": "都可以"
+          }
+        ]
+      },
+      {
+        "id": "sw",
+        "component": "Switch",
+        "label": "回来也要接送",
+        "value": {
+          "@path": "/ui/car"
+        }
+      },
+      {
+        "id": "go",
+        "component": "Button",
+        "variant": "primary",
+        "label": "预览报名",
+        "action": {
+          "event": {
+            "name": "preview",
+            "userMessage": {
+              "@call": "formatString",
+              "args": {
+                "value": "我想报名，参加人数为 ${ui.n} 人。"
+              }
+            },
+            "context": {
+              "name": {
+                "@path": "/ui/name"
+              },
+              "n": {
+                "@path": "/ui/n"
+              },
+              "eat": {
+                "@path": "/ui/eat"
+              },
+              "car": {
+                "@path": "/ui/car"
+              },
+              "day": {
+                "@path": "/ui/day"
+              },
+              "from": {
+                "@path": "/ui/from"
+              }
+            }
+          }
+        },
+        "@checks": [
+          {
+            "condition": {
+              "@call": "required",
+              "args": {
+                "value": {
+                  "@path": "/ui/name"
+                }
+              }
+            },
+            "message": "要填姓名"
+          }
+        ]
+      }
+    ]
+  }
+}

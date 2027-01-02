@@ -112,6 +112,12 @@ public sealed record WorkerAgUiInterruptRecord(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc);
 
+/// <summary>R-15/R-17: the turn commit also publishes a question or claims one under the same session lock.</summary>
+public sealed record WorkerAgUiTransition(
+    WorkerPrincipal? Owner = null,
+    WorkerAgUiInterruptRecord? Publish = null,
+    string? AnswerTo = null);
+
 public sealed record WorkerAttachmentRecord(
     string AttachmentId,
     string SessionId,
