@@ -27,6 +27,9 @@
     <EmbeddedResource Include="../../apps/whiteboard-catalog.json" LogicalName="Longe.WhiteboardCatalog" />
     <EmbeddedResource Include="../../apps/whiteboard-program.zip" LogicalName="Longe.WhiteboardProgram" />
     <EmbeddedResource Include="../../apps/retired-whiteboard-identities.json" LogicalName="Longe.RetiredWhiteboardIdentities" />
+    <EmbeddedResource Include="../../apps/ledger-catalog.json" LogicalName="Longe.LedgerCatalog" />
+    <EmbeddedResource Include="../../apps/ledger-program.zip" LogicalName="Longe.LedgerProgram" />
+    <EmbeddedResource Include="../../apps/retired-ledger-identities.json" LogicalName="Longe.RetiredLedgerIdentities" />
     <EmbeddedResource Include="../../apps/workbench/baici.generated.js" LogicalName="Longe.BaiciRenderer" />
     <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
