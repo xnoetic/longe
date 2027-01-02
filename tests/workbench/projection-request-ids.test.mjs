@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import vm from 'node:vm'
+import { buildTrace as buildHostTrace, searchable as hostSearchable } from '../../web/tracepanel.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -213,4 +214,21 @@ test('inspectRow displays providerRequestId and providerTraceId with one-click c
   const summaryText1 = textOf($('detailBody'))
   assert.equal(summaryText1.includes('提供方请求号'), false)
   assert.equal(summaryText1.includes('提供方追踪号'), false)
+})
+
+test('D-142 / Host tracepanel buildTrace & searchable preserve D-112 request/trace ID parity', () => {
+  const t0 = '2027-01-02T07:00:00.000Z'
+  const t1 = '2027-01-02T07:00:01.000Z'
+  const events = [
+    { seq: 1, time: t0, item: { kind: 'accepted', task: 'task1', text: '对照测试' } },
+    { seq: 2, time: t0, item: { kind: 'modelIntent', task: 'task1', step: '1/1/s1', model: 'deepseek/deepseek-flash', options: { external: true, label: 'DeepSeek', instruction: 'sys', tools: [] } } },
+    { seq: 3, time: t0, item: { kind: 'dispatch', task: 'task1', step: '1/1/s1' } },
+    { seq: 4, time: t1, item: { kind: 'settled', task: 'task1', step: '1/1/s1', code: 'PROVIDER', usage: { input: 10, output: 5 }, providerRequestId: 'host-req-1', providerTraceId: 'host-trace-1' } }
+  ]
+  const model = buildHostTrace(events, {})
+  assert.equal(model.requests.length, 1)
+  assert.equal(model.requests[0].providerRequestId, 'host-req-1')
+  assert.equal(model.requests[0].providerTraceId, 'host-trace-1')
+  assert.ok(hostSearchable(model.requests[0]).includes('host-req-1'))
+  assert.ok(hostSearchable(model.requests[0]).includes('host-trace-1'))
 })

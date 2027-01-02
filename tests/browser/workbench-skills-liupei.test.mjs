@@ -240,14 +240,15 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   assert.match(await desk.locator('#termCard').innerText(),/改完之后反过来损坏/)
   await clickBackdrop(page,desk.locator('#termCard'))
   // Trajectory shows run_liupei_harness (not read_material) with its wire schema.
-  await desk.locator('#traceTab').click()
-  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const toolRow=trace.locator('#evidence tr.toolRow').first()
   await toolRow.waitFor()
   assert.match(await toolRow.innerText(),/run_liupei_harness/)
   await toolRow.click()
-  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
-  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
-  await desk.locator('#chatTab').click()
+  await trace.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await trace.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await page.locator('#collapseProjectPanel').click()
   // S-34. Decided by the plain criterion: no term lights.
   const plain=await askWithTable('ordinary')
   assert.equal(await plain.getAttribute('data-route'),'ordinary')
@@ -319,14 +320,15 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   await clickBackdrop(page,desk.locator('#termCard'))
 
   // Trajectory projects run_liupei_harness with its wire schema.
-  await desk.locator('#traceTab').click()
-  const toolRow=desk.locator('#evidence tr.toolRow').first()
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const toolRow=trace.locator('#evidence tr.toolRow').first()
   await toolRow.waitFor()
   assert.match(await toolRow.innerText(),/run_liupei_harness/)
   await toolRow.click()
-  await desk.locator('#detailTabs button').filter({hasText:'Schema'}).click()
-  assert.match(await desk.locator('#detailBody').innerText(),/run_liupei_harness/)
-  await desk.locator('#chatTab').click()
+  await trace.locator('#detailTabs button').filter({hasText:'Schema'}).click()
+  assert.match(await trace.locator('#detailBody').innerText(),/run_liupei_harness/)
+  await page.locator('#collapseProjectPanel').click()
 
   // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
   const tieOn=await runHarness('contrast-tie','请比较这组对照格，选出先查项。')

@@ -761,7 +761,18 @@ async function workspaceAction(selection){
       if(row)locateTrace(row)
       return
     }
-    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq)
+    if(selection.kind==='scrollMessage'&&selection.seq)return scrollMessageTo(selection.seq)
+    if(selection.kind==='goMessage'&&selection.seq)return goMessage(selection.seq,selection.focus!==false)
+    if(selection.kind==='openAttachment'&&selection.file)return openAttachment(selection.file)
+    if(selection.kind==='presentMaterial'&&selection.id)return present('material',selection.id)
+    if(selection.kind==='openTypesetSetup'&&selection.manuscriptId&&typeof window.Longe?.openTypesetSetup==='function'){
+      return window.Longe.openTypesetSetup(selection.manuscriptId,selection.action)
+    }
+    if(selection.kind==='openReference'&&selection.uri&&typeof window.Longe?.openReference==='function'){
+      const res=await window.Longe.openReference(selection.uri)
+      if(res?.code==='DETACHED_WINDOW')toast(res.message)
+      return
+    }
     if(selection.kind==='receipt'&&selection.seq){
       goMessage(selection.seq)
       const box=$('event-'+selection.seq)?.querySelector('details')
@@ -818,7 +829,7 @@ function sessionOptions(){
     session&&['下载会话日志',()=>present('export')],
     can&&['反馈',feedback],
     sent&&!state.tutorial&&['归档会话',()=>change('archive')],
-    ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['交付物',()=>openPanel('results')],
+    ['会话详情',()=>openPanel('info')],['文件',()=>openPanel('files')],['轨迹',()=>openPanel('trace')],['交付物',()=>openPanel('results')],
     ['快捷键',()=>runCommand('help')]
   ])
 }

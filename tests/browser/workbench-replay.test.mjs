@@ -26,8 +26,9 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   const page=await launch(),desk=await openApp(page),owner=dialog(page)
   await checkGeometry(page,1360,820)
   const input=desk.locator('#input')
-  const tab=(name)=>desk.locator('#detailTabs').getByRole('tab',{name,exact:true})
-  const evidence=desk.locator('#evidence'),detail=desk.locator('#detailBody')
+  const trace=page.locator('#tracePane')
+  const tab=(name)=>trace.locator('#detailTabs').getByRole('tab',{name,exact:true})
+  const evidence=trace.locator('#evidence'),detail=trace.locator('#detailBody')
   const records=desk.locator('#record')
   await practice(desk)
   await openHostView(desk,'editor')
@@ -67,10 +68,13 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   await desk.locator('#draft').filter({hasText:'草稿已保存'}).waitFor()
   await desk.locator('#jump button').first().click()
   await shot(page,'classic-two-turns')
+  assert.equal(await desk.locator('#tabs, #chatTab, #traceTab').count(),0)
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
   await desk.locator('.turnActions').last().locator('summary').click()
   await desk.locator('.turnActions .toolLink:visible').last().click()
-  await desk.locator('#traceTab[aria-selected=true]').waitFor()
-  await desk.locator('#inspect').waitFor()
+  await page.locator('#panelTabs .rpTab[data-kind="trace"] [role=tab][aria-selected="true"]').waitFor()
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  await trace.locator('#inspect').waitFor()
   await shot(page,'classic-tool')
   await tab('参数').click()
   assert.match(await detail.innerText(),/target/)
@@ -92,25 +96,25 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   assert.match(await detail.innerText(),/总时长/)
   await tab('记录').click()
   assert.equal((await detail.innerText()).match(/提交文档/g).length,1)
-  await desk.locator('#closeInspect').click()
+  await trace.locator('#closeInspect').click()
   await evidence.locator('tr.toolRow').last().click()
-  assert.equal(await desk.locator('#inspect').isVisible(),true)
-  await desk.locator('#closeInspect').click()
+  assert.equal(await trace.locator('#inspect').isVisible(),true)
+  await trace.locator('#closeInspect').click()
   assert.equal(await evidence.locator('.turnStart').count(),2)
   assert.ok(await evidence.locator('tr.toolRow').count()>=2)
-  const requestCount=await desk.locator('#blocks .assistant').count()
+  const requestCount=await trace.locator('#blocks .assistant').count()
   assert.ok(requestCount>=2)
-  await desk.locator('#calls').click()
+  await trace.locator('#calls').click()
   assert.equal(await evidence.locator('tr.toolRow').count(),0)
-  await desk.locator('#calls').click()
-  await desk.locator('#turns').click()
+  await trace.locator('#calls').click()
+  await trace.locator('#turns').click()
   assert.equal(await evidence.locator('tr.toolRow').count(),0)
   assert.equal(await evidence.locator('.turnStart').count(),2)
-  await desk.locator('#turns').click()
-  await desk.locator('#duration').click()
-  await desk.locator('#duration[aria-pressed=true]').waitFor()
+  await trace.locator('#turns').click()
+  await trace.locator('#duration').click()
+  await trace.locator('#duration[aria-pressed=true]').waitFor()
   await shot(page,'classic-trajectory')
-  await desk.locator('#blocks .assistant').first().press('Enter')
+  await trace.locator('#blocks .assistant').first().press('Enter')
   await tab('选项').click()
   assert.match(await detail.innerText(),/estimatedInput/)
   await tab('系统提示词').click()
@@ -121,14 +125,14 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   await tab('计时').click()
   assert.match(await detail.innerText(),/首段文本延迟/)
   await shot(page,'classic-request')
-  const find=desk.locator('#searchTrace')
+  const find=trace.locator('#searchTrace')
   await find.fill('read_material')
   assert.ok(await evidence.locator('mark').count()>=1)
   await find.press('Enter')
-  assert.match(await desk.locator('#found').innerText(),/^1\//)
-  await desk.locator('#nextHit').click()
-  assert.match(await desk.locator('#found').innerText(),/^2\//)
-  await desk.locator('#prevHit').click()
+  assert.match(await trace.locator('#found').innerText(),/^1\//)
+  await trace.locator('#nextHit').click()
+  assert.match(await trace.locator('#found').innerText(),/^2\//)
+  await trace.locator('#prevHit').click()
   await evidence.locator('.toolRow').first().press('Enter')
   await tab('Schema').click()
   assert.match(await detail.innerText(),/read_material/)
@@ -137,15 +141,15 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   assert.equal(await evidence.locator('tr').count(),0)
   await find.press('Escape')
   assert.equal(await evidence.locator('.turnStart').count(),2)
-  await checkGeometry(page,390,844)
+  await checkGeometry(page,390,844,page.locator('#projectPanel'))
   await evidence.locator('tr.toolRow').first().press('Enter')
-  await desk.locator('#inspect').waitFor()
-  await checkGeometry(page,390,844)
+  await trace.locator('#inspect').waitFor()
+  await checkGeometry(page,390,844,page.locator('#projectPanel'))
   await shot(page,'classic-inspect-390')
   await page.keyboard.press('Escape')
-  await desk.locator('#inspect').waitFor({state:'hidden'})
+  await trace.locator('#inspect').waitFor({state:'hidden'})
   await checkGeometry(page,1360,820)
-  await desk.locator('#chatTab').click()
+  await page.locator('#collapseProjectPanel').click()
   assert.equal(await input.inputValue(),draft)
   await openRightTab(page,'info')
   await page.locator('#panelTabs .rpTab[data-kind="info"] [role=tab][aria-selected="true"]').waitFor()
@@ -192,8 +196,9 @@ test('D-28 / two real local turns, calls, inspection, receipts and a bounded for
   await practice(next,true)
   await next.locator('#title').filter({hasText:'分支'}).waitFor()
   assert.match(await next.locator('#input').inputValue(),/引用/)
-  await next.locator('#traceTab').click()
-  assert.equal(await next.locator('#evidence .turnStart').count(),1)
+  assert.equal(await fresh.locator('#projectPanel').isVisible(),false)
+  await openRightTab(fresh,'trace')
+  assert.equal(await fresh.locator('#tracePane #evidence .turnStart').count(),1)
   assert.equal(hash(readFileSync(target)),digest)
   assert.deepEqual(outside,[])
   assert.deepEqual(errors,[])
@@ -286,25 +291,26 @@ test('S-10 S-17 / ordinary conversation replay joins calls by identity and rende
   assert.match(await summaryBox.innerText(),/60 tok/)
   assert.equal(await summaryBox.locator('.usageDetail').count(),2)
   await summaryBox.locator('.usageDetail').first().click()
-  assert.match(await desk.locator('#detailBody').innerText(),/120 tok/)
-  await desk.locator('#closeInspect').click()
-  await desk.locator('#chatTab').click()
-  await desk.locator('#chatTab').press('ArrowRight')
-  const tools=desk.locator('#evidence .toolRow')
+  const trace=page.locator('#tracePane')
+  assert.match(await trace.locator('#detailBody').innerText(),/120 tok/)
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  await trace.locator('#closeInspect').click()
+  const tools=trace.locator('#evidence .toolRow')
   assert.equal(await tools.count(),2)
-  const tab=name=>desk.locator('#detailTabs').getByRole('tab',{name,exact:true})
+  const tab=name=>trace.locator('#detailTabs').getByRole('tab',{name,exact:true})
   for(const i of [0,1]){
     await tools.nth(i).press('Enter')
     await tab('结果').click()
-    const body=await desk.locator('#detailBody').textContent()
+    const body=await trace.locator('#detailBody').textContent()
     assert.ok(body.includes(i?'复核人已确认':'发布表已确认'))
     assert.ok(body.includes(sources[i].digest)&&!body.includes(sources[1-i].digest))
   }
   await shot(page,'classic-replay-call')
-  await desk.locator('#closeInspect').click()
-  await desk.locator('#blocks .assistant').nth(1).press('Enter')
+  await trace.locator('#closeInspect').click()
+  await trace.locator('#blocks .assistant').nth(1).press('Enter')
   await tab('概述').click()
-  await button(desk.locator('#detailBody'),'在对话中查看').click()
+  await button(trace.locator('#detailBody'),'在对话中查看').click()
+  await desk.locator('#record [data-kind=answer]').first().waitFor()
   assert.equal(await desk.locator('#record [data-kind=answer]').first().evaluate(el=>el===document.activeElement),true)
   assert.equal(unexpected,0)
   assert.deepEqual(errors,[])
@@ -370,8 +376,9 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   const transcript=await desk.locator('#record').innerText()
   assert.ok(!transcript.includes('无法确认结果'))
   assert.ok(transcript.includes('执行已中断。'))
-  await desk.locator('#traceTab').click()
-  const bars=desk.locator('#blocks .assistant')
+  await openRightTab(page,'trace')
+  const trace=page.locator('#tracePane')
+  const bars=trace.locator('#blocks .assistant')
   assert.equal(await bars.count(),5)
   const expected=[
     ['已停止','已停止本次请求。'],
@@ -382,7 +389,7 @@ test('S-6 S-8 S-9 / stopped without text, not-started and unknown attempts rende
   ]
   for(const [i,[phase,reason]] of expected.entries()){
     await bars.nth(i).click()
-    const detail=await desk.locator('#detailBody').innerText()
+    const detail=await trace.locator('#detailBody').innerText()
     assert.ok(detail.includes(phase),`bar ${i} missing phase ${phase}: ${detail}`)
     assert.ok(detail.includes(reason),`bar ${i} missing reason ${reason}: ${detail}`)
   }
@@ -467,8 +474,8 @@ test('S-14 / retries stay on one closed line that updates in place and replays t
   const again=await openApp(page)
   await again.locator('#record [data-kind=failed]').waitFor()
   assert.deepEqual(await look(),live)
-  await desk.locator('#traceTab').click()
-  assert.equal(await desk.locator('#blocks .assistant').count(),8)
+  await openRightTab(page,'trace')
+  assert.equal(await page.locator('#tracePane #blocks .assistant').count(),8)
   assert.equal(unexpected,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
@@ -609,10 +616,10 @@ test('D-35 S-37 / configure providers, build a route, choose beside the composer
   await desk.locator('[data-kind=answer]').filter({hasText:'回复来自 local-model-02'}).waitFor()
   assert.deepEqual(asked,['local-model-01','local-model-02'])
   await desk.getByText(/local-model-01.*改用 local-model-02/).waitFor()
-  // S-37 / R-21: The trajectory tab also records the automatic source switch.
-  await desk.locator('#traceTab').click()
-  await desk.locator('#trace').getByText(/local-model-01.*改用 local-model-02/).waitFor()
-  await desk.locator('#chatTab').click()
+  // S-37 / R-21: The trajectory right-sidebar tab also records the automatic source switch.
+  await openRightTab(page,'trace')
+  await page.locator('#tracePane').getByText(/local-model-01.*改用 local-model-02/).waitFor()
+  await page.locator('#collapseProjectPanel').click()
 
   // Each conversation keeps its own model. The last choice and its effort start the next one.
   await desk.locator('#model').click()
@@ -678,10 +685,136 @@ test('S-11 S-12 / context ring mirrors admission and the trace shows host time w
     await shot(page,'input-parts-'+w)
   }
   await page.keyboard.press('Escape')
-  await desk.locator('#traceTab').click()
-  await desk.locator('#evidence').getByText(/运行时上下文/).first().waitFor()
+  await openRightTab(page,'trace')
+  await page.locator('#tracePane #evidence').getByText(/运行时上下文/).first().waitFor()
   await shot(page,'input-clock')
   assert.equal(model.bodies.length,2)
+  assert.deepEqual(errors,[])
+  assert.deepEqual(outside,[])
+})
+
+// D-142 (#459): Trajectory moves to Host right sidebar (longe.panel.trace), default hidden,
+// works in unbound pure-chat sessions, opens from turn-check card, links scroll to chat,
+// preserves D-112 provider request/trace IDs and zero extra model requests, and fits 1024x768 & 702x587.
+test('D-142 #459 / trajectory right-sidebar panel side-by-side linking, turn-check entry, D-112 IDs & compact window',
+  {timeout:90000},async t=>{
+  const {launch,context,errors,outside}=await entry(t)
+  const session='a'.repeat(32)
+  const history=[]
+  const record=(kind,task,step,data={})=>history.push({seq:history.length+1,
+    time:new Date(Date.UTC(2027,0,2,7,0,0,history.length*120)),item:{kind,task,step,...data}})
+  const options={stage:'answer',label:'DeepSeek',external:true,capacity:64000,estimatedInput:900,
+    instruction:'你是工作台助手。',tools:['read_file']}
+  record('accepted','t1',null,{text:'第一轮：检查配置说明。'})
+  record('modelIntent','t1','1/1/r1',{model:'deepseek/deepseek-v4',options})
+  record('dispatch','t1','1/1/r1')
+  record('settled','t1','1/1/r1',{code:'PROVIDER',timing:{elapsedMs:320,firstTextMs:90},
+    usage:{input:150,output:40,reasoning:0,cacheRead:20,write5m:0,write1h:0},
+    providerRequestId:'req-459-alpha',providerTraceId:'trace-459-beta'})
+  record('tool','t1','1/1/r1/0/read',{code:'read_file',text:'读取 README.md'})
+  record('toolStarted','t1','1/1/r1/0/read')
+  record('toolResult','t1','1/1/r1/0/read',{text:'已读取 12 行'})
+  record('modelIntent','t1','2/1/r2',{model:'deepseek/deepseek-v4',options})
+  record('dispatch','t1','2/1/r2')
+  record('settled','t1','2/1/r2',{code:'PROVIDER',timing:{elapsedMs:280,firstTextMs:80},
+    usage:{input:210,output:55,reasoning:0,cacheRead:30,write5m:0,write1h:0}})
+  record('answer','t1','2/1/r2',{phase:'completed',text:'第一轮回答：配置说明已核对完成。'})
+  const t1End=history.length
+  record('accepted','t2',null,{text:'第二轮：补充说明。'})
+  record('modelIntent','t2','1/1/r3',{model:'deepseek/deepseek-v4',options})
+  record('dispatch','t2','1/1/r3')
+  record('settled','t2','1/1/r3',{code:'PROVIDER',timing:{elapsedMs:240,firstTextMs:70},
+    usage:{input:260,output:48,reasoning:0,cacheRead:40,write5m:0,write1h:0}})
+  record('answer','t2','1/1/r3',{phase:'completed',text:'第二轮回答：补充说明已写明。'})
+  // Unbound pure-chat session (workspace empty, bound false) with a turnCheck card.
+  const summary={
+    session,title:'纯对话轨迹验收',workspace:'',bound:false,folder:false,project:'',
+    seq:history.length,through:history.length,model:'deepseek/deepseek-v4',label:'DeepSeek',
+    draft:'',draftVersion:0,available:[],busy:false,readOnly:false,phase:'completed',
+    hasTurns:true,external:true,authorized:true,updated:new Date().toISOString(),
+    sources:[],unresolved:[],
+    turnChecks:[{
+      task:'t1',turnNumber:1,acceptedSeq:1,boundarySeq:t1End,
+      changeLabel:'只读 1 次',statusKind:'clean',statusTone:'neutral',statusLabel:'',
+      files:[],commands:[],failedTools:[],deniedActions:[],
+      outOfScopeHitCount:0,unregisteredWriteCount:0,incompleteTodoCount:0
+    }]
+  }
+  let unexpected=0
+  await context.route('**/api/service',route=>{
+    const {operation,input}=route.request().postDataJSON()
+    if(operation==='list')return route.fulfill({json:{sessions:[summary]}})
+    if(operation==='snapshot'&&input.session===session)
+      return route.fulfill({json:{...summary,history:history.slice(input.after)}})
+    if(operation==='taskBoard'&&input.action==='snapshot')return route.abort()
+    unexpected++
+    return route.abort()
+  })
+  const page=await launch(),desk=await openApp(page)
+  await desk.locator('#record [data-kind=answer]').nth(1).waitFor()
+
+  // 1. No top #tabs / #chatTab / #traceTab; conversation visible and trace hidden by default.
+  assert.equal(await desk.locator('#tabs, #chatTab, #traceTab').count(),0)
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+
+  // 2. Unbound pure-chat session can open right sidebar empty state and click 「轨迹」.
+  await checkGeometry(page,1024,768)
+  await page.locator('#openProjectPanel').click()
+  await page.locator('#projectPanel').waitFor()
+  await page.locator('.rpEmptyRow[data-empty-kind="trace"]').click()
+  const trace=page.locator('#tracePane')
+  await trace.locator('#evidence .turnStart').first().waitFor()
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  await checkGeometry(page,1024,768)
+  await checkGeometry(page,1024,768,page.locator('#projectPanel'))
+
+  // 3. D-112 providerRequestId & providerTraceId searchable & copyable with zero model calls.
+  await trace.locator('#searchTrace').fill('req-459-alpha')
+  await trace.locator('#found').filter({hasText:'1'}).waitFor()
+  await trace.locator('#evidence tr').first().click()
+  await trace.locator('#detailBody').getByText('req-459-alpha').waitFor()
+  await trace.locator('#detailBody').getByText('trace-459-beta').waitFor()
+  await trace.locator('#detailBody button[aria-label="复制提供方请求号"]').click()
+  await trace.locator('#searchTrace').press('Escape')
+  await trace.locator('#inspect').waitFor({state:'hidden'})
+
+  // 4. Side-by-side click on a trace row links/highlights corresponding conversation message without hiding chat.
+  await trace.locator('#evidence tr.turnStart').first().click()
+  await desk.locator('#record article.traceLinked').waitFor()
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  await shot(page,'trace-459-1024-light')
+  await setTheme(page,true)
+  await shot(page,'trace-459-1024-dark')
+  await setTheme(page,false)
+
+  // 5. Collapse right sidebar restores single-column conversation; turnCheck card「查看轨迹」reopens & locates turn.
+  await page.locator('#collapseProjectPanel').click()
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+  const tcCard=desk.locator('#record .turnCheck').first()
+  await tcCard.locator('.tcLink').filter({hasText:'查看轨迹'}).click()
+  await page.locator('#panelTabs .rpTab[data-kind="trace"] [role=tab][aria-selected="true"]').waitFor()
+  await trace.locator('#inspect').waitFor()
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+
+  // 6. Compact 702x587 window (side-by-side + maximize) & narrow 560x587 overlay mode, zero overflow, collapse cleanly.
+  await checkGeometry(page,702,587,page.locator('#projectPanel'))
+  await checkGeometry(page,702,587)
+  await shot(page,'trace-459-702-compact')
+  await page.locator('#maximizeProjectPanel').click()
+  await page.locator('#projectPanel.maximized').waitFor()
+  await checkGeometry(page,702,587,page.locator('#projectPanel'))
+  await shot(page,'trace-459-702-maximized')
+  await page.locator('#maximizeProjectPanel').click()
+  await page.locator('#projectPanel:not(.maximized)').waitFor()
+  await checkGeometry(page,560,587,page.locator('#projectPanel'))
+  assert.equal(await page.locator('#layout.rpOverlay').count(),1)
+  await page.locator('#collapseProjectPanel').click()
+  assert.equal(await page.locator('#projectPanel').isVisible(),false)
+  assert.equal(await desk.locator('#reading').isVisible(),true)
+
+  assert.equal(unexpected,0)
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

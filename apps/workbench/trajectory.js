@@ -1,30 +1,73 @@
-// D-28 / S-10, S-17. Drilling into a result never contacts the agent.
+// D-28, D-142 (#459) / S-10, S-17. Drilling into a result never contacts the agent.
+// In the main window, trajectory lives in Host #projectPanel (`longe.panel.trace`) side-by-side with chat;
+// in detached session windows without #projectPanel, #trace acts as a collapsible companion drawer inside #surface.
 const traceUI={duration:false,wrap:true,folded:new Set(),foldedCalls:new Set(),limit:180,hits:[],index:0}
 let events=[],traceModel=buildTrace([],{}),schemas=[],traceKey='',view='chat'
+let hostTraceKey='',hostTraceSession=null,hostTraceEventCount=0,hostTraceSchemaCount=0
+const useHostTrace=()=>typeof window!=='undefined'&&!!window.Longe?.hasRightPanel
+function syncHostTrace(force=false){
+  if(!useHostTrace()||typeof window.Longe?.panelTrace!=='function')return
+  const curSession=typeof session==='string'?session:''
+  if(!curSession||!state){
+    if(force||hostTraceSession!==''){
+      hostTraceSession='';hostTraceEventCount=0;hostTraceSchemaCount=0;hostTraceKey=''
+      window.Longe.panelTrace(null)
+    }
+    return
+  }
+  const erasedSig=(state.erased||[]).join(',')
+  const sourcesSig=(state.sources||[]).map(m=>m.id).join(',')
+  const nextKey=[curSession,events.length,events.at(-1)?.seq||0,state.busy?1:0,state.orphan?1:0,
+    state.stream?.length||0,state.attempt||'',state.revision||0,erasedSig,sourcesSig,schemas.length].join('|')
+  if(!force&&nextKey===hostTraceKey)return
+  const full=force||curSession!==hostTraceSession||events.length<hostTraceEventCount
+  const meta={
+    busy:!!state.busy,
+    orphan:!!state.orphan,
+    stream:state.stream||'',
+    attempt:state.attempt||'',
+    revision:state.revision||0,
+    erased:state.erased||[],
+    sources:(state.sources||[]).map(m=>({id:m.id,name:m.name,digest:m.digest}))
+  }
+  if(full){
+    window.Longe.panelTrace({full:true,session:curSession,hasTurns:!!state.hasTurns,events,schemas,meta})
+  }else{
+    const appendedEvents=events.slice(hostTraceEventCount)
+    window.Longe.panelTrace({
+      full:false,session:curSession,hasTurns:!!state.hasTurns,
+      ...(appendedEvents.length?{appendedEvents}:{}),
+      ...(schemas.length!==hostTraceSchemaCount?{schemas}:{}),
+      meta
+    })
+  }
+  hostTraceSession=curSession
+  hostTraceEventCount=events.length
+  hostTraceSchemaCount=schemas.length
+  hostTraceKey=nextKey
+}
 function clearTrace(){
   events=[];schemas=[];traceKey=''
+  hostTraceKey='';hostTraceSession=null;hostTraceEventCount=0;hostTraceSchemaCount=0
   traceModel=buildTrace([],{})
   traceUI.folded.clear();traceUI.foldedCalls.clear()
-  Object.assign(traceUI,{selected:null,detail:null,limit:180,hits:[],index:0,readTop:0})
+  Object.assign(traceUI,{selected:null,detail:null,limit:180,hits:[],index:0})
   $('searchTrace').value=''
   $('inspect').hidden=true
   for(const key of ['blocks','evidence','detailBody','detailTabs','detailKind','detailName'])$(key).replaceChildren()
   showView('chat',false)
+  syncHostTrace(true)
 }
 function showView(next,focus=true){
+  if(next==='trace'&&useHostTrace()){
+    syncHostTrace()
+    window.Longe.panel?.('trace',{focus})
+    return
+  }
   const open=next==='trace'&&!!state?.hasTurns
-  if(view==='chat'&&open)traceUI.readTop=reading.scrollTop
   view=open?'trace':'chat'
-  const current=$(open?'traceTab':'chatTab')
-  selectTab($('tabs'),current)
-  $('reading').hidden=open
   $('trace').hidden=!open
-  $('jump').hidden=open||traceModel.turns.length<2
-  $('latest').hidden=open||pinned
   if(open)renderTrace()
-  else if(pinned)latest()
-  else reading.scrollTop=traceUI.readTop||0
-  if(focus)current.focus({preventScroll:true})
 }
 function pickTrace(row,section='概述'){
   if(!row)return
@@ -33,14 +76,20 @@ function pickTrace(row,section='概述'){
   if(row.turn)traceUI.folded.delete(row.turn.id)
   if(row.parent)traceUI.foldedCalls.delete(row.parent.key)
 }
-function locateTrace(row,section='概述',focus=true){
+function locateTrace(row,section='概述',focus=true,syncChat=false){
   if(!row)return
+  if(useHostTrace()){
+    syncHostTrace()
+    window.Longe.panel?.('trace',{key:row.key,seq:row.seq,section,focus})
+    return
+  }
   pickTrace(row,section)
   if($('searchTrace').value&&!traceUI.hits.includes(row))$('searchTrace').value=''
   if(view!=='trace')showView('trace',false)
   else renderTrace()
   const target=$('rows').querySelector('[aria-selected=true]')
   target?.scrollIntoView({block:'nearest',inline:'nearest'})
+  if(syncChat&&typeof scrollMessageTo==='function')scrollMessageTo(row.response?.seq||row.turn?.seq)
   if(focus){
     if(matchMedia('(max-width:760px)').matches)$('closeInspect').focus({preventScroll:true})
     else target?.focus({preventScroll:true})
@@ -59,14 +108,17 @@ function collapseDetail(){
 function updateTrace(){
   const seq=events.at(-1)?.seq||0
   const key=[seq,state.busy,state.orphan,state.stream?.length,state.attempt,state.revision].join('|')
-  if(traceKey===key)return false
-  traceKey=key
-  traceModel=buildTrace(events,state)
-  if(view==='trace')renderTrace()
-  return true
+  const changed=traceKey!==key
+  if(changed){
+    traceKey=key
+    traceModel=buildTrace(events,state)
+    if(view==='trace')renderTrace()
+  }
+  syncHostTrace()
+  return changed
 }
 function barRow(row){
-  const b=button(row.title,()=>locateTrace(row),'block '+row.kind)
+  const b=button(row.title,()=>locateTrace(row,'概述',true,true),'block '+row.kind)
   b.dataset.key=row.key
   b.title=(row.turn?'第 '+row.turn.number+' 轮 · ':'')+row.title+(row.ms!=null?' · '+elapsed(row.ms):'')
   b.setAttribute('aria-label',b.title);b.setAttribute('aria-pressed',String(traceUI.selected===row.key))
@@ -176,11 +228,11 @@ function traceLine(row,term){
   tr.onclick=e=>{
     if(e.target.closest('button'))return
     if(traceUI.selected===row.key)collapseDetail()
-    else locateTrace(row)
+    else locateTrace(row,'概述',true,true)
   }
   tr.onkeydown=e=>{
     if(e.target!==tr)return
-    if(e.key==='Enter'||e.key===' '){e.preventDefault();locateTrace(row)}
+    if(e.key==='Enter'||e.key===' '){e.preventDefault();locateTrace(row,'概述',true,true)}
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
       e.preventDefault()
       const next=e.key==='ArrowDown'?tr.nextElementSibling:tr.previousElementSibling
@@ -398,8 +450,7 @@ function inspectRow(row){
   if(oldFocus)tabsBox.querySelector('[aria-selected=true]').focus({preventScroll:true})
 }
 function initTrace(){
-  click('chatTab',()=>showView('chat'));click('traceTab',()=>showView('trace'))
-  tabs($('tabs'),b=>showView(b.id==='traceTab'?'trace':'chat'))
+  if($('closeTraceDrawer'))click('closeTraceDrawer',()=>showView('chat',false))
   click('closeInspect',collapseDetail)
   click('duration',()=>{traceUI.duration=!traceUI.duration;renderTrace()})
   for(const [id,group,collection,key] of [['turns','folded','turns','id'],['calls','foldedCalls','requests','key']]){
@@ -415,7 +466,7 @@ function initTrace(){
     const hits=traceUI.hits
     if(!hits.length)return
     const i=hits.findIndex(r=>r.key===traceUI.selected)
-    locateTrace(hits[i<0?(dir<0?hits.length-1:0):(i+dir+hits.length)%hits.length],'概述',false)
+    locateTrace(hits[i<0?(dir<0?hits.length-1:0):(i+dir+hits.length)%hits.length],'概述',false,true)
   }
   click('nextHit',()=>navigate(1));click('prevHit',()=>navigate(-1))
   const find=$('searchTrace')
@@ -433,7 +484,7 @@ function initTrace(){
     const target=e.target.closest('button')
     if(!target||target.dataset.key===traceUI.selected)return
     const row=traceModel.rows.find(r=>r.key===target.dataset.key)
-    if(row)locateTrace(row,'概述',false)
+    if(row)locateTrace(row,'概述',false,true)
   })
   window.addEventListener('pointerup',()=>{dragging=null})
   window.addEventListener('pointercancel',()=>{dragging=null})

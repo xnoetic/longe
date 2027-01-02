@@ -863,8 +863,12 @@ const rightPanel=createRightPanel({
       settingsPage.open('general', { focusSetting: action.focusSetting || 'user-instructions-dir' })
       return
     }
+    if (action?.kind === 'goMessage' && action.focus !== false) {
+      homePage()?.pane?.querySelector('iframe')?.focus({ preventScroll: true })
+    }
     homePage()?.port?.postMessage({selection:{action:'panelAction',...action}})
   },
+  notice,
   mainWidth:workspace.mainWidth, exitSide,
   onLayoutChange() { syncWorkbenchChrome() },
   onPersistWidth(next) { saveLayout({rightPanelWidth:next}) }
@@ -2507,7 +2511,7 @@ function moduleDocument(html) {
     `<script>document.documentElement.dataset.theme='${dark ? 'dark' : 'light'}'</script>` + html.replace(/<!doctype html>/i,'')
 }
 
-function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='') {
+function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='',hasRightPanel=false) {
   const bridge = `${applicationPolicy}
     <script>(() => {
       document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
@@ -2609,6 +2613,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
         signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        hasRightPanel:${!!hasRightPanel},
         identity:${JSON.stringify(checking ? '' : (identity || ''))},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
         chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
@@ -2616,7 +2621,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
         rail:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ rail:name }) }) },
-        panel:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name }) }) },
+        panel:(name,options)=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panel:name,...(options?{panelOptions:options}:{}) }) }) },
+        panelTrace:data=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelTrace:data }) }) },
         // S-52. Asks the Host window to offer the agent shells. This page cannot install one or see the outcome.
         desk:name=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ desk:name }) }) },
         // M6 #229. Explicitly opens an already-installed provider app side pane on user click (never silently).
@@ -3315,7 +3321,9 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         delete target.pendingDraft
         target.tutorial = false
         target.panelSummary = null
+        target.panelTrace = null
         rightPanel.setSummary(null)
+        rightPanel.setTrace(null)
         if (target.selected !== null) {
           target.selected = null
           renderNavigation()
@@ -3346,7 +3354,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (data?.panel && isAllowedSandboxPanelSlot(data.panel) && target === homePage() && target === active && !target.expired) {
-        rightPanel.openKind(data.panel)
+        rightPanel.openKind(data.panel, data.panelOptions && typeof data.panelOptions === 'object' ? data.panelOptions : {})
         return
       }
       // R-23, D-96. The page asks before it takes the keyboard back. Someone may be typing in the terminal or
@@ -3359,6 +3367,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           target.pane.querySelector('iframe')?.focus({preventScroll:true})
           target.port.postMessage({selection:{action:'focus'}})
         }
+        return
+      }
+      if (data?.panelTrace && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
+        target.panelTrace = data.panelTrace
+        rightPanel.setTrace(data.panelTrace)
         return
       }
       if (data?.panelSummary && typeof data.panelSummary === 'object' && target === homePage() && !target.expired) {
@@ -3649,7 +3662,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port = null
   })
   const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
-  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity,app.key===snapshot.home?.key)
   pane.append(banner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
@@ -4948,7 +4961,7 @@ async function restoreBundledLayout() {
     const res = await api('layout/restore', {
       scope: 'bundled',
       displays: currentDisplays(),
-      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelInfo, SLOTS.panelResults]
+      availableFocusTargets: [SLOTS.focusManagement, SLOTS.focusComposer, SLOTS.panelFiles, SLOTS.panelTrace, SLOTS.panelInfo, SLOTS.panelResults]
     })
     layoutSaveRev = Number.isInteger(res?.revision) ? res.revision : 0
     layoutWritable = !!res && !res.corrupted && !res.skippedCount && res.entries.every(e => e.slotId === SLOTS.windowMain)
