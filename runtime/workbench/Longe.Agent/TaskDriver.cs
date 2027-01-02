@@ -197,6 +197,8 @@ public sealed partial class AgentDesk
         internal int TurnProposalCount;
         internal bool TurnHadExternalOrToolOutput;
         internal ProjectPlanRecord? ActivePlan=activePlan;
+        // R-27, S-108 (#419). Work orders sent before this turn may end; at most one.
+        internal int WorkOrders;
         internal WorkspaceSnapshot? WorkspaceBefore;
         // R-13. Offline skills only explain the manual steps, even with a preselected target.
         // R-18. Per-request 六辔 under Longe Agent stays strictly read-only.
@@ -826,6 +828,28 @@ public sealed partial class AgentDesk
                                 answerCode="ANNOUNCED_NOT_DONE";
                                 announcedAction=announced.ActionSummary;
                             }
+                        }
+                        // R-27, S-108 (#419). A turn bound to a frozen plan that has not met the plan's verification
+                        // is sent back once, with the facts, before it can end.
+                        if (ui==null && (answerCode is null or "ANNOUNCED_NOT_DONE") && job.Executor=="longe" && job.Case==null && job.ActivePlan!=null &&
+                            job.Project is {ProbesOnly:false} planProject && job.Stage==Stage.Answer && job.Model is not LocalAgent &&
+                            TurnCheck.Project(job.Session,projectRoot:planProject.Root,provisional:job.Id)
+                                .FirstOrDefault(c=>c.Task==job.Id) is { } check &&
+                            TurnCheckDecisions.WorkOrder(true,(check.MissingVerifyCommands?.Length ?? 0)>0,
+                                (check.FailedVerifyCommands?.Length ?? 0)>0,job.WorkOrders,check.DeniedActions.Length>0,
+                                job.Cancel.IsCancellationRequested || job.Session.Phase==JobState.Stopping,
+                                job.Session.Mode==AccessMode.Plan || planProject.Mode==AccessMode.Plan,
+                                !(round<rounds && left>0),CommandRuntime.Unavailable(planProject.Mode)!=null))
+                        {
+                            job.WorkOrders++;
+                            var order=TurnCheck.WorkOrderText(check);
+                            // As with D-109, what the executor already said stays with the user and in history.
+                            if (!string.IsNullOrWhiteSpace(reply.Text))
+                                log.Append(job.Session,new Note("answer",reply.Text,job.Id,Step:job.Step,Generation:binding.Generation));
+                            log.Append(job.Session,new Note("workOrder",order,job.Id,Step:job.Step,Generation:binding.Generation));
+                            job.Messages.Add(new("assistant",reply.Text,PrivateReasoning:reply.PrivateReasoning));
+                            job.Messages.Add(new("user",order));
+                            continue;
                         }
                         binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
                         Move(job,JobSignal.Finish,"answer",reply.Text,answerCode,announcedAction:announcedAction,ui:ui);

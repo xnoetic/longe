@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-/// <summary>Workbench T-94..T-98, D-89 (#175, #177, #180). Exhaustive replay of TurnCheck decisions.</summary>
+/// <summary>Workbench T-94..T-98, D-89 (#175, #177, #180). Exhaustive replay of TurnCheck decisions and the #419 work order.</summary>
 public sealed class TurnCheckFormalVectorTests
 {
     private const string FileName = "turn-check-vectors.json";
@@ -63,6 +63,18 @@ public sealed class TurnCheckFormalVectorTests
                     v.GetBoolean("exitZero"),
                     ParseWrap(v.GetString("wrap"))));
                 break;
+            case "workOrder":
+                Assert.Equal(v.GetBoolean("expected"), TurnCheckDecisions.WorkOrder(
+                    v.GetBoolean("hasActivePlan"),
+                    v.GetBoolean("missingVerify"),
+                    v.GetBoolean("postWriteFailed"),
+                    v.GetInt32("orders"),
+                    v.GetBoolean("denied"),
+                    v.GetBoolean("stopped"),
+                    v.GetBoolean("planMode"),
+                    v.GetBoolean("exhausted"),
+                    v.GetBoolean("noSandbox")));
+                break;
             case "isCleanShell":
                 Assert.Equal(v.GetBoolean("expected"),
                     TurnCheckDecisions.IsCleanShell(ParseWrap(v.GetString("wrap"))));
@@ -76,9 +88,10 @@ public sealed class TurnCheckFormalVectorTests
     public void ExhaustiveDomainHasExactSizeAndAllOpsReplayed()
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(["classify", "isCleanShell", "verifySatisfied"], counts.Keys.Order());
+        Assert.Equal(["classify", "isCleanShell", "verifySatisfied", "workOrder"], counts.Keys.Order());
         Assert.Equal(128, counts["classify"]);
         Assert.Equal(2 * 2 * 2 * 6, counts["verifySatisfied"]);
         Assert.Equal(6, counts["isCleanShell"]);
+        Assert.Equal(3 * 256, counts["workOrder"]);
     }
 }

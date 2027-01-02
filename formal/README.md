@@ -42,7 +42,7 @@
 | `Formal/Wiring.lean`、`Formal/WiringVectors.lean` | 宿主 R-30 至 R-36 的接线模型：没有经用户确认的安装和启动都不改变接线指向谁、确认了的接替只指向新装的那一款、能不能用只由同意和两边当前的记录推出、作废的同意不复活、变宽就停下、迟到的结果不交付、接线不拦停用。向量在 `Longe.Core` 的接线判定上回放 |
 | `Formal/AppWorker.lean`、`Formal/AppWorkerVectors.lean` | 宿主 R-38 至 R-40、R-43 的工作进程模型：至多一个、用到才拉起、旧的一代不作数、每次调用恰好有一个去处且不重发、连续三次起不来就等用户、打包时没有工作进程。和下面四个 Longe Worker 模型不是一回事 |
 | `Formal/LiupeiGate.lean`、`Formal/LiupeiGateVectors.lean` | 工作台 R-45 至 R-47、D-98（#418）的六辔 Agent 第 1 步定局表：每种情形唯一的走法、写「做成了」必有条件都齐、执行者的话只能让结论变弱、收不回的动作在第 1 步做不成「做成了」、任何改动之后量过归零（改了自己的内容时挑过也归零）、没有用户动作时尺子只增不减且盖过失败的检查不收、挑错至多三轮、同一条重错第二轮原样复发又没有反证就交人、程序自己办的量和挑各让剩余度量严格变小。2836 条向量在 `LiupeiGateDecisions` 上回放；不含第 3、11 格，锚点是否相同由单元测试覆盖 |
-| `Formal/TurnCheck.lean`、`Formal/TurnCheckVectors.lean` | 工作台 T-94 至 T-98、D-89 的回合核对决策模型：不碰范围优先警示红、改后失败与无命令不落中性、计划内验证须改后退出 0 且无 Shell 降级或收窄参数包装、永不输出「通过」/标绿 |
+| `Formal/TurnCheck.lean`、`Formal/TurnCheckVectors.lean` | 工作台 T-94 至 T-98、D-89 的回合核对决策模型：不碰范围优先警示红、改后失败与无命令不落中性、计划内验证须改后退出 0 且无 Shell 降级或收窄参数包装、永不输出「通过」/标绿；绑定冻结计划的执行轮交卷前至多打回一次，只在计划内验证没过时打回，拒绝过审批、停止、计划模式、到了上限或沙箱不可用时不打回（#419） |
 | `Formal/MemoryDelivery.lean`、`Formal/MemoryDeliveryVectors.lean` | 记忆 R-4、D-107（#283）。区分未发、拒收、结果未知与收到回复，证明切源水位下限。64 条向量回放 `MemoryDeliveryPolicy.Resolve`，传输结果分类和日志恢复另由桌面集成测试验证。 |
 | `Formal/ColdReview.lean`、`Formal/ColdReviewVectors.lean` | 工作台 R-22、D-85、D-89 的独立冷复核准入与隔离模型：协议层在所有访问模式下仅放行三只读探针、按端点与模型家族三档判跨源且同家族必判同源、智能路由/阻塞/未确认降级/未确认跨目的地/未确认同源一律拒绝 |
 | `Formal/WorkerIsolation.lean`、`Formal/WorkerIsolationVectors.lean` | Worker R-1、R-10、D-88、D-90 Q2 的多账户、跨客户端受控只读与租户硬隔离模型：跨租户/跨账户/非活跃/旧代次一律拒绝、个人记忆与会话写操作永不跨客户端放行、跨客户端会话只读当且仅当开关开启放行、管理员永不读取用户对话正文或个人记忆 |
