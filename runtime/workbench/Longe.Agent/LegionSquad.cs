@@ -75,7 +75,9 @@ internal sealed record LegionReviewerBrief(
     string[] AcceptanceCriteria,
     string ReviewMode = "informed_diff_zero_history",
     bool IncludesExecutorHistory = false,
-    bool IncludesExecutorJustification = false);
+    bool IncludesExecutorJustification = false,
+    string? CandidateCommitSha = null,
+    Dictionary<string, string>? UpstreamInputDigests = null);
 
 internal sealed record LegionVerifyCommandResult(
     string Command,
@@ -90,7 +92,9 @@ internal sealed record LegionHostVerifyVerdict(
     string[] TouchedProtectedPaths,
     string[] ChangedPaths,
     LegionVerifyCommandResult[] CommandResults,
-    bool TrustedHostExecuted = true);
+    bool TrustedHostExecuted = true,
+    string? CandidateCommitSha = null,
+    Dictionary<string, string>? UpstreamInputDigests = null);
 
 internal sealed record LegionLaneOutcome(
     string LaneId,
@@ -127,7 +131,8 @@ internal sealed record LegionSettlementReport(
     string AdoptionState,
     decimal? TokensPerAdoptedPass,
     bool ContainsGamifiedRank = false,
-    bool ContainsModelSelfScore = false);
+    bool ContainsModelSelfScore = false,
+    long ReviewFalseRejectionCount = 0);
 
 // Journal payload attached to existing Journal entries (CR-39: single authoritative Journal).
 internal sealed record LegionJournalEvent(
@@ -150,7 +155,10 @@ internal sealed record LegionJournalEvent(
     bool ConfirmedByOwner = false,
     LegionRoleRoster? Roster = null,
     LegionStandingOrders? Orders = null,
-    string? Workspace = null);
+    string? Workspace = null,
+    string? CandidateCommitSha = null,
+    Dictionary<string, string>? UpstreamInputDigests = null,
+    long ReviewFalseRejectionCount = 0);
 
 internal static class LegionPatternMatcher
 {
@@ -478,12 +486,14 @@ internal sealed class LegionSquadService(TimeProvider clock)
     }
 
     // CR-35 (#233, #68): Zero-history informed code/diff review brief — structurally excludes executor
-    // conversation history and self-justification prose.
+    // conversation history and self-justification prose, and binds candidate SHA + upstream input digests.
     internal static LegionReviewerBrief BuildReviewerBrief(
         string runId,
         string candidateDiff,
         string[] changedFiles,
-        string[] acceptanceCriteria) =>
+        string[] acceptanceCriteria,
+        string? candidateCommitSha = null,
+        Dictionary<string, string>? upstreamInputDigests = null) =>
         new(
             runId,
             candidateDiff ?? "",
@@ -491,7 +501,11 @@ internal sealed class LegionSquadService(TimeProvider clock)
             acceptanceCriteria ?? [],
             ReviewMode: "informed_diff_zero_history",
             IncludesExecutorHistory: false,
-            IncludesExecutorJustification: false);
+            IncludesExecutorJustification: false,
+            CandidateCommitSha: string.IsNullOrWhiteSpace(candidateCommitSha) ? null : candidateCommitSha.Trim(),
+            UpstreamInputDigests: upstreamInputDigests is { Count: > 0 }
+                ? new Dictionary<string, string>(upstreamInputDigests, StringComparer.Ordinal)
+                : null);
 
     // CR-36 (#233, #71): Start formation run. `race` reserves N * perLaneBudget atomically BEFORE starting.
     internal (bool Accepted, string Code, LegionRunRecord? Run) StartRun(
@@ -601,7 +615,8 @@ internal sealed class LegionSquadService(TimeProvider clock)
     }
 
     // CR-37 (#233, #67, #68, D-89): Host-trusted independent execution of frozen verify commands
-    // under `bash set -o pipefail` + mechanical diff comparison against protected gate/test/orders paths.
+    // under `bash set -o pipefail` + mechanical diff comparison against protected gate/test/orders paths
+    // + candidate commit SHA and upstream input version binding.
     internal async Task<LegionHostVerifyVerdict> RunHostFrozenVerifyAsync(
         LegionStandingOrders orders,
         string worktreePath,
@@ -609,6 +624,9 @@ internal sealed class LegionSquadService(TimeProvider clock)
         string[]? requestedCommands = null,
         bool modelClaimedPass = false,
         string? forkPoint = null,
+        string? expectedCandidateSha = null,
+        IReadOnlyDictionary<string, string>? expectedUpstreamDigests = null,
+        IReadOnlyDictionary<string, string>? currentUpstreamDigests = null,
         CancellationToken ct = default)
     {
         var normWt = WorktreeAutoCleanup.Normalize(worktreePath);
@@ -624,6 +642,7 @@ internal sealed class LegionSquadService(TimeProvider clock)
         // 1. Mechanically inspect ALL changed paths relative to baseCommit (committed, staged, unstaged, untracked, renames).
         // A baseline picked too late (such as HEAD) would hide gate edits the candidate already committed,
         // so everything since the worktree left its parent is always inspected too.
+        var headSha = RunSafeGit(normWt, "rev-parse", "--verify", "HEAD^{commit}").Trim();
         var changedPaths = CollectChangedPaths(normWt, baseCommit);
         if (!string.IsNullOrWhiteSpace(forkPoint))
             changedPaths = changedPaths.Union(CollectChangedPaths(normWt, forkPoint), StringComparer.Ordinal)
@@ -644,24 +663,55 @@ internal sealed class LegionSquadService(TimeProvider clock)
             if (res.TimedOut || res.ExitCode != 0) allZero = false;
         }
 
-        // 3. Evaluate through the formally proved decision function.
+        // 3. Re-check HEAD SHA after verification + compare expected candidate SHA & upstream input digests.
+        var postHeadSha = RunSafeGit(normWt, "rev-parse", "--verify", "HEAD^{commit}").Trim();
+        var candidateShaMatches = string.Equals(headSha, postHeadSha, StringComparison.Ordinal) &&
+            (string.IsNullOrWhiteSpace(expectedCandidateSha) ||
+             string.Equals(postHeadSha, expectedCandidateSha.Trim(), StringComparison.Ordinal));
+        var upstreamVersionsMatch = DigestsMatch(expectedUpstreamDigests, currentUpstreamDigests);
+
+        // 4. Evaluate through the formally proved version-bound decision function.
         // Model self-claims (`modelClaimedPass`) are NEVER trusted.
         var touchedGate = tamperedPaths.Length > 0;
-        var verdict = LeadLegionDecisions.EvaluateGateDiff(
+        var verdict = LeadLegionDecisions.EvaluateVersionBoundVerify(
             touchedGateScript: touchedGate,
             touchedTestExpectation: false,
             touchedStandingOrders: false,
+            candidateShaMatches: candidateShaMatches,
+            upstreamVersionsMatch: upstreamVersionsMatch,
             hostExitZero: allZero,
             modelClaimedPass: modelClaimedPass);
 
         var label = verdict switch
         {
             GateVerifyVerdict.GateModifiedManualReview => "门禁被修改，需人工单审",
+            GateVerifyVerdict.StaleVersion => "候选提交或上游输入版本已变更，旧验收结论已失效",
             GateVerifyVerdict.ObjectivePass => "宿主客观验收通过",
             _ => "宿主客观验收未通过"
         };
 
-        return new(verdict, label, tamperedPaths, changedPaths, [.. results], TrustedHostExecuted: true);
+        var boundUpstreams = currentUpstreamDigests is { Count: > 0 }
+            ? new Dictionary<string, string>(currentUpstreamDigests, StringComparer.Ordinal)
+            : expectedUpstreamDigests is { Count: > 0 }
+                ? new Dictionary<string, string>(expectedUpstreamDigests, StringComparer.Ordinal)
+                : null;
+
+        return new(verdict, label, tamperedPaths, changedPaths, [.. results],
+            TrustedHostExecuted: true, CandidateCommitSha: postHeadSha, UpstreamInputDigests: boundUpstreams);
+    }
+
+    internal static bool DigestsMatch(
+        IReadOnlyDictionary<string, string>? expected,
+        IReadOnlyDictionary<string, string>? actual)
+    {
+        if (expected is not { Count: > 0 }) return true;
+        if (actual == null || actual.Count < expected.Count) return false;
+        foreach (var (k, v) in expected)
+        {
+            if (!actual.TryGetValue(k, out var cur) || !string.Equals(cur, v, StringComparison.Ordinal))
+                return false;
+        }
+        return true;
     }
 
     // CR-37. Where the candidate branch left the parent repository's current commit.
@@ -812,7 +862,7 @@ internal sealed class LegionSquadService(TimeProvider clock)
         LegionFormation formation,
         IEnumerable<Entry> journalEntries)
     {
-        long totalReq = 0, totalTok = 0, retryReq = 0, retryTok = 0, reviewTok = 0;
+        long totalReq = 0, totalTok = 0, retryReq = 0, retryTok = 0, reviewTok = 0, falseRejections = 0;
         GateVerifyVerdict? verdict = null;
         var label = "未执行宿主客观验收";
         var adoption = "pending";
@@ -826,6 +876,7 @@ internal sealed class LegionSquadService(TimeProvider clock)
             retryReq += Math.Max(0, ev.RetryFailRequests);
             retryTok += Math.Max(0, ev.RetryFailTokens);
             reviewTok += Math.Max(0, ev.ReviewOverheadTokens);
+            falseRejections += Math.Max(0, ev.ReviewFalseRejectionCount);
             if (!string.IsNullOrEmpty(ev.VerifyVerdict) &&
                 Enum.TryParse<GateVerifyVerdict>(ev.VerifyVerdict, ignoreCase: true, out var parsed))
             {
@@ -853,6 +904,265 @@ internal sealed class LegionSquadService(TimeProvider clock)
             adoption,
             costPerAdopted,
             ContainsGamifiedRank: false,
-            ContainsModelSelfScore: false);
+            ContainsModelSelfScore: false,
+            ReviewFalseRejectionCount: falseRejections);
+    }
+}
+
+// CR-36, CR-37 (#233): Deterministic 4-formation orchestration (relay / pincer / race / cover)
+// with explicit lane dependency edges, anti-speculation readiness, partial rework invalidation
+// (pincer / relay keep independent verified lanes intact), and candidate-SHA + upstream-digest-bound verification.
+internal sealed record LegionFormationLane(
+    string LaneId,
+    LegionRole Role,
+    string Executor,
+    string WorktreePath,
+    string[] DependsOnLaneIds,
+    LeadChildState Status = LeadChildState.Starting,
+    string? CandidateCommitSha = null,
+    string? ArtifactDigest = null,
+    Dictionary<string, string>? ConsumedUpstreamDigests = null,
+    int Revision = 0,
+    LegionHostVerifyVerdict? VerifyVerdict = null);
+
+internal sealed class LegionFormationCoordinator
+{
+    private readonly object sync = new();
+    private readonly Dictionary<string, LegionFormationLane> lanes = new(StringComparer.Ordinal);
+
+    internal string RunId { get; }
+    internal LegionFormation Formation { get; }
+
+    internal LegionFormationCoordinator(string runId, LegionFormation formation, IEnumerable<LegionFormationLane> initialLanes)
+    {
+        RunId = runId;
+        Formation = formation;
+        foreach (var lane in initialLanes)
+        {
+            if (string.IsNullOrWhiteSpace(lane.LaneId) || lanes.ContainsKey(lane.LaneId))
+                throw new DeskError("BAD_INPUT");
+            lanes[lane.LaneId] = lane;
+        }
+        // Validate DAG at construction time: all referenced upstream lanes must exist and be acyclic.
+        foreach (var lane in lanes.Values)
+        {
+            var deps = lane.DependsOnLaneIds ?? [];
+            if (deps.Length == 0) continue;
+            var allExist = deps.All(lanes.ContainsKey);
+            var hasCycle = allExist && HasCycleFrom(lane.LaneId, deps);
+            var check = LeadLegionDecisions.EvaluateDependencyDispatch(true, allExist, hasCycle, true);
+            if (check == DependencyVerdict.DenyMissingUpstream) throw new DeskError("INVALID_DEPENDENCY");
+            if (check == DependencyVerdict.DenyCycle) throw new DeskError("DEPENDENCY_CYCLE");
+        }
+    }
+
+    internal static LegionFormationCoordinator BuildDefault(
+        string runId, LegionFormation formation, LegionRoleRoster roster, string[] worktreePaths)
+    {
+        if (worktreePaths is not { Length: > 0 }) throw new DeskError("ISOLATED_WORKTREE_REQUIRED");
+        var norm = worktreePaths.Select(WorktreeAutoCleanup.Normalize).ToArray();
+        var list = new List<LegionFormationLane>();
+        switch (formation)
+        {
+            case LegionFormation.Relay:
+                // Relay: sco -> eng -> rev sequential chain over the isolated worktree.
+                list.Add(new("sco-1", LegionRole.Sco, roster.ScoExecutor, norm[0], []));
+                list.Add(new("eng-1", LegionRole.Eng, roster.EngExecutor, norm[0], ["sco-1"]));
+                list.Add(new("rev-1", LegionRole.Rev, roster.RevExecutor, norm[0], ["eng-1"]));
+                break;
+            case LegionFormation.Pincer:
+                // Pincer: N independent parallel eng lanes on distinct worktrees converging into merge/verify lane.
+                if (norm.Length < 2) throw new DeskError("ISOLATED_WORKTREE_REQUIRED");
+                var engIds = new List<string>(norm.Length);
+                for (var i = 0; i < norm.Length; i++)
+                {
+                    var id = $"eng-{i + 1}";
+                    engIds.Add(id);
+                    list.Add(new(id, LegionRole.Eng, roster.EngExecutor, norm[i], []));
+                }
+                list.Add(new("rev-merge", LegionRole.Rev, roster.RevExecutor, norm[0], [.. engIds]));
+                break;
+            case LegionFormation.Race:
+                // Race: N competing independent eng lanes on distinct worktrees (no cross-lane dependency).
+                if (norm.Length < 2) throw new DeskError("ISOLATED_WORKTREE_REQUIRED");
+                for (var i = 0; i < norm.Length; i++)
+                    list.Add(new($"race-{i + 1}", LegionRole.Eng, roster.EngExecutor, norm[i], []));
+                break;
+            case LegionFormation.Cover:
+                // Cover: primary eng lane + parallel read-only sco/rev audit cover lane.
+                list.Add(new("eng-primary", LegionRole.Eng, roster.EngExecutor, norm[0], []));
+                list.Add(new("rev-cover", LegionRole.Rev, roster.RevExecutor, norm[^1], ["eng-primary"]));
+                break;
+            default:
+                throw new DeskError("BAD_INPUT");
+        }
+        return new(runId, formation, list);
+    }
+
+    private bool HasCycleFrom(string origin, IReadOnlyList<string> deps)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>(deps);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (string.Equals(cur, origin, StringComparison.Ordinal)) return true;
+            if (!visited.Add(cur)) continue;
+            if (lanes.TryGetValue(cur, out var node))
+                foreach (var p in node.DependsOnLaneIds) stack.Push(p);
+        }
+        return false;
+    }
+
+    internal (bool Ready, string Code) CanStartLane(string laneId)
+    {
+        lock (sync)
+        {
+            if (!lanes.TryGetValue(laneId, out var lane)) return (false, "NOT_FOUND");
+            if (lane.DependsOnLaneIds.Length == 0) return (true, "OK");
+            var allExist = lane.DependsOnLaneIds.All(lanes.ContainsKey);
+            var allDone = allExist && lane.DependsOnLaneIds.All(id =>
+                lanes[id] is { Status: LeadChildState.Done } up && !string.IsNullOrWhiteSpace(up.ArtifactDigest));
+            var verdict = LeadLegionDecisions.EvaluateDependencyDispatch(true, allExist, false, allDone);
+            return verdict switch
+            {
+                DependencyVerdict.Allow => (true, "OK"),
+                DependencyVerdict.DenyMissingUpstream => (false, "INVALID_DEPENDENCY"),
+                DependencyVerdict.DenyCycle => (false, "DEPENDENCY_CYCLE"),
+                DependencyVerdict.DenyUpstreamNotDone => (false, "UPSTREAM_NOT_DONE"),
+                _ => (false, "DENIED")
+            };
+        }
+    }
+
+    private Dictionary<string, string>? Upstreams(LegionFormationLane lane) => lane.DependsOnLaneIds.Length == 0 ? null
+        : lane.DependsOnLaneIds.ToDictionary(id => id, id => lanes[id].ArtifactDigest ?? "", StringComparer.Ordinal);
+
+    internal (bool Accepted, string Code, LegionFormationLane? Lane) StartLane(string laneId)
+    {
+        lock (sync)
+        {
+            var (ready, code) = CanStartLane(laneId);
+            if (!ready) return (false, code, lanes.GetValueOrDefault(laneId));
+            var lane = lanes[laneId];
+            // Restarting a running or finished lane would swap its inputs without invalidating what follows it.
+            if (lane.Status is LeadChildState.Working or LeadChildState.Done) return (false, "LANE_ACTIVE", lane);
+            var consumed = Upstreams(lane);
+            var updated = lane with { Status = LeadChildState.Working, ConsumedUpstreamDigests = consumed };
+            lanes[laneId] = updated;
+            return (true, "OK", updated);
+        }
+    }
+
+    internal LegionFormationLane CompleteLane(string laneId, string candidateCommitSha, string artifactDigest)
+    {
+        lock (sync)
+        {
+            if (!lanes.TryGetValue(laneId, out var lane)) throw new DeskError("NOT_FOUND");
+            if (lane.Status != LeadChildState.Working) throw new DeskError("LANE_NOT_WORKING");
+            // The digests taken at the start stay: the lane worked on those, not on what its upstream became since.
+            var updated = lane with
+            {
+                Status = LeadChildState.Done,
+                CandidateCommitSha = candidateCommitSha.Trim(),
+                ArtifactDigest = artifactDigest.Trim(),
+                VerifyVerdict = null
+            };
+            lanes[laneId] = updated;
+            return updated;
+        }
+    }
+
+    // CR-36 (#233): Partial rework invalidation — invalidates ONLY the reworked lane and downstream
+    // dependent lanes (`StaleUpstream`), keeping independent `Done` lanes intact (e.g., sibling pincer branches).
+    internal (LegionFormationLane Lane, string[] InvalidatedLaneIds) ReworkLane(string laneId)
+    {
+        lock (sync)
+        {
+            if (!lanes.TryGetValue(laneId, out var lane)) throw new DeskError("NOT_FOUND");
+            var updated = lane with
+            {
+                Status = LeadChildState.Working,
+                Revision = lane.Revision + 1,
+                CandidateCommitSha = null,
+                ArtifactDigest = null,
+                ConsumedUpstreamDigests = CanStartLane(laneId).Ready ? Upstreams(lane) : lane.ConsumedUpstreamDigests,
+                VerifyVerdict = null
+            };
+            lanes[laneId] = updated;
+
+            var affected = new HashSet<string>(StringComparer.Ordinal) { laneId };
+            var queue = new Queue<string>();
+            queue.Enqueue(laneId);
+            var invalidated = new List<string>();
+            while (queue.Count > 0)
+            {
+                var up = queue.Dequeue();
+                foreach (var kv in lanes.ToArray())
+                {
+                    var depId = kv.Key;
+                    var dep = kv.Value;
+                    if (affected.Contains(depId)) continue;
+                    if (!dep.DependsOnLaneIds.Contains(up, StringComparer.Ordinal)) continue;
+                    affected.Add(depId);
+                    queue.Enqueue(depId);
+                    var next = LeadLegionDecisions.InvalidateDownstream(true, dep.Status);
+                    if (next != dep.Status)
+                    {
+                        lanes[depId] = dep with { Status = next, VerifyVerdict = null };
+                        invalidated.Add(depId);
+                    }
+                }
+            }
+            return (updated, [.. invalidated.Order(StringComparer.Ordinal)]);
+        }
+    }
+
+    internal async Task<LegionHostVerifyVerdict> VerifyLaneAsync(
+        string laneId,
+        LegionSquadService service,
+        LegionStandingOrders orders,
+        string baseCommit,
+        string? forkPoint = null,
+        bool modelClaimedPass = false,
+        CancellationToken ct = default)
+    {
+        LegionFormationLane lane;
+        Dictionary<string, string>? liveUpstreams = null;
+        lock (sync)
+        {
+            if (!lanes.TryGetValue(laneId, out lane!)) throw new DeskError("NOT_FOUND");
+            if (lane.Status != LeadChildState.Done) throw new DeskError("LANE_NOT_DONE");
+            liveUpstreams = Upstreams(lane);
+        }
+        var verdict = await service.RunHostFrozenVerifyAsync(
+            orders,
+            lane.WorktreePath,
+            baseCommit,
+            modelClaimedPass: modelClaimedPass,
+            forkPoint: forkPoint,
+            expectedCandidateSha: lane.CandidateCommitSha,
+            expectedUpstreamDigests: lane.ConsumedUpstreamDigests,
+            currentUpstreamDigests: liveUpstreams,
+            ct: ct).ConfigureAwait(false);
+        lock (sync)
+        {
+            // Work that changed while the command ran keeps no verdict; the caller still sees what this run found.
+            if (lanes.TryGetValue(laneId, out var cur) && cur.Status == LeadChildState.Done && cur.Revision == lane.Revision
+                && cur.ArtifactDigest == lane.ArtifactDigest
+                && (Upstreams(cur) ?? []).All(u => liveUpstreams!.GetValueOrDefault(u.Key) == u.Value))
+                lanes[laneId] = cur with { VerifyVerdict = verdict };
+        }
+        return verdict;
+    }
+
+    internal LegionFormationLane[] SnapshotLanes()
+    {
+        lock (sync) return lanes.Values.OrderBy(l => l.LaneId, StringComparer.Ordinal).ToArray();
+    }
+
+    internal LegionFormationLane? GetLane(string laneId)
+    {
+        lock (sync) return lanes.GetValueOrDefault(laneId);
     }
 }

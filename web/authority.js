@@ -585,8 +585,22 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     return b
   }
   const commit=(title,method,args,cls='primary')=>button(title,async()=>{
-    await call(method,typeof args==='function'?args():args)
-    finish(true)
+    const request = typeof args==='function' ? args() : args
+    try {
+      await call(method,request)
+      finish(true)
+    } catch (err) {
+      // S-31 / R-7 / D-25: once a write reply is lost, forbid accidental re-submission in this sheet.
+      const lostApproval = method === 'decide' && request?.approve === true && err?.code === 'OFFLINE' && err.status == null
+      if (err?.code === 'RESULT_UNKNOWN' || lostApproval) {
+        for (const b of footer.querySelectorAll('[data-confirm]')) b.disabled = true
+        const hint = node('p', lostApproval
+          ? '尚未收到批准回信。请关闭后核对原操作的状态，不要重复批准。'
+          : '写入结果未知，请关闭后按原操作号核对，切勿换号或重试写入。', 'ownerWarning')
+        body.prepend(hint)
+      }
+      throw err
+    }
   },cls,true)
   // Workbench R-51, S-85. Content leaves its present destination here, so only the owner does this.
   async function agent(){
@@ -1088,13 +1102,22 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
     if(data.kind==='projectPlan')return projectPlan(data)
     if(data.kind==='projectPlanAmend')return projectPlanAmend(data)
     const plan=data.kind==='plan'
+    const usageText=data.usageHint?`已结算 ${data.usageHint.count} 次 · 输入 ${data.usageHint.input} / 输出 ${data.usageHint.output}`:'暂无用量记录'
+    const contextRow=details('受信审阅上下文（来源、工作区与用量）',
+      info('来源',pageName+' · '+data.model),
+      info('工作区',data.project||(data.workspace?'工作区 '+data.workspace.slice(0,6):'未关联项目')),
+      info('任务编号',task),
+      info('操作编号',data.fact?.id||data.decision),
+      info('工具状态',plan?'等待确认计划':'等待批准写入'),
+      info('用量提示',usageText))
     const rows=[]
     if(plan){
-      rows.push(info('目标',data.target),info('模型',data.model),node('pre',data.text),
+      rows.push(contextRow,info('目标',data.target),info('模型',data.model),node('pre',data.text),
         node('p','接受后继续起草，写入前还会请你核对完整内容。','ownerNote'))
     } else {
       dialog.classList.add('ownerReview')
       rows.push(
+        contextRow,
         fileHeader({target:data.target,detail:data.model+' · '+data.fact.format+' · '+data.bytes+' 字节',
           change:data.create?null:data.change}),
         ...comparison(data,data.original,data.proposed,'拟替换的全文'),
