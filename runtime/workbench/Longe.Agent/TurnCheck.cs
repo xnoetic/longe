@@ -281,7 +281,8 @@ internal static partial class TurnCheck
             {
                 // T-98: only tasks explicitly admitted with a plan (initial or continuePlanSeq) are checked against it.
                 var acc=new TurnAccumulator(item.Task,turns.Count+1,entry.Seq,
-                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal),item.ProjectPlan,item.Skill?.Id);
+                    // R-49 (#418). A 六辔 Agent turn with a work ledger gets the same checklist inside its delivery card.
+                    string.Equals(item.Executor,"liupei",StringComparison.Ordinal) && item.LiupeiJob==null,item.ProjectPlan,item.Skill?.Id);
                 turns.Add(acc);
                 byTask[item.Task]=acc;
                 continue;

@@ -257,6 +257,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (false,"resourceWriteState")=>ResourceWriteStateFor(input.Input<ResourceStatusInput>()),
                     (false,"coldReviewStop")=>StopColdReview(input.Input<StopInput>()),
                     (false,"attributeDeviation")=>AttributeDeviation(input.Input<DeviationAttributionInput>()),
+                    (false,"liupeiJob")=>LiupeiJobAction(input.Input<LiupeiJobInput>()),
                     (false,"triageColdReview")=>TriageColdReview(input.Input<ColdReviewTriageInput>()),
                     (false,"memoryList")=>MemoryList(input.Input<MemoryListInput>()),
                     (false,"memorySave")=>MemorySave(input.Input<MemorySaveInput>()),
@@ -723,7 +724,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var steerSlot=job==null ? SteerSlot.Idle :
             TurnSteeringCore.SlotOf(job.Cancel.IsCancellationRequested ? SteerTurnPhase.Stopping : TurnPhaseOf(s.Phase),WaitKindOf(job));
         var canSteer=job!=null && !s.ReadOnly && !s.Archived &&
-            job.Executor=="longe" && LocalAgents.Seat(s.Model)==null &&
+            job.Executor=="longe" && job.Gate==null && LocalAgents.Seat(s.Model)==null &&
             steerSlot is SteerSlot.Accepted or SteerSlot.Running or SteerSlot.WaitingActionApproval;
         return new SnapshotView(
             s.Id,s.Seq,s.Title,s.Draft,s.DraftVersion,s.DraftFiles,DraftImageDimensions(s),ErasedIn(s),model?.Images,
@@ -783,12 +784,14 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             input.After==0 ? [
                 new ExecutorView("longe","Longe Agent","默认执行者，按会话处理材料、对话与受控文档起草。"),
-                new ExecutorView("liupei","六辔 Agent","独立可选执行者。用白话交代一件事，先交约定卡由你确认，再用只读探针取证，按账交付四段卡。不写文件，不运行命令。")
+                new ExecutorView("liupei","六辔 Agent","做完先自己量、再换人挑错，改好才交。")
             ] : null,
             live ? grant.Materials.Select(m=>m.Source).ToArray() : [],live ? grant.Target?.Name : null,
             editor.State,live && editor.State==EditorState.Enabled && grant.TargetId!=null,
             history.Where(e=>e.Item.Kind is not ("draft" or "omitted")).Select(UiForDisplay).ToArray(),history.LastOrDefault()?.Seq ?? input.After,
-            ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray());
+            ContextView.Authorized(s,view.From,view.Handoff).Select(i=>i.Seq).ToArray(),
+            // R-44, 05-ui (#418). The yardstick line, the current step and the ledger behind the delivery card.
+            s.Executor=="liupei" ? job?.Gate ?? LatestGate(s) : null,job?.GateStepText,job?.GateStepText==null ? null : job.GateStepSince);
     }
 
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
@@ -944,7 +947,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 ? SeenSteerKind.Same : SeenSteerKind.Conflict;
         var activeJob=active.GetValueOrDefault(s.Id);
         var seat=LocalAgents.Seat(s.Model);
-        var effectiveExecutor=activeJob?.Executor ?? s.Executor;
+        // R-16. 六辔 Agent does not take steering, also while its loop runs as Longe Agent (#418).
+        var effectiveExecutor=activeJob?.Gate!=null ? "liupei" : activeJob?.Executor ?? s.Executor;
         var execKind=seat!=null ? SteerExecutorKind.LocalAgent :
             effectiveExecutor=="liupei" ? SteerExecutorKind.Liupei : SteerExecutorKind.Longe;
         var matchedJob=activeJob!=null && activeJob.Id==input.Task && s.Task==input.Task;
@@ -1102,42 +1106,48 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var loading=executor=="liupei" && !hasExtraGraph && !input.Write && model.Profile.Dialogue &&
             model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
             !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
-        // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
         var submitRemoteStamp=currentRemoteCaller is { } submitRemote
             ? ComputeClampedStamp(s,submitRemote,s.Seq+1)
             : null;
         AccessMode? submitModeOverride=submitRemoteStamp!=null
             ? EffectiveModeFor(s.Mode,submitRemoteStamp)
             : null;
+        // R-44, R-22 (D-98, #418). Bound to a project, 六辔 Agent works with the same project tools as
+        // Longe Agent, and the verdict table decides whether the work is done. The loop runs as Longe Agent.
+        var gateProject=loading && LocalAgents.Seat(s.Model)==null ? ProjectFor(s,model,grant,false,modeOverride:submitModeOverride,gate:true) : null;
+        var gate=gateProject!=null;
+        if (gate) loading=false;
+        var loopExecutor=gate ? "longe" : executor;
+        // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
         var leadMode=executor=="longe" && IsLeadSession(s);
-        var project=leadMode ? null : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
+        var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+        if (project!=null || loading || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
         RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
             var stage=input.Write ? Stage.Plan : Stage.Answer;
-            var dialogue=executor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
+            var dialogue=loopExecutor!="liupei" && group.Profile.Dialogue && snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
             var activeProject=dialogue ? project : null;
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
             var generatedUi=!leadMode && GeneratedUiTools.Offered(DesktopUi,group,s,executor,input.Write,method,activeProject);
             var estimate=AdmissionMeter(s,group,
-                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,executor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
-                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,executor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,loopExecutor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
                 History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 0,s.Effort,MaxDraftImageDimension(files),estimate);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,executor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         }
-        var userInstructionsDir=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue
+        var userInstructionsDir=loopExecutor!="liupei" && !s.Tutorial && model.Profile.Dialogue
             ? ReadUserInstructionsDir() : null;
         var effectiveMaxInput=EffectiveMaxInputOf(snapshot);
-        var pinnedInstructions=executor!="liupei" && !s.Tutorial && model.Profile.Dialogue &&
+        var pinnedInstructions=loopExecutor!="liupei" && !s.Tutorial && model.Profile.Dialogue &&
             (project!=null || !string.IsNullOrEmpty(userInstructionsDir))
             ? PinnedInstructions.Discover(project?.Root,userInstructionsDir,effectiveMaxInput)
             : null;
@@ -1146,11 +1156,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReferenceWatermark>modelMaxSens) throw new DeskError("WATERMARK_EXCEEDED");
         if ((input.Cards?.Length ?? 0) != (notes?.Segments?.Length ?? 0)) throw new DeskError("REVOKED");
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,executor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,loopExecutor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
         {
             Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, LeadMode=leadMode,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };
+        if (gate) StartGate(job);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
         if (loading)
@@ -1186,7 +1197,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ReferencedUris:referencedUris.Length==0 ? null : referencedUris,
             ProjectInput:pinnedInstructions is { PinnedBlock.Length:>0 } ? true : null,
             ReferenceWatermark:raisedWatermark,Watermark:raisedWatermark,
-            RemoteTurn:submitRemoteStamp is { } rs ? rs with { Seq=s.Seq+1 } : null));
+            RemoteTurn:submitRemoteStamp is { } rs ? rs with { Seq=s.Seq+1 } : null,LiupeiJob:job.Gate));
         job.AcceptedUserSeq=acceptedEntry.Seq;
         TagCurrentTurnUserMessage(job);
         freshGroups.Remove(s.Id);

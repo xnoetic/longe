@@ -28,6 +28,8 @@ import Formal.LocalPackage
 import Formal.LocalPackageVectors
 import Formal.TurnCheck
 import Formal.TurnCheckVectors
+import Formal.LiupeiGate
+import Formal.LiupeiGateVectors
 import Formal.ColdReview
 import Formal.ColdReviewVectors
 import Formal.WorkerIsolation
