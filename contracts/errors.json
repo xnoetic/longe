@@ -117,5 +117,20 @@
   "PUBLISH_OUTCOME_UNKNOWN": "提交或上架后没有得到明确答复，结果不明；已阻止自动重发，请先查询远端状态。",
   "PUBLISH_IN_PROGRESS": "这份书稿的上一次发布还在进行，请等它结束后再操作。",
   "PUBLISH_CONSUMED": "本次发布确认已使用、已作废或已过期，请重新发起确认。",
-  "PUBLISH_UPSTREAM_FAILED": "远端发布接口返回错误，未完成本次操作。"
+  "PUBLISH_UPSTREAM_FAILED": "远端发布接口返回错误，未完成本次操作。",
+  "REMOTE_ACCESS_DISABLED": "这台主机的远程守护入口尚未开启，请先在本机受信界面或主机 CLI 中显式启用。",
+  "REMOTE_CAPABILITY_FORBIDDEN": "该能力不允许从远程设备调用，或请求的权限档位超出此设备的上限，已拒绝。",
+  "REMOTE_CONFIRMATION_REQUIRED": "缺少必要的绑定确认字段或二次确认标记，未执行。",
+  "REMOTE_CONTENT_FORBIDDEN": "仅本机记忆、无痕会话与未绑定项目的会话不对远程设备开放，已拒绝。",
+  "REMOTE_DEVICE_REVOKED": "这台设备已被主机吊销，连接与旧会话已失效。如需继续使用，请在主机上重新配对。",
+  "REMOTE_EXECUTOR_RESTRICTED": "当前会话所选的外部本机执行者无法接入宿主逐次确认卡，远程连接仅允许只读查看，已拒绝写入。",
+  "REMOTE_FULL_ACCESS_CLAMPED": "当前回合由远程设备介入，实际权限受该设备的档位上限约束，请逐次确认或回到本机放开。",
+  "REMOTE_ROLE_FORBIDDEN": "当前设备角色（查看设备）仅可只读查看与订阅实时流，无权修改、发送消息或审批。",
+  "REMOTE_SANDBOX_RELAX_FORBIDDEN": "批准越界写入或放宽沙箱仅限上限为「完全访问」的操作设备，当前设备无权批准。",
+  "REMOTE_SESSION_STALE": "设备角色、档位上限或允许项目范围已变更，旧连接会话已失效，请重新完成挑战认证。",
+  "REMOTE_WORKSPACE_FORBIDDEN": "该设备未被授权访问此项目目录，已拒绝。",
+  "HOST_IDENTITY_MISMATCH": "远程主机的身份公钥或证书指纹与已保存记录不符，已立即阻断连接以防冒充。请核实主机是否更换身份后再手动重配。",
+  "PAIR_QUERY_FORBIDDEN": "配对码严禁放在 URL 查询参数中，请改用 `#pair=` 片段重新配对。",
+  "PAIR_UNAVAILABLE": "当前没有可用的配对名额，或配对码无效、已过期、已达失败上限。",
+  "STALE_DECISION": "待审项已被处理、作废，或序号、种类与内容摘要已变化，请核对最新状态。"
 }

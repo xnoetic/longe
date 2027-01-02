@@ -4,7 +4,7 @@
 
 **把 Longe 部署在你自己的另一台机器上，配对一次，只要网络能访问对应端口，就能随时连上去使用那台机器上的完整工作台。** 不需要注册云账号，不依赖中心化中继服务器，也不改变本机 `127.0.0.1:17310` 的回环隔离基线。
 
-> **文档性质**　本文是基于主干 `9eb57a83` 编写的完整技术方案（实施提案）。涉及远端能力、密钥保管、配对、主机 CLI、远端可见内容和改档语义的八项取舍列于第 9 节。负责人已于 2027-01-02 全部裁定，由实施首票记入 `D-xx` 后，再改写语义包、Lean 模型与主干实现。本文不授予公网部署、发行或放宽现有生产守卫的权限。语义包修订落地前，相关能力仍按关闭处理。
+> **文档性质**　本文是基于主干 `9eb57a83` 编写的完整技术方案。涉及远端能力、密钥保管、配对、主机 CLI、远端可见内容和改档语义的八项取舍列于第 9 节，已于 2027-01-02 全部裁定并由 [#423](https://github.com/xnoetic/longe/issues/423) 记入 [D-141](../semantics/decisions.md) 与宿主/工作台语义包（宿主 R-105 至 R-110、工作台 R-73 至 R-76）。本文不授予公网部署、发行或放宽现有生产守卫的权限。
 
 ---
 
@@ -348,7 +348,7 @@ Daemon 进程独立持有 `AgentDesk` 任务生命周期，网络连接仅作为
   - 支持两种无头 KEK 提供方式：① `systemd` 原生加密凭据（`LoadCredentialEncrypted=` 注入 `$CREDENTIALS_DIRECTORY/longe-master.key`）。常驻服务是 `systemd --user`，用户级加密凭据要 [systemd 256 起](https://man7.org/linux/man-pages/man1/systemd-creds.1.html)才有，须实测可用才提供，不可用时明确报错，不悄悄降级；② 默认方式，显式初始化的本机所有者只读主密钥文件（如 `~/.config/longe/master.key`，强制经 `LocalPathProbe` 校验：常规文件、非符号链接、属主 `== geteuid()`、组与其他用户读写执行权限全零 `0400`/`0600`、不在工作区或临时目录内）。Worker 现有的 `MountedKeyFileKekProvider` 没有这些检查，不能直接复用。
   - **平台选择优先级**：macOS 固定使用 `DeviceKeychain`；Linux 桌面存在可用 Secret Service 时默认沿用 `LinuxSecretService`；无头 Linux 须经 `longe daemon init --secret-backend keyfile`（或 `systemd-credential`）显式启用，不静默弱化桌面端策略。
   - **统一入口**：现有代码在多处各自创建密钥存储（`PlatformAccountSecret`、`TeamMemberCredentialStore`、`UsageService`、`ProviderHub`、`WebService`、`GoClient`），须改由同一工厂选后端，否则部分密钥仍会去找 `secret-tool`。切换后端不自动搬迁旧密钥，命令须列出需要重新录入的项。
-  - **挡住 Agent 命令**：D-115 沙箱只限制写，不限制读和联网。项目命令能读到同一用户的 `owner.key`、主密钥文件、`vault-v1/` 和 `$CREDENTIALS_DIRECTORY`，也能自己运行 `longe daemon pair`。无头金库与 CLI 管理开放前，命令沙箱须对这些路径拒读，子进程环境须去掉 `CREDENTIALS_DIRECTORY`，并有从沙箱内读取和配对都失败的反例。Linux 的 Landlock 只能放行、不能在已放行目录下单独排除，读规则须按允许集设计；内核或系统做不到时，对应能力保持关闭。拒读只覆盖沙箱内的命令：主人在本机选「完全访问」、逐条放宽沙箱，或运行不受宿主沙箱约束的外部 Agent（M7）时，这些文件仍可被读到，属于剩余风险，已随 Q1、Q3、Q6 的裁定接受。远端切到「完全访问」时也一样。
+  - **挡住 Agent 命令**：D-115 沙箱只限制写，不限制读和联网。项目命令能读到同一用户的 `owner.key`、主密钥文件、`vault-v1/` 和 `$CREDENTIALS_DIRECTORY`，也能自己运行 `longe daemon pair`。无头金库与 CLI 管理开放前，命令沙箱须对这些路径拒读，子进程环境须去掉 `CREDENTIALS_DIRECTORY`，并有从沙箱内读取和配对都失败的反例。Linux 的 Landlock 只能放行、不能在已放行目录下单独排除，读规则须按允许集设计；内核或系统做不到时，对应能力保持关闭。拒读只覆盖沙箱内的命令：主人在本机选「完全访问」、逐条放宽沙箱，或运行不受宿主沙箱约束的外部 Agent（M7）时，这些文件仍可被读到，属于剩余风险，已随 Q1、Q3、Q6 的裁定接受。远端切到「完全访问」时也一样。另有两项 Linux 限制：沙箱内仍能列出受保护目录里的文件名，只是读不到内容；完全访问或单次放宽的命令不装 Landlock 规则，可以读到这些文件，而 macOS 上仍拒读。
   - **严守工作台 R-8 红线**：金库只做落盘加密存储；**严禁从环境变量、`.env` 或命令行参数直读模型提供方 API Key**；所有密钥写入后只写不回显，读取缓冲用毕立即 `ZeroMemory`。
 
 ### 7.2 主机与客户端 CLI 命令设计（扩展 `tools/longe`）
@@ -365,9 +365,12 @@ longe daemon enable --name "DevPC" --listen 0.0.0.0:17311 --advertise 192.168.1.
 longe daemon pair --role operator               # 生成 10 分钟一次性配对链接（浏览器链接附二维码；默认 viewer，主力设备选 operator）
 longe daemon pair --role operator --browser     # 没有公信证书时生成浏览器链接（会有证书警告，上限默认 ask）
 longe daemon set-device dev-8a3f... --max-mode ask   # 改设备档位上限（放宽须确认；也可改 --role、--workspace）
+longe daemon confirm <pairingId>                # 允许等待确认的设备接入（须核对指纹并确认；--reject 为拒绝）
 longe daemon devices                            # 查看已配对设备、角色、档位上限、代次、在线状态与最近活跃时间
 longe daemon revoke dev-8a3f...                 # 单设备即时吊销并切断活跃流
 longe daemon revoke dev-8a3f... --compromised   # 按失窃处理：吊销全部设备、更换管理凭据与主机身份（须确认）
+longe daemon commands                           # 列出吊销后仍在运行的命令
+longe daemon stop-command <commandId>           # 停止其中一条
 longe daemon disconnect-all                     # 紧急吊销全部设备，之后都要重新配对（须确认）
 longe daemon disable                            # 优雅排空并关闭 17311 远程监听（保留已配对设备，不影响本机 17310 与后台任务）
 
@@ -442,3 +445,16 @@ longe host remove DevPC                         # 移除本地保存的远程主
 4. 远端介入的回合中，超出设备上限且未经逐次确认、也未经主人在本机放开就执行的文件修改或命令数 `= 0`；
 5. 设备吊销或全局紧急断开提交成功后，旧代次连接继续获准的命令、审批或业务流事件帧数 `= 0`（告知吊销的那一帧控制消息不计）；
 6. 断网重连与 `OutcomeUnknown` 对账过程中，同一次 `requestId` 触发的额外模型请求数或重复命令执行数 `= 0`。
+
+### 实施落地记录（2027-01-02）
+
+八批任务（`#423` 至 `#430`）已在堆叠分支链路实现完毕，macOS arm64 本机专项实测覆盖：
+- Lean 4 `RemoteDaemon.lean` 19 条定理（0 `sorry`、公理审计全通）与 333 条回放向量在 `Longe.Core` 100% 对拍；
+- 双端口物理隔离、256-bit P-256 配对与挑战重连、远程工作台派发与 WSS/HTTPS NDJSON 三游标续流、回合钳制与绑定摘要双设备并发审批、无桌面信封密库与 Seatbelt 沙箱双模式拒读、路径 A 直连桥与 `HOST_IDENTITY_MISMATCH` 防掉包、真实 Google Chrome 零安装浏览器工作台（`extractable: false` IndexedDB 密钥、HTTP/2 `wss://`、零存储令牌、日夜双主题与桌面/窄屏响应）以及 `RemoteDaemonEndToEndTests` 全部六项零容忍计数 `= 0`。
+- **尚未验证范围**：完整 28 分钟 `bash build/verify.sh` 全量门禁、物理 Linux 主机（Landlock + `systemd --user` 实机）与真机 iOS Safari / Firefox 浏览器测试未在本机执行。
+
+合并前评审（#444 至 #458）另修正以下问题，经过见[复盘](postmortems/458-remote-daemon-review.md)：
+- Linux 沙箱此前放行整个根目录，凭据拒读没有生效；改为按允许集放行，并在启用 Landlock 的真实内核上验证。
+- 远端放宽权限、读取仅本机记忆和操作外部 Agent 会话的几处缺口已补上；吊销后不再发出业务帧。
+- 客户端桥支持等待主机确认，并在权限变更后自动重新登录；CLI 先核验宿主再发送管理密钥，二维码改为可扫描。
+- 远程页面重做为完整工作台，由真实 Chromium 走通流式显示、审批、问答、断线重连与吊销。

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using Longe.Agent.Core.Crypto;
 using Longe.Agent.Core.Ports;
 using Longe.Worker.ControlPlane;
 using Longe.Worker.Storage;
@@ -198,10 +199,6 @@ public sealed class EnvelopeSecretVault(
     TimeProvider? timeProvider = null) : ISecretVaultPort
 {
     public const string TenantSystemAccountId = "_tenant";
-    private const int NonceSize = 12;
-    private const int TagSize = 16;
-    private const int DekSize = 32;
-
     private readonly IWorkerStore store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly IKekProvider kekProvider = kekProvider ?? throw new ArgumentNullException(nameof(kekProvider));
     private readonly WorkerActiveCallRegistry activeCalls = activeCalls ?? throw new ArgumentNullException(nameof(activeCalls));
@@ -216,41 +213,26 @@ public sealed class EnvelopeSecretVault(
             throw new AgentCoreException("EMPTY_SECRET", "凭据内容不能为空。");
 
         var aad = scope.BuildAadBytes();
-        var dek = RandomNumberGenerator.GetBytes(DekSize);
         var kek = kekProvider.GetMasterKey();
-        var dekNonce = RandomNumberGenerator.GetBytes(NonceSize);
-        var dekTag = new byte[TagSize];
-        var wrappedDek = new byte[DekSize];
-
-        var payloadNonce = RandomNumberGenerator.GetBytes(NonceSize);
-        var payloadTag = new byte[TagSize];
-        var ciphertext = new byte[secretUtf8.Length];
-
         try
         {
-            using (var kekGcm = new AesGcm(kek, TagSize))
-                kekGcm.Encrypt(dekNonce, dek, wrappedDek, dekTag, aad);
-
-            using (var dekGcm = new AesGcm(dek, TagSize))
-                dekGcm.Encrypt(payloadNonce, secretUtf8.Span, ciphertext, payloadTag, aad);
-
+            var blob = AesGcmEnvelopeCipher.Encrypt(kek, secretUtf8.Span, aad);
             var record = new EncryptedSecretRecord(
                 TenantId: scope.TenantId,
                 AccountId: scope.AccountId,
                 Slot: scope.Slot,
-                WrappedDek: wrappedDek,
-                DekNonce: dekNonce,
-                DekTag: dekTag,
-                Ciphertext: ciphertext,
-                PayloadNonce: payloadNonce,
-                PayloadTag: payloadTag,
+                WrappedDek: blob.WrappedDek,
+                DekNonce: blob.DekNonce,
+                DekTag: blob.DekTag,
+                Ciphertext: blob.Ciphertext,
+                PayloadNonce: blob.PayloadNonce,
+                PayloadTag: blob.PayloadTag,
                 UpdatedAtUtc: clock.GetUtcNow());
 
             await store.UpsertEncryptedSecretAsync(record, ct).ConfigureAwait(false);
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(dek);
             CryptographicOperations.ZeroMemory(kek);
         }
     }
@@ -326,8 +308,7 @@ public sealed class EnvelopeSecretVault(
 
         var aad = scope.BuildAadBytes();
         var kek = kekProvider.GetMasterKey();
-        var dek = new byte[record.WrappedDek.Length];
-        var plaintextBytes = new byte[record.Ciphertext.Length];
+        byte[] plaintextBytes = [];
         string? secretString = null;
 
         var scopeKey = ScopeKey(scope);
@@ -340,11 +321,10 @@ public sealed class EnvelopeSecretVault(
         {
             try
             {
-                using (var kekGcm = new AesGcm(kek, TagSize))
-                    kekGcm.Decrypt(record.DekNonce, record.WrappedDek, record.DekTag, dek, aad);
-
-                using (var dekGcm = new AesGcm(dek, TagSize))
-                    dekGcm.Decrypt(record.PayloadNonce, record.Ciphertext, record.PayloadTag, plaintextBytes, aad);
+                var blob = new AesGcmEnvelopeBlob(
+                    record.WrappedDek, record.DekNonce, record.DekTag,
+                    record.Ciphertext, record.PayloadNonce, record.PayloadTag);
+                plaintextBytes = AesGcmEnvelopeCipher.Decrypt(kek, blob, aad);
             }
             catch (CryptographicException)
             {
@@ -369,8 +349,8 @@ public sealed class EnvelopeSecretVault(
             bucket.TryRemove(leaseId, out _);
             leaseCts.Dispose();
             CryptographicOperations.ZeroMemory(kek);
-            CryptographicOperations.ZeroMemory(dek);
-            CryptographicOperations.ZeroMemory(plaintextBytes);
+            if (plaintextBytes.Length > 0)
+                CryptographicOperations.ZeroMemory(plaintextBytes);
         }
     }
 

@@ -286,7 +286,7 @@ def formal():
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+    if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
     liupei_cases = json.loads(liupei)["vectors"]
@@ -320,6 +320,7 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
+                                ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
@@ -417,7 +418,7 @@ def formal():
     collab_vectors = {}
     for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
                                 ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243),
-                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 221)):
+                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -776,6 +777,13 @@ def browser():
     run(["python3","-B","build/check-results.py","remote-access.xml"])
     if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing remote access UI checks")
+    # Host F-29 / R-105..R-110, Workbench R-73..R-76 (M18, #429, #430). Direct remote workbench against a real Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-daemon.xml"),"tests/browser/remote-daemon-browser.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-daemon.xml"])
+    if len(list(ET.parse(output("remote-daemon.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing direct remote workbench checks")
     # Host F-18 / S-73..S-75 / R-77..R-81 (M15 #330). App network allowlist, window.Longe.request, preview/detail/reconfirm.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],

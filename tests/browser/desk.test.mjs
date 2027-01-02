@@ -165,6 +165,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   await tile(page,'白板').waitFor()
   const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板'].includes(name))
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
+  assert.equal(await band(page).locator('.deskTiles .deskOpen b svg.appMark').count(),4)
   assert.equal(installed(skills).state,'active')
   assert.equal(installed(shiye).state,'active')
   assert.equal(installed(calendar).state,'active')

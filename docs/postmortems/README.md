@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### 远程守护
+
+- [458-remote-daemon-review.md](458-remote-daemon-review.md) — Linux 沙箱未拒读凭据、远端越权缺口与远程页面不可用，专项测试却全绿（PR #444 至 #458）
+
 ### 日历
 
 - [446-calendar-vibe-half-day-history.md](446-calendar-vibe-half-day-history.md) — 当天的半天数据次日被当成完整历史，次日再更新的 PR 丢失历史提交，部分失败被缓存（PR #446）

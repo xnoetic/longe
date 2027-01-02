@@ -21,6 +21,8 @@
   --glyph-0-bg:#eaece9;--glyph-0-fg:#2f453e;--glyph-1-bg:#efeae2;--glyph-1-fg:#5a452d;
   --glyph-2-bg:#ece9ee;--glyph-2-fg:#4c3f59;--glyph-3-bg:#e8edf1;--glyph-3-fg:#2f465b;
   --glyph-4-bg:#f2e8e5;--glyph-4-fg:#73352b;--glyph-5-bg:#e7eded;--glyph-5-fg:#294a4e;
+  --am-ink:#222e34;--am-wash:rgb(78 114 103 / .15);--am-red:#b63223;
+  --am-tile:#ffffff;--am-tile-shadow:inset 0 0 0 1px var(--line),0 4px 12px -6px rgb(24 30 34 / .16);
   --pop:0 0 0 1px rgb(24 26 24 / 8%),0 4px 12px -4px rgb(24 26 24 / 10%),0 16px 40px -12px rgb(24 26 24 / 16%);
   --shadow-lift:0 1px 2px rgb(24 30 34 / 5%);--shadow-chip:0 0 0 1px rgb(24 30 34 / 8%),var(--shadow-lift);
   --outline-image:rgb(0 0 0 / 10%);
@@ -848,6 +850,8 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
   --glyph-0-bg:#1d2729;--glyph-0-fg:#a8c7be;--glyph-1-bg:#28241e;--glyph-1-fg:#d2be9f;
   --glyph-2-bg:#24212a;--glyph-2-fg:#c1b4d1;--glyph-3-bg:#1c252e;--glyph-3-fg:#a9c3da;
   --glyph-4-bg:#2d201e;--glyph-4-fg:#dfa89e;--glyph-5-bg:#1b2729;--glyph-5-fg:#a1c6cb;
+  --am-ink:#dce5ea;--am-wash:rgb(143 208 196 / .20);--am-red:#f38d84;
+  --am-tile:#1a232b;--am-tile-shadow:inset 0 0 0 1px rgb(255 255 255 / .11),0 6px 14px -6px rgb(0 0 0 / .55);
   --pop:0 0 0 1px rgb(255 255 255 / 10%),0 8px 24px -6px rgb(0 0 0 / 52%),0 20px 48px -12px rgb(0 0 0 / 64%);
   color:var(--ink);scrollbar-color:var(--line) transparent;
   --ground:#0c1116;--deep:#090e13;--sunlight:#161f29;--haze:#1c2530;
