@@ -84,6 +84,8 @@ namespace Longe.Host.Tests;
 // route: GET /rightpanel.css
 // route: GET /tracepanel.js
 // route: GET /tracepanel.css
+// route: GET /liupeipanel.js
+// route: GET /liupeipanel.css
 // route: GET /vendor/xterm/xterm.mjs
 // route: GET /vendor/xterm/xterm.css
 // route: GET /vendor/xterm/addon-fit.mjs

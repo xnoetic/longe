@@ -6,6 +6,7 @@
 import { commandMenu, closePopup } from './controls.js'
 import { SLOTS, normalizePanelSlot, barePanelKind, isValidSlotId } from './layout-recovery.js'
 import { createTracePanel } from './tracepanel.js'
+import { createLiupeiPanel } from './liupeipanel.js'
 
 let rpInstrOpen = true
 const OPEN_KEY = 'longe:right-panel-open'
@@ -32,8 +33,9 @@ const closedRows = {
 }
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-// D-72 point 2, D-142 (#459): prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
+// D-72 point 2, D-142 (#459), D-145 (#456): prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
 const DEFAULT_SLOTS = [
+  [SLOTS.panelLiupei, { kind: 'liupei', label: '六辔', icon: 'reins', desc: '双轨展示本局已触发的诸子驭法与留痕', singleton: true, requiresLiupei: true }],
   [SLOTS.panelTerminal, { kind: 'terminal', label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false, requiresTerminalAuth: true }],
   [SLOTS.panelFiles, { kind: 'files', label: '文件', icon: 'folder', desc: '浏览、按名搜索并预览当前项目目录', singleton: true }],
   [SLOTS.panelTrace, { kind: 'trace', label: '轨迹', icon: 'trace', desc: '按轮次查看模型请求、工具调用与计时明细', singleton: true }],
@@ -75,7 +77,10 @@ export function createRightPanel({
   const controls = node('div', null, 'rpControls')
   const maxBtn = namedIcon('expand', '最大化右侧栏', () => toggleMaximize())
   maxBtn.id = 'maximizeProjectPanel'
-  const closeBtn = namedIcon('right', '收起右侧栏', () => setOpen(false))
+  const closeBtn = namedIcon('right', '收起右侧栏', () => {
+    if (liupeiActive && liupeiSession) liupeiHiddenSessions.add(liupeiSession)
+    setOpen(false)
+  })
   closeBtn.id = 'collapseProjectPanel'
   controls.append(maxBtn, closeBtn)
   bar.append(stripWrap, controls)
@@ -83,6 +88,9 @@ export function createRightPanel({
   const body = node('div', null, 'rpBody')
   const emptyPane = node('div', null, 'rpEmpty')
   emptyPane.hidden = true
+  const liupeiPane = node('div', null, 'rpPane')
+  liupeiPane.id = 'liupeiPane'
+  liupeiPane.hidden = true
   const terminalPane = node('div', null, 'rpPane rpTerminalHost')
   terminalPane.id = 'terminalPane'
   terminalPane.hidden = true
@@ -99,7 +107,7 @@ export function createRightPanel({
   resultsPane.id = 'resultsPane'
   resultsPane.hidden = true
 
-  body.append(emptyPane, terminalPane, filesPane, tracePane, infoPane, resultsPane)
+  body.append(emptyPane, liupeiPane, terminalPane, filesPane, tracePane, infoPane, resultsPane)
   panel.replaceChildren(grip, bar, body)
 
   // Prefixed slot registry (D-72 rule 2). Apps may register app.<packageId>.<slot> without modifying Host enums.
@@ -112,11 +120,17 @@ export function createRightPanel({
     const slotId = normalizePanelSlot(kindOrSlot)
     return slotId ? (barePanelKind(slotId) || slotId) : kindOrSlot
   }
-  const visibleSlots = () => [...slotRegistry.entries()].filter(([, meta]) => !meta.requiresTerminalAuth || terminalAuthorized)
+  const visibleSlots = () => [...slotRegistry.entries()].filter(([, meta]) =>
+    (!meta.requiresTerminalAuth || terminalAuthorized) && (!meta.requiresLiupei || liupeiActive)
+  )
 
   // State: explicit panelMode ('closed' | 'open' | 'maximized')
   const buckets = new Map() // workspaceKey -> { tabs: [{ id, kind, slotId, terminalId? }], activeId }
   const closingTerminals = new Set()
+  const liupeiHiddenSessions = new Set()
+  let liupeiActive = false
+  let liupeiSession = ''
+  let liupeiUnread = false
   let terminals = null
   let panelMode = 'closed'
   const isOpenPanel = () => panelMode !== 'closed'
@@ -151,6 +165,22 @@ export function createRightPanel({
       else if (layout.classList.contains('rpOverlay')) setOpen(false)
     }
   })
+
+  const liupeiPanel = createLiupeiPanel({
+    pane: liupeiPane,
+    panelAction,
+    node,
+    isVisible: () => isOpenPanel() && homeActive && !layout.classList.contains('focus') && activeTab()?.kind === 'liupei',
+    isOverlay: () => layout.classList.contains('rpOverlay') || isMaxPanel(),
+    unmaximizeOrCollapse: () => {
+      if (isMaxPanel()) { panelMode = 'open'; place() }
+      else if (layout.classList.contains('rpOverlay')) setOpen(false)
+    }
+  })
+
+  function syncLiupeiUnreadIndicator() {
+    openBtn.dataset.unread = liupeiUnread ? '1' : ''
+  }
 
   const scopeKey = () => context()?.workspace || '__chat__'
   function bucketFor(key = scopeKey()) {
@@ -266,6 +296,11 @@ export function createRightPanel({
     const tab = b.tabs.find(t => t.id === id)
     if (!tab) return
     b.activeId = tab.id
+    if (tab.kind === 'liupei') {
+      liupeiUnread = false
+      if (liupeiSession) liupeiHiddenSessions.delete(liupeiSession)
+      syncLiupeiUnreadIndicator()
+    }
     render()
     if (tab.kind === 'terminal') {
       terminals?.select(tab.terminalId, focus)
@@ -273,6 +308,8 @@ export function createRightPanel({
       ensureFilesLoaded()
     } else if (tab.kind === 'trace') {
       tracePanel.activate()
+    } else if (tab.kind === 'liupei') {
+      liupeiPanel.activate()
     }
   }
 
@@ -311,12 +348,20 @@ export function createRightPanel({
       finally { opening = false }
       return
     }
+    if (slotId === SLOTS.panelLiupei) {
+      if (!liupeiActive && !options.force) return
+      liupeiActive = true
+      liupeiUnread = false
+      if (liupeiSession) liupeiHiddenSessions.delete(liupeiSession)
+      syncLiupeiUnreadIndicator()
+    }
     setOpen(true)
     const b = bucketFor()
     let tab = b.tabs.find(t => t.id === kind || t.slotId === slotId)
     if (!tab) {
       tab = { id: kind, kind, slotId }
-      b.tabs.push(tab)
+      if (slotId === SLOTS.panelLiupei) b.tabs.unshift(tab)
+      else b.tabs.push(tab)
     }
     b.activeId = tab.id
     if (slotId === SLOTS.panelFiles) staleFiles()
@@ -325,6 +370,8 @@ export function createRightPanel({
     else if (slotId === SLOTS.panelTrace) {
       if (options.key || options.seq != null) tracePanel.locate(options)
       else tracePanel.activate()
+    } else if (slotId === SLOTS.panelLiupei) {
+      liupeiPanel.activate()
     }
   }
 
@@ -343,6 +390,7 @@ export function createRightPanel({
     const idx = b.tabs.findIndex(t => t.id === id)
     if (idx < 0) return
     const tab = b.tabs[idx]
+    if (tab.kind === 'liupei' && liupeiSession) liupeiHiddenSessions.add(liupeiSession)
     b.tabs.splice(idx, 1)
     if (b.activeId === id) {
       b.activeId = (b.tabs[idx] || b.tabs[idx - 1])?.id || null
@@ -1069,6 +1117,9 @@ export function createRightPanel({
         const tv = termMap.get(t.terminalId)
         return [t.id, t.kind, slotId, tv?.label || '终端', tv?.fullTitle || '', tv?.dotState || 'running', t === active]
       }
+      if (t.kind === 'liupei') {
+        return [t.id, t.kind, slotId, meta?.label || '六辔', meta?.label || '六辔', liupeiUnread && t !== active ? 'unread' : '', t === active]
+      }
       return [t.id, t.kind, slotId, meta?.label || t.kind, meta?.label || t.kind, '', t === active]
     })
     const sig = JSON.stringify(rows)
@@ -1091,6 +1142,10 @@ export function createRightPanel({
         if (kind === 'terminal' && dotState) {
           const dot = node('span', null, 'rpTabDot')
           dot.dataset.state = dotState
+          dot.setAttribute('aria-hidden', 'true')
+          selectBtn.append(dot)
+        } else if (kind === 'liupei' && dotState === 'unread') {
+          const dot = node('span', null, 'rpTabUnread')
           dot.setAttribute('aria-hidden', 'true')
           selectBtn.append(dot)
         }
@@ -1117,6 +1172,7 @@ export function createRightPanel({
     // Show the active body pane
     const hasTabs = !!active
     emptyPane.hidden = hasTabs
+    liupeiPane.hidden = !hasTabs || active.kind !== 'liupei'
     terminalPane.hidden = !hasTabs || active.kind !== 'terminal'
     filesPane.hidden = !hasTabs || active.kind !== 'files'
     tracePane.hidden = !hasTabs || active.kind !== 'trace'
@@ -1124,6 +1180,10 @@ export function createRightPanel({
     resultsPane.hidden = !hasTabs || active.kind !== 'results'
 
     if (!hasTabs) renderEmpty()
+    else if (active.kind === 'liupei' && isOpenPanel() && homeActive) {
+      if (liupeiUnread) { liupeiUnread = false; syncLiupeiUnreadIndicator() }
+      liupeiPanel.activate()
+    }
     else if (active.kind === 'terminal' && isOpenPanel() && homeActive && terminals && terminals.activeId !== active.terminalId) {
       terminals.select(active.terminalId, false)
     }
@@ -1294,6 +1354,61 @@ export function createRightPanel({
     setTrace(next) {
       tracePanel.setData(next)
     },
+    // D-145 (#456). Auto-open right-sidebar 六辔 tab on 六辔 sessions, respect manual hide, show unread dot,
+    // and auto-hide the tab when switching back to Longe Agent.
+    setLiupei(next) {
+      if (!next || !next.active) {
+        const wasActive = liupeiActive
+        liupeiActive = false
+        liupeiSession = ''
+        liupeiUnread = false
+        emptyAuthSig = null
+        syncLiupeiUnreadIndicator()
+        liupeiPanel.setData(null)
+        if (wasActive) {
+          let collapsed = false
+          for (const b of buckets.values()) {
+            const hadActive = b.activeId === 'liupei'
+            const idx = b.tabs.findIndex(t => t.kind === 'liupei')
+            if (idx >= 0) b.tabs.splice(idx, 1)
+            if (hadActive) {
+              b.activeId = b.tabs[0]?.id || null
+              if (!b.tabs.length && b === bucketFor() && isOpenPanel()) collapsed = true
+            }
+          }
+          if (collapsed) { changeOpen(false); place() }
+          render()
+        }
+        return
+      }
+      const nextSession = String(next.session || '__new__')
+      const justActivated = !liupeiActive || nextSession !== liupeiSession
+      liupeiActive = true
+      liupeiSession = nextSession
+      emptyAuthSig = null
+      const { added } = liupeiPanel.setData(next)
+      const viewing = isOpenPanel() && homeActive && !layout.classList.contains('focus') && activeTab()?.kind === 'liupei'
+      const b = bucketFor()
+      if (!b.tabs.some(t => t.kind === 'liupei')) {
+        b.tabs.unshift({ id: 'liupei', kind: 'liupei', slotId: SLOTS.panelLiupei })
+      }
+      if (justActivated) {
+        if (!liupeiHiddenSessions.has(nextSession) && homeActive && available && !sideConflict() && !layout.classList.contains('focus')) {
+          b.activeId = 'liupei'
+          liupeiUnread = false
+          if (!isOpenPanel()) { changeOpen(true); place() }
+          render()
+          liupeiPanel.activate()
+        } else {
+          render()
+        }
+      } else {
+        if (added > 0 && !viewing) liupeiUnread = true
+        if (viewing) liupeiUnread = false
+        render()
+      }
+      syncLiupeiUnreadIndicator()
+    },
     invalidateFiles() {
       staleFiles()
       if (isOpenPanel() && homeActive && activeTab()?.kind === 'files') ensureFilesLoaded()
@@ -1321,6 +1436,12 @@ export function createRightPanel({
           panelMode = 'open'
           terminals?.ensureFollowed?.()
         }
+      }
+      if (usable && homeActive && liupeiActive && !liupeiHiddenSessions.has(liupeiSession) && !isOpenPanel() && !sideConflict() && !layout.classList.contains('focus')) {
+        const b = bucketFor()
+        if (!b.tabs.some(t => t.kind === 'liupei')) b.tabs.unshift({ id: 'liupei', kind: 'liupei', slotId: SLOTS.panelLiupei })
+        b.activeId = 'liupei'
+        changeOpen(true)
       }
       place()
       if (isOpenPanel() && homeActive) render()

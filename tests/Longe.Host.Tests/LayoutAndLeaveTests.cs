@@ -108,6 +108,9 @@ public sealed class LayoutAndLeaveTests : IDisposable
         Assert.True(LayoutRecovery.IsValidPanelSlotId(LayoutRecovery.PanelTrace));
         Assert.Equal(LayoutRecovery.PanelTrace, LayoutRecovery.NormalizePanelSlot("trace"));
         Assert.Equal(LayoutRecovery.PanelTrace, LayoutRecovery.NormalizePanelSlot(LayoutRecovery.PanelTrace));
+        Assert.True(LayoutRecovery.IsValidPanelSlotId(LayoutRecovery.PanelLiupei));
+        Assert.Equal(LayoutRecovery.PanelLiupei, LayoutRecovery.NormalizePanelSlot("liupei"));
+        Assert.Equal(LayoutRecovery.PanelLiupei, LayoutRecovery.NormalizePanelSlot(LayoutRecovery.PanelLiupei));
         Assert.True(LayoutRecovery.IsValidPanelSlotId("app.example.notes.preview"));
         var package = "example." + new string('a', 120);
         Assert.Equal(package, LayoutRecovery.PanelPackage($"app.{package}.preview"));
@@ -116,6 +119,7 @@ public sealed class LayoutAndLeaveTests : IDisposable
         Assert.Null(LayoutRecovery.PanelPackage("app.example.-notes.preview"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("files"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("trace"));
+        Assert.False(LayoutRecovery.IsValidPanelSlotId("liupei"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("terminal"));
         Assert.False(LayoutRecovery.IsValidPanelSlotId("unknown.slot"));
 
@@ -125,6 +129,8 @@ public sealed class LayoutAndLeaveTests : IDisposable
         Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot("files"));
         Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot("trace"));
         Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot(LayoutRecovery.PanelTrace));
+        Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot("liupei"));
+        Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot(LayoutRecovery.PanelLiupei));
         Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot(LayoutRecovery.PanelInfo));
         Assert.True(LayoutRecovery.IsAllowedSandboxPanelSlot("app.example.notes.preview"));
 
