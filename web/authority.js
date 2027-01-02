@@ -1646,7 +1646,8 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
   }
   async function leadConfig(){
     resetViewClass()
-    const current=service?await service('leadState',{session}).catch(()=>null):null
+    // A failed read is shown. Falling back to defaults would overwrite the saved limits on confirm.
+    const current=await service('leadState',{session})
     const saved=current?.preGrant||null
     let selectedMode=saved?.maxChildAccessMode||'plan'
     const modeField=node('div',null,'ownerField')
@@ -1803,7 +1804,7 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
     }
     const [scan,legion]=await Promise.all([
       call('legionScan',{session}),
-      service?service('legionState',{session}).catch(()=>null):Promise.resolve(null)
+      service('legionState',{session})
     ])
     const targets=scan.targets||[]
     if(!targets.length){
@@ -1830,7 +1831,8 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
       radio.type='radio'
       radio.name='legionTarget'
       radio.value=target.workspace
-      radio.checked=i===0
+      // With several worktrees the owner names the one the commands run in.
+      radio.checked=targets.length===1
       radio.setAttribute('aria-label',target.branch)
       const bodyWrap=node('span',null,'ownerChoiceBody')
       bodyWrap.append(node('strong',target.branch),node('small',target.path,'mono'))
@@ -1863,7 +1865,7 @@ async function show({view,session,task,material,call,snapshot,service,pageName,o
   }
   async function legionAdopt(){
     resetViewClass()
-    const legion=service?await service('legionState',{session}).catch(()=>null):null
+    const legion=await service('legionState',{session})
     const reports=legion?.reports||[]
     if(!reports.length){
       page('记录交付采纳状态',[

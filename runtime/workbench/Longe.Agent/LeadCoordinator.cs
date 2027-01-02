@@ -456,7 +456,6 @@ internal sealed class LeadCoordinatorService(
     private readonly Dictionary<string, LeadChildRef> children = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Process> attachedProcesses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Action> attachedCancelHooks = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string ScopeKey, long Epoch)[]> childLeases = new(StringComparer.Ordinal);
     private LeadPreGrant? preGrant;
     private bool stopped;
     // CR-31. Budget already promised to children under the current grant.
@@ -699,6 +698,8 @@ internal sealed class LeadCoordinatorService(
                 TerminalReason = terminalReason ?? existing.TerminalReason
             };
             children[childSessionId] = updated;
+            // CR-32. Only running work holds a path. A stopped or failed child must not block the next one.
+            if (!LeadLegionDecisions.IsInFlight(status)) ReleaseChildLeasesLocked(childSessionId);
             return updated;
         }
     }
@@ -734,6 +735,7 @@ internal sealed class LeadCoordinatorService(
                     TerminalReason = "MISSING_VERIFICATION_EVIDENCE"
                 };
                 children[childSessionId] = unverified;
+                ReleaseChildLeasesLocked(childSessionId);
                 return new(false, "MISSING_VERIFICATION_EVIDENCE", unverified);
             }
 
@@ -902,7 +904,6 @@ internal sealed class LeadCoordinatorService(
             }
             claimed.Add((key, lease.Epoch));
         }
-        childLeases[childSessionId] = [.. claimed];
         return true;
     }
 
@@ -995,10 +996,17 @@ internal sealed class LeadCoordinatorService(
 
     private void ReleaseChildLeasesLocked(string childSessionId)
     {
-        if (ownership == null || !childLeases.Remove(childSessionId, out var held)) return;
-        foreach (var (scopeKey, epoch) in held)
+        if (ownership == null || !children.TryGetValue(childSessionId, out var child)) return;
+        // Read from disk, so a lease taken before a restart is given back as well.
+        foreach (var rel in child.LeasePaths ?? [])
         {
-            try { ownership.Release(scopeKey, childSessionId, epoch); }
+            try
+            {
+                var key = LeadPathOverlap.ScopeKey(workItemId, rel);
+                var lease = ownership.InspectLease(key);
+                if (lease.State == LeaseState.Held && lease.Holder == childSessionId)
+                    ownership.Release(key, childSessionId, lease.Epoch);
+            }
             catch { }
         }
     }

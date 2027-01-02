@@ -1097,6 +1097,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (NeedsWorktreeChoice(s)!=null) throw new DeskError("WORKTREE_CLEANED");
         var model=Resolve(s) ?? throw new DeskError("MODEL");
         if (verdict!=null) throw new DeskError(verdict);
+        // CR-30 (#232): Lead sessions stay strictly on Longe dialogue models with the 5-tool catalog;
+        // never let a local agent or alternate executor bypass brain/hands separation.
+        var leadMode=IsLeadSession(s);
+        if (leadMode && (executor!="longe" || model is LocalAgent))
+            throw new DeskError("LEAD_EXECUTOR_UNSUPPORTED");
         var editor=ReadEditor();
         if (input.Write && (editor.State!=EditorState.Enabled || grant.TargetId==null || grant.Target==null || !binding.Services.Contains("documents@1")))
             throw new DeskError("NO_EDITOR");
@@ -1133,13 +1138,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var gate=gateProject!=null;
         if (gate) loading=false;
         var loopExecutor=gate ? "longe" : executor;
-        // CR-30 (#232): Lead sessions stay strictly on Longe dialogue models with the 5-tool catalog;
-        // never let a local agent or alternate executor bypass brain/hands separation.
-        var isLead=IsLeadSession(s);
-        if (isLead && (executor!="longe" || model is LocalAgent))
-            throw new DeskError("LEAD_EXECUTOR_UNSUPPORTED");
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
-        var leadMode=isLead;
         var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");

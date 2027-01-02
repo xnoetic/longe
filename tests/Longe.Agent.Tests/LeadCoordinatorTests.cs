@@ -342,10 +342,10 @@ public sealed class LeadCoordinatorTests : IDisposable
         Assert.Equal("Failed", child.GetProperty("status").GetString());
     }
 
-    private sealed class ScriptedLeadModel(Func<Turn, Completion> handler) : IModel
+    private sealed class ScriptedLeadModel(Func<Turn, Completion> handler, string id = "lead-scripted") : IModel
     {
         public ModelProfile Profile { get; } = new(
-            "lead-scripted", "Lead Scripted", "local", External: false,
+            id, "Lead Scripted", "local", External: false,
             Capacity: 32000, Reserve: 2048, SupportsTools: true, MaxInput: 24000, Dialogue: true);
         public bool AllowRetry => false;
         public Task<Completion> BeginAsync(Turn turn, Action<string> onText, CancellationToken token)
@@ -691,6 +691,7 @@ public sealed class LeadCoordinatorTests : IDisposable
     {
         internal readonly string Id = Wire.Id(), Repo, Tree, Store;
         private readonly DeskBinding binding;
+        internal readonly List<IModel> Extra = [];
         private readonly IModel model;
         private AgentDesk desk;
 
@@ -729,7 +730,7 @@ public sealed class LeadCoordinatorTests : IDisposable
             Call("route", new RouteInput(Id, Seq(Id), model.Profile.Id, [], External: false), true);
         }
 
-        private AgentDesk Open() => new(binding, [model], TimeProvider.System, journal: new Journal(Store, binding.Identity, TimeProvider.System));
+        private AgentDesk Open() => new(binding, [model, .. Extra], TimeProvider.System, journal: new Journal(Store, binding.Identity, TimeProvider.System));
         internal async Task Reopen() { await desk.DisposeAsync(); desk = Open(); }
         internal JsonElement Call(string op, object value, bool owner = false) =>
             (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(value, TestWire.Json), owner);
@@ -966,43 +967,79 @@ public sealed class LeadCoordinatorTests : IDisposable
         Assert.False(denied.Accepted);
         Assert.Equal("BRIEF_EXCEEDS_BUDGET_CEILING", denied.Code);
 
-        // Live AgentDesk: FollowUp after a pre-create launch failure must create the child session instead of NO_SESSION.
-        var failFirst = 1;
+        // Live AgentDesk: the first launch fails before the child session exists. After a restart the model is
+        // there, and FollowUp must create the child instead of failing with NO_SESSION.
         string? leadId = null;
-        string? failedChildId = null;
-        await using var live = new LiveLead(root, turn =>
-        {
-            if (turn.Session == leadId)
-            {
-                return turn.Messages.Any(m => m.Role == "tool") ? Say("已重派。")
-                    : Say("", new ToolCall("fu", "follow_up", JsonSerializer.Serialize(new { childSessionId = failedChildId, instruction = "再试一次" })));
-            }
-            if (Interlocked.Exchange(ref failFirst, 0) == 1) throw new DeskError("MODEL");
-            return Say("重试成功");
-        });
+        string? childId = null;
+        await using var live = new LiveLead(root, turn => turn.Session != leadId ? Say("重试成功") :
+            turn.Messages.Any(m => m.Role == "tool") ? Say("已重派。") :
+            Say("", new ToolCall("fu", "follow_up", JsonSerializer.Serialize(new { childSessionId = childId, instruction = "再试一次" }))));
         leadId = live.Id;
-        // Dispatch to an unauthorized-at-launch-time missing model destination first by configuring a missing model id.
         live.Call("leadConfigure", new
         {
-            session = live.Id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe", "missing-model" },
+            session = live.Id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe", "late-model" },
             maxBudgetRequests = 20, maxBudgetTokens = 50000, confirmedByOwner = true
         }, true);
-        failedChildId = Wire.Id();
+        childId = Wire.Id();
         var launchErr = Assert.Throws<DeskError>(() => live.Call("leadDispatch", new
         {
-            session = live.Id,
-            childSession = failedChildId,
-            brief = MakeBrief("首次模型未就绪", isWrite: false) with { Destination = "missing-model" }
+            session = live.Id, childSession = childId,
+            brief = MakeBrief("首次模型未就绪", isWrite: false) with { Destination = "late-model" }
         }, true));
         Assert.Equal("MODEL", launchErr.Code);
-        Assert.Equal("Error", live.Child(failedChildId).GetProperty("status").GetString());
-        // Now verify FollowUp on a child whose initial CreateChild happened before a late failure also works cleanly.
-        var okChild = live.Dispatch(MakeBrief("先失后成", isWrite: false));
-        Assert.Equal("Error", (await live.Settled(okChild)).GetProperty("status").GetString());
-        failedChildId = okChild;
+        Assert.Equal("Error", live.Child(childId).GetProperty("status").GetString());
+        Assert.Throws<DeskError>(() => live.Call("snapshot", new { session = childId }));
+
+        live.Extra.Add(new ScriptedLeadModel(_ => Say("重试成功"), "late-model"));
+        await live.Reopen();
+        Assert.True(live.Child(childId).GetProperty("budgetReleased").GetBoolean());
         live.Submit("追问重试");
         await live.Idle();
-        Assert.Equal("Done", (await live.Settled(okChild)).GetProperty("status").GetString());
+        var done = await live.Settled(childId);
+        Assert.Equal("Done", done.GetProperty("status").GetString());
+        Assert.False(done.GetProperty("budgetReleased").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(nameof(LeadChildState.Error))]
+    [InlineData(nameof(LeadChildState.Stopped))]
+    [InlineData(nameof(LeadChildState.Idle))]
+    public void CA40_EndedChildGivesItsPathLeaseBack(string state)
+    {
+        var ended = Enum.Parse<LeadChildState>(state);
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var ownership = new WorkItemOwnership(Path.Combine(root, "leases"), "signed@lease", clock);
+        LeadCoordinatorService Open()
+        {
+            var opened = new LeadCoordinatorService("lead-1", "lead-wi", clock, ownership);
+            opened.ConfigurePreGrant(new LeadPreGrant(AccessMode.AcceptEdits, ["longe"], 40, 90_000, true, clock.Now), true);
+            return opened;
+        }
+        void End(LeadCoordinatorService on, string id)
+        {
+            if (ended == LeadChildState.Idle) Assert.False(on.VerifyCompletionReport(id, null, null, null, "改好了").Verified);
+            else on.UpdateStatus(id, ended);
+        }
+        var svc = Open();
+        var brief = MakeBrief("改 A", isWrite: true) with { LeasePaths = ["src/a.cs"] };
+        var first = Wire.Id();
+        Assert.True(svc.Dispatch(first, brief).Accepted);
+        End(svc, first);
+
+        // Rework of the same child takes the path again, and the next child can have it afterwards.
+        var rework = svc.FollowUp(first, "补上验证");
+        Assert.True(rework.Accepted, rework.Code);
+        End(svc, first);
+        var second = Wire.Id();
+        var next = svc.Dispatch(second, brief);
+        Assert.True(next.Accepted, next.Code);
+
+        // After a restart the lease exists only on disk.
+        var reopened = Open();
+        reopened.Restore(next.Child!);
+        End(reopened, second);
+        var third = reopened.Dispatch(Wire.Id(), brief);
+        Assert.True(third.Accepted, third.Code);
     }
 
     [Fact]

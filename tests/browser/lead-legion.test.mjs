@@ -135,6 +135,72 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   assert.ok(expandedLeadText.includes('文件写入'))
   assert.ok(expandedLeadText.includes('远端推送'))
 
+  // #470. Background refreshes must not close what the reader opened or move focus and scroll.
+  const kept = await desk.locator('#collabDialogBody').evaluate(body => {
+    const saved = collabLeadState
+    const child = (id, status, more = {}) => ({ childSessionId: id, status, effectiveMode: 'Plan', lastReplySummary: '已读完接口定义，正在核对调用方。',
+      brief: { goal: '核对协作接口的调用方并补齐缺少的测试 ' + id, acceptanceCriteria: ['全部测试通过'], destination: 'longe',
+        budgetCapRequests: 8, budgetCapTokens: 20000 }, ...more })
+    const needsYou = [child('wait', 'NeedsYou'), child('failed', 'Error'), child('unborn', 'Error', { budgetReleased: true })]
+    const grouped = { needsYou, completed: [], inProgress: [], cascadeCancelled: [], unverified: [] }
+    collabLeadState = { ...saved, grouped, children: needsYou }
+    renderCollabBody()
+    const text = key => body.querySelector(`[data-key="${key}"]`)?.textContent ?? null
+    const labels = ['open-wait', 'open-failed', 'open-unborn'].map(text)
+    for (const fold of body.querySelectorAll('details')) fold.open = true
+    const folds = body.querySelectorAll('details').length
+    body.querySelector('[data-key="open-failed"]').focus({ preventScroll: true })
+    body.scrollTop = 90
+    const top = body.scrollTop
+    renderCollabBody()
+    const result = { labels, folds, top, open: body.querySelectorAll('details[open]').length,
+      focus: document.activeElement?.dataset.key, after: body.scrollTop }
+    collabLeadState = saved
+    renderCollabBody()
+    return result
+  })
+  assert.deepEqual(kept.labels, ['去处理审批', '打开会话', null])
+  assert.ok(kept.folds >= 4 && kept.top > 0, JSON.stringify(kept))
+  assert.equal(kept.open, kept.folds)
+  assert.equal(kept.focus, 'open-failed')
+  assert.equal(kept.after, kept.top)
+
+  // The sheet keeps one size and place across tabs, empty and full content, and loading.
+  const box = () => desk.locator('#collabDialog').evaluate(el => {
+    const r = el.getBoundingClientRect()
+    return [r.x, r.y, r.width, r.height].map(Math.round).join(',')
+  })
+  const fixed = await box()
+  await desk.locator('#collabTab-legion').click()
+  assert.equal(await box(), fixed, 'Changing tabs must not resize the sheet')
+  await desk.locator('#collabTab-lead').click()
+  const sizes = await desk.locator('#collabDialog').evaluate(el => {
+    const size = () => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(',') }
+    const lead = collabLeadState, legion = collabLegionState
+    collabLeadState = collabLegionState = null
+    collabLoading = true
+    renderCollabBody()
+    const loading = size()
+    collabLoading = false
+    collabLeadState = lead
+    collabLegionState = legion
+    const many = Array.from({ length: 30 }, (_, i) => ({ childSessionId: 'c' + i, status: 'Done', effectiveMode: 'plan', brief: { goal: '任务 ' + i } }))
+    collabLeadState = { ...lead, children: many, grouped: { needsYou: [], inProgress: [], unverified: [], completed: many, cascadeCancelled: [] } }
+    renderCollabBody()
+    const full = size()
+    collabLeadState = lead
+    renderCollabBody()
+    return [loading, full]
+  })
+  assert.deepEqual(sizes, [fixed, fixed])
+  // The host draws its panel buttons over the workbench. They must not land on the sheet.
+  const sheet = await desk.locator('#collabDialog').boundingBox()
+  const covered = await page.locator('button:visible').evaluateAll((all, s) => all.filter(b => {
+    const r = b.getBoundingClientRect()
+    return r.width && r.right > s.x && r.left < s.x + s.width && r.bottom > s.y && r.top < s.y + s.height
+  }).map(b => b.id || b.title), sheet)
+  assert.deepEqual(covered, [])
+
   // Open trusted pre-grant ceiling dialog and save AcceptEdits ceiling for "longe".
   await desk.locator('#collabLeadConfigBtn').click()
   const owner = ownerDialog(page)

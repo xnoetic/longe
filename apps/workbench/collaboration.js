@@ -11,6 +11,8 @@ let collabLoading=false
 let collabStatusMsg=''
 let collabVerifying=false
 let collabPollTimer=0
+let collabPolling=false
+let collabDataSession=''
 
 const clbModeLabels={plan:'计划模式',ask:'默认权限',acceptEdits:'允许编辑',full:'完全访问'}
 const clbAdoptLabels={pending:'待采纳',adopted:'已采纳',rejected:'已退回'}
@@ -54,9 +56,11 @@ function clbSyncPoll(){
   if(want&&!collabPollTimer){
     collabPollTimer=setInterval(()=>{
       if(!$('collabDialog')?.open){clbStopPoll();return}
-      refreshCollabState({quiet:true}).then(()=>{
-        if($('collabDialog')?.open)renderCollabBody()
-      })
+      if(collabPolling)return
+      collabPolling=true
+      refreshCollabState({quiet:true}).then(changed=>{
+        if(changed&&$('collabDialog')?.open)renderCollabBody()
+      }).finally(()=>{collabPolling=false})
     },2500)
   }else if(!want&&collabPollTimer){
     clbStopPoll()
@@ -114,6 +118,13 @@ async function refreshCollabState({quiet=false}={}){
     return
   }
   const requestedSession=session
+  const snapshot=()=>JSON.stringify([collabLeadState,collabLegionState,collabStatusMsg])
+  const before=snapshot()
+  if(collabDataSession!==session){
+    collabDataSession=session
+    collabLeadState=null
+    collabLegionState=null
+  }
   if(!quiet){
     collabLoading=!collabLeadState&&!collabLegionState
     collabStatusMsg=''
@@ -142,6 +153,7 @@ async function refreshCollabState({quiet=false}={}){
       clbSyncPoll()
     }
   }
+  return before!==snapshot()
 }
 
 function setCollabTab(next){
@@ -157,13 +169,14 @@ function setCollabTab(next){
   renderCollabBody()
 }
 
-function clbOpenChildSession(childSessionId){
+async function clbOpenChildSession(childSessionId){
   if(!childSessionId)return
   const dlg=$('collabDialog')
   if(dlg?.open)dlg.close()
-  if(typeof choose==='function'){
-    choose(childSessionId).catch(()=>{})
-  }
+  try{
+    await choose(childSessionId)
+    if(session!==childSessionId)toast('暂时不能切换会话，请稍后再试。')
+  }catch(e){toast(msg(e))}
 }
 
 function renderLeadPanel(root){
@@ -177,7 +190,7 @@ function renderLeadPanel(root){
   cfgTitle.append(
     clbEl('h3','','子线程预授权限'),
     clbEl('p','clbSub',grant
-      ?'本会话已进入协调模式，只负责拆解、派发与汇总；子线程在以下边界内运行，停止本会话时一并停止。'
+      ?'本会话只拆解、派发与汇总；子线程在以下边界内运行，随本会话一起停止。'
       :'启用后，本会话仅负责拆解任务、派发子线程与汇总结果，不再直接修改文件或运行命令。')
   )
   const cfgActions=clbEl('div','clbActions')
@@ -214,6 +227,7 @@ function renderLeadPanel(root){
   }
 
   const boundaryFold=clbEl('details','clbFold')
+  boundaryFold.dataset.key='boundary'
   boundaryFold.append(clbEl('summary','','查看协调工具边界（仅保留 5 项协调工具，不含直接读写与命令）'))
   const foldBody=clbEl('dl','clbFoldBody')
   const rowAllowed=clbEl('div','clbFoldRow')
@@ -232,11 +246,10 @@ function renderLeadPanel(root){
   rowStripped.append(strippedDd)
   foldBody.append(rowAllowed,rowStripped)
   boundaryFold.append(foldBody)
-  cfgBlock.append(boundaryFold)
   root.append(cfgBlock)
 
   // Block 2: Live child thread progress
-  const sumBlock=clbEl('section','clbBlock')
+  const sumBlock=clbEl('section','clbBlock fill')
   const sumHead=clbEl('div','clbBlockHead')
   const sumTitle=clbEl('div','clbBlockTitle')
   const allChildren=data?.children||[]
@@ -295,6 +308,7 @@ function renderLeadPanel(root){
     const addFilter=(id,label,count,dotKey)=>{
       const btn=clbEl('button','clbFilterBtn')
       btn.type='button'
+      btn.dataset.key='filter-'+id
       btn.setAttribute('aria-pressed',collabBucketFilter===id?'true':'false')
       if(dotKey)btn.append(clbEl('span','clbDot '+dotKey))
       btn.append(clbEl('span','',`${label} ${count}`))
@@ -303,7 +317,7 @@ function renderLeadPanel(root){
     }
     addFilter('all','全部',allChildren.length,null)
     for(const [key,title,items] of buckets){
-      if(items.length||collabBucketFilter===key)addFilter(key,title,items.length,key)
+      addFilter(key,title,items.length,key)
     }
     sumBlock.append(filterBar)
 
@@ -331,11 +345,17 @@ function renderLeadPanel(root){
             clbEl('span',badgeCls,stLabel),
             clbEl('span','clbRowGoal',ch.brief?.goal||ch.childSessionId)
           )
-          const openBtn=clbEl('button',key==='needsYou'?'primary clbRowBtn':'outline clbRowBtn',
-            key==='needsYou'?'去处理审批':'打开会话')
-          openBtn.type='button'
-          openBtn.onclick=()=>clbOpenChildSession(ch.childSessionId)
-          top.append(main,openBtn)
+          top.append(main)
+          // Errors share this group, but only NeedsYou has something to approve. A child that never
+          // started has no conversation to open.
+          if(!ch.budgetReleased){
+            const approval=ch.status==='NeedsYou'
+            const openBtn=clbEl('button',approval?'primary clbRowBtn':'outline clbRowBtn',approval?'去处理审批':'打开会话')
+            openBtn.type='button'
+            openBtn.dataset.key='open-'+ch.childSessionId
+            openBtn.onclick=()=>clbOpenChildSession(ch.childSessionId)
+            top.append(openBtn)
+          }
           row.append(top)
 
           const meta=clbEl('div','clbRowMeta')
@@ -352,13 +372,16 @@ function renderLeadPanel(root){
           row.append(meta)
 
           const item=attributed.get(ch.childSessionId)
-          const summary=item?item.summary:ch.lastReplySummary
+          const summary=ch.budgetReleased&&ch.terminalReason?.startsWith('LAUNCH_FAILED:')
+            ?'子线程没有启动：'+msg(ch.terminalReason.slice(14))
+            :item?item.summary:ch.lastReplySummary
           if(summary){
             row.append(clbEl('p','clbRowSummary',summary))
           }
 
           if(ch.brief?.goal){
             const briefFold=clbEl('details','clbFold')
+            briefFold.dataset.key='brief-'+ch.childSessionId
             briefFold.append(clbEl('summary','','查看交接简报'))
             const dl=clbEl('dl','clbFoldBody')
             const addRow=(k,v,mono=false)=>{
@@ -367,6 +390,7 @@ function renderLeadPanel(root){
               item.append(clbEl('dt','',k),clbEl('dd',mono?'clbMono':'',v))
               dl.append(item)
             }
+            addRow('任务目标',ch.brief.goal)
             addRow('验收标准',(ch.brief.acceptanceCriteria||[]).join('；'))
             addRow('接缝不变量',(ch.brief.seamInvariants||[]).join('；'))
             addRow('禁碰路径',(ch.brief.forbiddenPaths||[]).join('、')||'无',true)
@@ -383,7 +407,7 @@ function renderLeadPanel(root){
     }
     sumBlock.append(groupsWrap)
   }
-  root.append(sumBlock)
+  root.append(sumBlock,boundaryFold)
 }
 
 function renderLegionPanel(root){
@@ -455,6 +479,7 @@ function renderLegionPanel(root){
     '阵型编排（接力 / 钳击 / 赛马 / 掩护）尚未接通自动执行；当前支持确认小队编制、在隔离工作树运行宿主客观验收并记录采纳状态。'))
 
   const boundaryFold=clbEl('details','clbFold')
+  boundaryFold.dataset.key='boundary'
   boundaryFold.append(clbEl('summary','','查看评审、验收与推送拦截边界'))
   const bBody=clbEl('dl','clbFoldBody')
   const addBoundary=(k,v)=>{
@@ -466,11 +491,10 @@ function renderLegionPanel(root){
   addBoundary('客观验收','冻结验收命令由宿主在隔离工作树独立执行并核对相对基线的改动；触碰门禁脚本、测试预期或小队配置文件时强制标为「门禁被修改，需人工单审」，候选提交或上游版本变更后旧结论自动失效。')
   addBoundary('推送拦截','运行冻结验收命令时会拦截常见的远端 git push 写法；该保护位于命令与配置层，不等同于操作系统级容器隔离。')
   boundaryFold.append(bBody)
-  squadBlock.append(boundaryFold)
   root.append(squadBlock)
 
   // Block 2: Objective Verification & Adoption Ledger
-  const repBlock=clbEl('section','clbBlock')
+  const repBlock=clbEl('section','clbBlock fill')
   const repHead=clbEl('div','clbBlockHead')
   const repTitle=clbEl('div','clbBlockTitle')
   const reports=data?.reports||[]
@@ -507,7 +531,7 @@ function renderLegionPanel(root){
     const table=clbEl('table','clbTable')
     const thead=document.createElement('thead')
     const hr=document.createElement('tr')
-    for(const col of ['行动','方式','宿主客观验收','总开销','失败 / 重试','采纳状态','操作'])hr.append(clbEl('th','',col))
+    for(const col of ['行动','方式','宿主客观验收','开销','采纳'])hr.append(clbEl('th','',col))
     thead.append(hr)
     table.append(thead)
     const tbody=document.createElement('tbody')
@@ -515,8 +539,12 @@ function renderLegionPanel(root){
       const tr=document.createElement('tr')
       const idCell=document.createElement('td')
       const idStack=clbEl('div','clbCellStack')
-      idStack.append(clbEl('span','clbMono',`${r.squadId} / ${r.runId}`))
-      if(r.candidateCommitSha)idStack.append(clbEl('span','clbMono',r.candidateCommitSha.slice(0,8)))
+      const runId=clbEl('span','clbMono clbRunId',r.runId)
+      const squadId=clbEl('span','clbMono clbRunId clbCellSub',r.squadId)
+      runId.title=r.runId
+      squadId.title=r.squadId
+      idStack.append(runId,squadId)
+      if(r.candidateCommitSha)idStack.append(clbEl('span','clbMono clbCellSub','提交 '+r.candidateCommitSha.slice(0,8)))
       idCell.append(idStack)
       tr.append(idCell)
 
@@ -533,36 +561,62 @@ function renderLegionPanel(root){
       vtd.append(vStack)
       tr.append(vtd)
 
-      tr.append(clbEl('td','num',`${clbFormatNum(r.totalRequests)} 次 / ${clbFormatNum(r.totalTokens)}`))
-      tr.append(clbEl('td','num',`${clbFormatNum(r.retryAndFailRequests)} 次 / ${clbFormatNum(r.retryAndFailTokens)}`))
+      const costTd=clbEl('td','num')
+      const costStack=clbEl('div','clbCellStack')
+      costStack.append(
+        clbEl('span','',`${clbFormatNum(r.totalRequests)} 次 · ${clbFormatNum(r.totalTokens)} tokens`),
+        clbEl('span','clbCellSub',`其中失败与重试 ${clbFormatNum(r.retryAndFailRequests)} 次 · ${clbFormatNum(r.retryAndFailTokens)}`)
+      )
+      costTd.append(costStack)
+      tr.append(costTd)
 
       const adoptCls=r.adoptionState==='adopted'?'clbBadge ok':r.adoptionState==='rejected'?'clbBadge danger':'clbBadge'
       const atd=document.createElement('td')
-      atd.append(clbEl('span',adoptCls,clbAdoptLabels[r.adoptionState]||r.adoptionState))
-      tr.append(atd)
-
-      const opTd=document.createElement('td')
+      const adoptStack=clbEl('div','clbCellStack')
+      adoptStack.append(clbEl('span',adoptCls,clbAdoptLabels[r.adoptionState]||r.adoptionState))
       const rowAdoptBtn=clbEl('button','outline clbRowBtn','采纳 / 退回')
       rowAdoptBtn.type='button'
+      rowAdoptBtn.dataset.key=`adopt-${r.squadId}/${r.runId}`
       rowAdoptBtn.onclick=async()=>{
         await present('legionAdopt',`${r.squadId}\n${r.runId}`)
         await refreshCollabState()
         renderCollabBody()
       }
-      opTd.append(rowAdoptBtn)
-      tr.append(opTd)
+      adoptStack.append(rowAdoptBtn)
+      atd.append(adoptStack)
+      tr.append(atd)
       tbody.append(tr)
     }
     table.append(tbody)
     wrap.append(table)
     repBlock.append(wrap)
   }
-  root.append(repBlock)
+  root.append(repBlock,boundaryFold)
 }
 
+// Background refreshes redraw the panel. What the reader has open, focused or scrolled to stays put.
 function renderCollabBody(){
   const body=$('collabDialogBody')
   if(!body)return
+  const tab=body.dataset.tab
+  const open=new Set([...body.querySelectorAll('details[open]')].map(el=>el.dataset.key))
+  const at=body.contains(document.activeElement)?document.activeElement:null
+  const focusId=at?.id,focusKey=at?.dataset.key||at?.parentElement?.dataset.key
+  const top=body.scrollTop,left=body.querySelector('.clbTableWrap')?.scrollLeft||0
+  drawCollabBody(body)
+  body.dataset.tab=collabTab
+  if(tab!==collabTab){body.scrollTop=0;return}
+  for(const el of body.querySelectorAll('details'))if(open.has(el.dataset.key))el.open=true
+  const wrap=body.querySelector('.clbTableWrap')
+  if(wrap)wrap.scrollLeft=left
+  body.scrollTop=top
+  if(!at)return
+  const next=focusId?$(focusId):[...body.querySelectorAll('[data-key]')].find(el=>el.dataset.key===focusKey)
+  const target=next?.tagName==='DETAILS'?next.querySelector('summary'):next
+  target?.focus({preventScroll:true})
+}
+
+function drawCollabBody(body){
   body.textContent=''
   if(collabLoading&&!collabLeadState&&!collabLegionState){
     const loading=clbEl('div','clbEmptyState')
@@ -599,9 +653,13 @@ async function openCollabDialog(initialTab='lead'){
   if(!dlg)return
   collabTab=initialTab
   collabBucketFilter='all'
-  await refreshCollabState()
+  // Open at once. The sheet has a fixed size, so the answer fills it without moving anything.
+  const refreshed=refreshCollabState()
   setCollabTab(collabTab)
   if(!dlg.open)dlg.showModal()
+  await refreshed
+  renderCollabBody()
+  clbSyncHeaderChrome()
   clbSyncPoll()
 }
 
