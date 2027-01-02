@@ -52,44 +52,45 @@ POST_SAMPLES = {
     200: ("layout", "layout/restore", "windows/register", "windows/close",
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void",
-          "shiye/suban/agent-preference"),
+          "daemon/notices/{id}/dismiss", "daemon/pair/{id}/cancel", "shiye/suban/agent-preference"),
     400: ("pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
-          "shiye/suban/typeset",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
           "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
-          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
-    401: ("session",),
+          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out",
+          "accounts/github/draft-count", "remote-bridge/pair"),
+    401: ("session", "github/action/propose"),
     403: ("shutdown", "authority", "pack/folder", "preferences/instructions-folder",
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
-          "daemon/enable", "daemon/disable", "daemon/pair", "daemon/pair/{id}/cancel", "daemon/pair/{id}/confirm",
-          "daemon/devices/{deviceId}/update", "daemon/devices/{deviceId}/revoke", "daemon/disconnect-all",
-          "daemon/preserved-commands/{id}/stop", "daemon/notices/{id}/dismiss",
-          "projects", "projects/remove", "models/key/set", "models/key/clear",
-          "remote-bridge/pair", "remote-bridge/hosts/{hostId}/address", "remote-bridge/hosts/{hostId}/remove",
-          "remote-bridge/hosts/{hostId}/connect", "remote-bridge/hosts/{hostId}/query",
-          "remote-bridge/hosts/{hostId}/command", "remote-bridge/hosts/{hostId}/approve",
-          "remote-bridge/hosts/{hostId}/events",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
           "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
-          "m3/transfer/preview"),
+          "m3/transfer/preview", "daemon/enable", "daemon/disable", "daemon/disconnect-all", "daemon/pair",
+          "projects"),
     404: ("layout/apps/{key}", "wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
           "views/{viewId}/attach", "views/{viewId}/close", "worker/retry",
           "network/request", "accounts/consent-preview", "accounts/connect",
-          "accounts/login/{loginId}/cancel", "accounts/status"),
+          "accounts/login/{loginId}/cancel", "accounts/login/{loginId}/open-browser",
+          "accounts/github/installations", "accounts/status",
+          "github/action/cancel", "github/action/execute", "github/action/reconcile",
+          "daemon/devices/{deviceId}/revoke", "daemon/devices/{deviceId}/update", "daemon/pair/{id}/confirm",
+          *(f"remote-bridge/hosts/{{hostId}}/{step}" for step in
+            ("address", "approve", "command", "connect", "events", "query", "remove"))),
     409: ("terminal/claim", "terminal/close", "terminal/input", "terminal/open", "terminal/resize",
           "terminal/shell", "wiring/confirm", "actions", "storage/clean",
-          "storage/sessions/delete", "trial",
+          "storage/sessions/delete", "trial", "shiye/suban/typeset", "github/action/confirm",
           *(f"m3/transfer/{step}" for step in
             ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
+    # The synthetic profile has no workbench, so its project, model-key and command owners are absent.
+    503: ("daemon/preserved-commands/{id}/stop", "models/key/clear", "models/key/set", "projects/remove"),
 }
 MISSING_GET = ("layout/apps/{key}", "export/{key}", "files/{key}", "history/{key}", "open/{key}",
                "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}",
-               "daemon/devices/{deviceId}/revoke-preview",
-               "remote-bridge/hosts/{hostId}/projects", "remote-bridge/hosts/{hostId}/pending")
+               "daemon/devices/{deviceId}/revoke-preview", "remote-bridge/hosts/{hostId}/pending",
+               "remote-bridge/hosts/{hostId}/projects")
+NO_WORKBENCH_GET = ("/api/projects", "/api/models/providers")
 STALE_GET = ("m3/transfer/{transferId}",)
 EXPECTED_STATUS = {("POST", "/api/" + path): status
                    for status, paths in POST_SAMPLES.items() for path in paths}
@@ -469,19 +470,17 @@ def ws_frames(sock, port: int, origin: str | None, messages: list[dict], *, peer
 
 
 def fill_route(path: str) -> str:
-    filled = (path
+    return (path
             .replace("{deviceId}", "d" * 32)
-            .replace("{hostId}", "h" * 32)
             .replace("{cardId}", "c" * 32)
             .replace("{id}", "b" * 32)
             .replace("{key}", "0" * 64)
             .replace("{requestId}", "0" * 32)
             .replace("{transferId}", "0" * 32)
             .replace("{viewId}", "0" * 32)
-            .replace("{loginId}", "0" * 32))
-    if path == "/api/remote-bridge/hosts/{hostId}/pending":
-        return filled + "?sessionId=" + ("0" * 32)
-    return filled
+            .replace("{loginId}", "0" * 32)
+            .replace("{hostId}/pending", "{hostId}/pending?sessionId=" + "0" * 32)
+            .replace("{hostId}", "0" * 32))
 
 
 def sample_body(path: str) -> bytes:
@@ -496,21 +495,22 @@ def sample_body(path: str) -> bytes:
                                     "session": "d" * 32, "uri": "longe://note/missing"},
         "/api/remote/enabled": {"enabled": True, "confirmed": False},
         "/api/remote/cards/{cardId}/confirm": {"targetVersion": "one", "payloadHash": "d" * 64},
-        "/api/daemon/enable": {"confirmed": False},
-        "/api/daemon/disable": {"confirmed": False},
+        # M18. Bind each real request, but never confirm, listen, pair or reach another host.
+        **{"/api/daemon/" + action: {"confirmed": False} for action in ("enable", "disable", "disconnect-all")},
         "/api/daemon/pair/{id}/confirm": {"approve": False},
-        "/api/daemon/disconnect-all": {"confirmed": False},
-        "/api/projects": {"path": "/nonexistent"},
+        "/api/projects": {"path": "/"},
         "/api/projects/remove": {"idOrPath": "missing"},
-        "/api/models/key/set": {"route": "missing", "key": "not-a-secret"},
+        "/api/models/key/set": {"route": "missing", "key": "synthetic"},
         "/api/models/key/clear": {"route": "missing"},
-        "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:17311"},
-        "/api/remote-bridge/hosts/{hostId}/query": {"operation": "list", "input": {}},
-        "/api/remote-bridge/hosts/{hostId}/command": {"operation": "list", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:1"},
         "/api/remote-bridge/hosts/{hostId}/approve": {
-            "requestId": "0" * 32, "sessionId": "0" * 32, "taskId": "0" * 32, "decisionId": "0" * 32,
-            "approve": False, "expectedKind": "command", "expectedSeq": 1, "payloadSha256": "0" * 64},
+            "requestId": "parity", "sessionId": "0" * 32, "taskId": "missing", "decisionId": "missing",
+            "approve": False, "expectedKind": "fileWrite", "expectedSeq": 1, "payloadSha256": "0" * 64},
+        "/api/remote-bridge/hosts/{hostId}/command": {"operation": "state", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/query": {"operation": "state", "input": {}},
         "/api/remote-bridge/hosts/{hostId}/events": {"subscriptions": []},
+        # Name the built-in agent, which needs a running workbench: never start a real local agent here.
+        "/api/shiye/suban/typeset": {"bookId": "missing", "noteId": "missing", "agentId": "longe"},
         "/api/team/connect": {"mode": "invalid"},
         "/api/team/object": {"kind": "slot", "id": "x"},
         "/api/team/preview": {"model": None, "body": "test"},
@@ -556,6 +556,15 @@ def sample_body(path: str) -> bytes:
                                  "destination": "missing", "path": "/open/v1/books", "method": "GET"},
         "/api/accounts/consent-preview": {"appKey": "0" * 64, "slotId": "missing"},
         "/api/accounts/connect": {"appKey": "0" * 64, "slotId": "missing"},
+        "/api/accounts/login/{loginId}/open-browser": {},
+        "/api/accounts/github/installations": {"appKey": "0" * 64, "slotId": "missing"},
+        "/api/accounts/github/draft-count": {"issuer": "not-an-origin", "clientId": "missing"},
+        "/api/github/action/execute": {"key": "0" * 64, "generation": 1, "token": "0" * 64,
+                                       "action": "comment", "input": {"owner": "a", "repo": "b", "number": 1, "body": "x"}},
+        "/api/github/action/propose": {"action": "comment", "input": {"owner": "a", "repo": "b", "number": 1, "body": "x"}},
+        "/api/github/action/confirm": {"ticketId": "missing", "expectedDigest": "0" * 64},
+        "/api/github/action/cancel": {"ticketId": "missing"},
+        "/api/github/action/reconcile": {"recordId": "missing"},
         "/api/accounts/revoke-app": {"appKey": "not-a-key", "slotId": "missing"},
         "/api/accounts/sign-out": {"issuer": "not-an-origin", "clientId": "missing"},
         "/api/accounts/status": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "slot": "missing"},
@@ -679,13 +688,9 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         elif path in ("/api/pack/folder", "/api/preferences/instructions-folder"):
             # Native macOS osascript folder picker cannot run headless; verify UI-only auth guard (403).
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
-        elif method == "POST" and (
-            (path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled")
-            or path.startswith(("/api/daemon/", "/api/remote-bridge/", "/api/models/key/"))
-            or path in ("/api/projects", "/api/projects/remove")
-        ):
+        elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled":
             # Exercise the group-level UI guard with a real owner credential. Never
-            # create or join a team, start inference, start the remote daemon, mutate keys/projects, or connect to a relay in this sweep.
+            # create or join a team, start inference, or connect to a relay in this sweep.
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, sample_body(path))
         elif path == "/api/lifecycle":
             st, hdrs, body = http_call(port, method, actual_path, lg_headers)
@@ -813,14 +818,7 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         data = entry.get("json", {})
         require(status == 200 and data.get("enabled") is False and data.get("accessMode") == "ask"
                 and data.get("devices") == [] and data.get("activeSessions") == [], check + " remote off")
-    elif path == "/api/daemon":
-        data = entry.get("json", {})
-        require(status == 200 and data.get("enabled") is False and data.get("devices") == []
-                and data.get("activeSessions") == [], check + " remote daemon off")
-    elif method == "GET" and path in ("/api/projects", "/api/models/providers"):
-        require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no active workbench")
-    elif method == "POST" and (path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/"))
-                               or path in ("/api/projects", "/api/projects/remove")):
+    elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")):
         require(status == 403 and entry.get("json", {}).get("code") == "DENIED", check + " no implicit consent")
     elif path == "/api/rail/groups":
         require(status == 200 and entry.get("json") == {"collapsedGroups": [], "revision": 0},
@@ -845,6 +843,12 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         data = entry.get("json", {})
         require(status == 200 and data.get("available") is False and data.get("sources") == [],
                 check + " initial shiye migration status")
+    elif path == "/api/daemon":
+        data = entry.get("json", {})
+        require(status == 200 and data.get("enabled") is False and data.get("listenerState") == "Disabled"
+                and data.get("hostIdentity") is None and data.get("devices") == [], check + " daemon off")
+    elif method == "GET" and path in NO_WORKBENCH_GET:
+        require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no workbench")
     elif (method == "GET" and "{" not in path) or path == "/api/ticket":
         require(status == 200 and "json" in entry, check + " live response")
     elif status == 200:

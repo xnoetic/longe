@@ -130,5 +130,15 @@
   "HOST_IDENTITY_MISMATCH": "远程主机的身份公钥或证书指纹与已保存记录不符，已立即阻断连接以防冒充。请核实主机是否更换身份后再手动重配。",
   "PAIR_QUERY_FORBIDDEN": "配对码严禁放在 URL 查询参数中，请改用 `#pair=` 片段重新配对。",
   "PAIR_UNAVAILABLE": "当前没有可用的配对名额，或配对码无效、已过期、已达失败上限。",
-  "STALE_DECISION": "待审项已被处理、作废，或序号、种类与内容摘要已变化，请核对最新状态。"
+  "STALE_DECISION": "待审项已被处理、作废，或序号、种类与内容摘要已变化，请核对最新状态。",
+  "ACCOUNT_EMAIL_UNVERIFIED": "GitHub 账号邮箱尚未验证，请先在 GitHub 完成邮箱验证后再重新登录。",
+  "ACCOUNT_PROVIDER_APP_FORBIDDEN": "内置账户提供方仅限对应官方签名应用使用，未执行。",
+  "GRAPHQL_QUERY_UNDECLARED": "GraphQL 查询编号未在应用清单中声明，或试图提交非清单查询，已拒绝。",
+  "GRAPHQL_MUTATION_FORBIDDEN": "清单 GraphQL 仅允许单个只读查询，已拒绝变更、订阅或多操作文档。",
+  "GITHUB_ACTION_UNDECLARED": "请求的 GitHub 写动作不在封闭动作表内，已拒绝。",
+  "GITHUB_CONFIRMATION_REQUIRED": "该 GitHub 写操作需先在宿主受信确认框由用户确认，未发出。",
+  "GITHUB_CONFIRMATION_INVALID": "GitHub 写确认已作废、正文或账户已变化、分支已更新或已被使用，未发出。",
+  "GITHUB_WRITE_OUTCOME_UNKNOWN": "发出 GitHub 写操作后未得到明确答复，结果不明；已阻止自动重发，请先只读核对远端状态。",
+  "GITHUB_CACHE_ERASING": "该账户分区缓存正在擦除中，已拒绝读取。",
+  "GITHUB_APP_UNCONFIGURED": "官方 Longe GitHub App 的 clientId 尚未配置，当前仅支持调试版回环验收。"
 }

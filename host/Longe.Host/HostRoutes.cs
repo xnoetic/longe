@@ -39,6 +39,7 @@ internal static class HostRoutes
         AppWorkerRoutes.Map(app, center);
         AppNetworkRoutes.Map(app, center);
         AppAccountRoutes.Map(app, center);
+        GitHubActionRoutes.Map(app, center);
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);

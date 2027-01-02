@@ -37,7 +37,7 @@ class LocalHost(unittest.TestCase):
         self.root = Path(sandbox.name) / "repo"
         self.home = Path(sandbox.name) / "profile"
         self.env = dict(os.environ, LONGE_DEV_HOME=str(self.home), LONGE_DEV_PREBUILT="1")
-        for component in ("build", "tools/lg", "tools/longe", "contracts", "tests/applications", "host/Longe.Migrate/bin/Debug/net10.0",
+        for component in ("build", "tools/lg", "contracts", "tests/applications", "host/Longe.Migrate/bin/Debug/net10.0",
                           "host/Longe.Host/bin/Debug/net10.0"):
             shutil.copytree(ROOT / component, self.root / component)
         shutil.copy2(ROOT / "lg", self.root / "lg")
@@ -193,10 +193,10 @@ class LocalHost(unittest.TestCase):
         self.root = self.home.parent / "首次构建 Longe"
         self.root.mkdir()
         # R-13. The three reviewed SKILL.md files are build inputs embedded in Longe.Agent.
-        for item in ("build", "tools/lg", "tools/longe", "contracts", "host", "web", "runtime/cordis", "runtime/workbench",
-                     "vendor/suban", ".agents/skills", "apps", "tests/applications"):
+        for item in ("build", "tools/lg", "contracts", "host", "web", "runtime/cordis", "runtime/workbench",
+                     ".agents/skills", "apps", "tests/applications", "vendor/suban"):
             shutil.copytree(ROOT / item, self.root / item,
-                            ignore=shutil.ignore_patterns(".git", "bin", "obj", "node_modules", "__pycache__", ".lake"))
+                            ignore=shutil.ignore_patterns("bin", "obj", "node_modules", "__pycache__", ".lake"))
         shutil.copy2(ROOT / "lg", self.root / "lg")
         # A fresh checkout carries the pinned package source; without it a machine-wide extra source fails restore.
         shutil.copy2(ROOT / "NuGet.config", self.root / "NuGet.config")

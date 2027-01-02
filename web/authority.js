@@ -237,6 +237,63 @@ export async function present(request) {
   }
 }
 
+const githubActions={
+  comment:'发表评论',reviewComment:'发表行内评审意见',submitReview:'提交评审',
+  createIssue:'新建 Issue',setIssueState:'更改打开状态',addLabels:'添加标签',removeLabel:'移除标签'
+}
+const githubReviews={APPROVE:'批准',REQUEST_CHANGES:'要求修改',COMMENT:'只评论'}
+// Host R-115. Shown outside the application's frame, in either kind of window, with everything that will be sent:
+// a shortened body would have the owner approve words they never saw. Any way of leaving it counts as a refusal.
+export function confirmGitHubWrite(ticket,signal=null){
+  return new Promise(resolve=>{
+    if(signal?.aborted){resolve(false);return}
+    const input=ticket.input||{}
+    const dialog=node('dialog',null,'spConfirmDialog ghConfirm')
+    dialog.setAttribute('aria-label','确认发送到 GitHub')
+    const list=node('dl')
+    const row=(name,value,cls)=>{if(value!=null&&value!=='')list.append(node('dt',name),node('dd',String(value),cls))}
+    row('执行账户',`${ticket.accountDisplayName}（ID ${ticket.accountSubject}）`)
+    row('目标',ticket.targetLabel,'mono')
+    row('动作',githubActions[ticket.action]||ticket.action)
+    row('评审结论',input.reviewEvent&&(githubReviews[input.reviewEvent]||input.reviewEvent))
+    row('改为',input.state&&({open:'打开',closed:'关闭'}[input.state]||input.state))
+    row('标签',Array.isArray(input.labels)?input.labels.join('、'):input.label)
+    row('标题',input.title)
+    row('位置',input.path&&`${input.path}${input.line?` 第 ${input.line} 行`:''}${input.side?`（${input.side}）`:''}`,'mono')
+    row('提交（headSha）',ticket.headSha,'mono')
+    dialog.append(node('h3','确认发送到 GitHub'),node('p',ticket.summaryText||'请核对即将发往 GitHub 的操作。'),list)
+    if(input.body){
+      const body=node('pre',input.body,'ghConfirmBody')
+      body.tabIndex=0
+      body.setAttribute('role','region')
+      body.setAttribute('aria-label','将要发送的全文')
+      dialog.append(node('h4','正文全文'),body)
+    }
+    const foot=node('div',null,'spConfirmFoot')
+    const cancel=node('button','取消','secondary'),send=node('button','确认发送','primary')
+    cancel.type=send.type='button'
+    foot.append(cancel,send)
+    dialog.append(foot)
+    let settled=false
+    const finish=accepted=>{
+      if(settled)return
+      settled=true
+      signal?.removeEventListener('abort',refuse)
+      if(dialog.open)dialog.close()
+      dialog.remove()
+      resolve(accepted)
+    }
+    const refuse=()=>finish(false)
+    cancel.onclick=refuse
+    send.onclick=e=>{if(e.isTrusted)finish(true)}
+    dialog.addEventListener('close',refuse)
+    signal?.addEventListener('abort',refuse,{once:true})
+    document.body.append(dialog)
+    dialog.showModal()
+    cancel.focus({preventScroll:true})
+  })
+}
+
 // R-55 (#230). Explicit two-choice prompt before unarchived writes may run on a cleaned managed worktree.
 // Never silently falls back to the parent repository directory (main).
 function chooseWorktree({call,explain,register,session}){

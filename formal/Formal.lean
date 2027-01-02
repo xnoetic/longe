@@ -104,3 +104,5 @@ import Formal.AgUiProtocol
 import Formal.AgUiProtocolVectors
 import Formal.CapabilityEconomy
 import Formal.CapabilityEconomyVectors
+import Formal.GitHubApp
+import Formal.GitHubAppVectors

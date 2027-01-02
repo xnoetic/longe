@@ -619,6 +619,8 @@ R-50 至 R-53 依据 [D-101](../decisions.md)。没有标「推出」的细节�
 
 在 `formal/Formal/LocalAgent.lean` 里证明：由本机 Agent 做的回合，去向、许可和点名都是同一位，外壳在、程序在（`local_turn_iff`）；这样的回合从不带写文件、技能、规则和计划（`local_turn_never_writes`）。参数是不是真的只给了只读的能力，不在模型里，靠测试和真程序核对（R-52）。
 
+本条适用于工作台会话；拾页笔记在受信界面主动触发、无项目目录且关闭工具的单篇纯文本素版排印按 [D-145](../decisions.md) 另行适用[拾页 R-25 / R-26](../shiye/03-rules.md) 例外，不受第 4 条外壳启停状态限制。
+
 ## R-51 内容交给谁，由用户点头（要形式化）
 
 每位本机 Agent 有写明的去向：Codex 是 OpenAI，Claude Code 是 Anthropic，pi 是用户在 pi 里选的那一家。把一段会话交给它，要用户在受信界面里点头，那里写明去向、会一起交过去的历史、它在哪个文件夹里做，以及 Longe 拦不住它读这个文件夹以外的文件。只有一种情形不再另问：没有历史、没有附件的新会话，由用户确认过来管案头的那一位来做（R-53），或用户在案头上点名找它。
@@ -630,6 +632,8 @@ R-50 至 R-53 依据 [D-101](../decisions.md)。没有标「推出」的细节�
 每一次由本机 Agent 做的回合，在它之前都有一次对同一位的点头，而且中间没有收回过。
 
 在 `formal/Formal/LocalAgent.lean` 里证明：每一次由它做的回合都有用户先点过头（`every_local_turn_was_approved`），没有点头就什么都不交出去（`without_a_nod_nothing_goes_out`），光在请求里写它的名字换不来（`naming_alone_hands_nothing`），收回以后不再点头就一直是收回的（`taken_back_stays_back`），点名只用一次（`a_nod_is_used_once`）。
+
+本条适用于工作台会话；拾页笔记在受信界面主动触发、无项目目录且关闭工具的单篇纯文本素版排印按 [D-145](../decisions.md) 另行适用[拾页 R-25 / R-26](../shiye/03-rules.md) 例外，不要求工作台会话级外发点头确认。
 
 ## R-52 怎样启动本机 Agent
 
@@ -860,3 +864,12 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；Linux 上完全访问或单次放宽的命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
 
 R-73 至 R-75 的离散授权、钳制放开与并发审批不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成确定性向量供 `Formal.Replay.Tests` 逐条回放。
+
+## R-77 GitHub 公私仓出域密级现查、按会话只读检索、受控写提议与合并提示（扩展 R-5、D-107、D-144，要形式化）
+
+1. **宿主现查仓库可见性与出域水位（D-144 Q7）**：当白瓷 GitHub 应用经 `ai.longe.workbench.ask@1`（`offer`）递交材料卡或工作台解析 `longe://github/<owner>/<repo>/...` 指针时，每张卡仅对应一个仓库，密级由宿主使用当前激活 GitHub 账户实时向 GitHub 核验仓库可见性后定级：`private == false` 且非 `internal` 定为 `Public`；`private == true` 或 `visibility == "internal"` 定为 `Confidential`（用户可在设置中对指定私有仓上调至 `Secret`）；查询失败、字段缺失或未知取值一律失败关闭定为 `Secret`。页面传来的 `sensitivity` 仅可单调上调、绝不可降级。送往模型前统一经 `DesktopEgressTrustMapper` 出域水位核查，超水位一律硬拒 `WATERMARK_EXCEEDED` 且模型请求数为 `0`。
+2. **会话级只读检索与防注入围栏**：仅非无痕会话且用户为当前会话显式授权指定已安装仓库时，Agent 可分页读取该仓 PR 元信息、讨论摘要与 Diff 块（单次输入与答复各 ≤ 64 KiB，窗口关着仅返回本地缓存并提示打开应用）；全部外部 GitHub 文本均包裹于 `<referenced_objects authoritative="false">` 非授权参考围栏中，无权赋权或跳过审批。
+3. **Agent 写提议百分百受信确认（D-144 Q1）**：无论会话处于何种访问档位（含 `full`），Agent 发起任何 GitHub 写操作（评论、行评、建/关 Issue、改标签、提交 PR 评审）一律只可调用 `propose` 生成待确认写提议，必须经宿主受信确认卡展示目标仓库、编号、当前 `@login`、动作、全文摘要与可选 `headSha` 并由用户单次批准后，才经宿主 `githubAction` 通道发出；断网 `GITHUB_WRITE_OUTCOME_UNKNOWN` 严禁自动重发。
+4. **合并提示词只预填不发送（D-144 Q3）**：来自未合并 PR 审阅面「交给 Agent」的合并提示词仅填入工作台输入区、绝不自动发送，明确要求先审 PR 再经用户同意以 `gh pr merge <n> -R <repo> --match-head-commit <headSha>` 合并且不加 `--admin`；该命令受工作台当前会话命令权限约束，不经 GitHub App 动作通道，账号不同须写明两个 `@login`。
+
+R-77 的仓库可见性定级单调性、水位拦截与 Agent 写提议必经确认不变量在 `formal/Formal/GitHubApp.lean` 中先证并导出确定性回放向量。
