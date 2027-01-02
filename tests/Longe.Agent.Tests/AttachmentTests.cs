@@ -218,6 +218,30 @@ public sealed class AttachmentTests
             told[0].GetProperty("text").GetString());
     }
 
+    // D-136, S-12, S-56. A text handoff after restart never reopens the original bytes.
+    [Fact]
+    public async Task RestartCarriesAttachmentNamesAndSelectedTextButNotTheirContents()
+    {
+        await using var endpoint=new ProviderTests.Endpoint();
+        await using var t=new TestSession();
+        await t.Restart();
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id});
+        t.Call("provider",new {action="save",route="loop",profile=new {kind="openai-compatible",api=Protocols.Chat,
+            baseURL=endpoint.Base+"v1",models=new object[]{new {id="echo",contextWindow=131072}}}},true);
+        t.Route("loop/echo",[],true);
+        Attach(t,"report.txt",Attachments.Text,"only-in-the-file"u8.ToArray());
+        await Send(t,"first-message");
+        Assert.Contains("only-in-the-file",Assert.Single(endpoint.Seen).Body);
+        await t.Restart();
+        await Send(t,"next-message");
+        var sent=endpoint.Seen.Last().Body;
+        Assert.Contains("first-message",sent);
+        Assert.Contains("report.txt",sent);
+        Assert.DoesNotContain("only-in-the-file",sent);
+        Assert.Contains("next-message",sent);
+    }
+
     [Fact]
     public async Task S55_OlderPicturesBecomeNamesBeforeTheCurrentMessageIsTouched()
     {
