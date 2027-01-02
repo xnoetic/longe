@@ -9,9 +9,9 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
   const errorText=error=>({
     STALE:'这份内容刚在别处改过，请重新打开。',
     CONFLICT:'这份内容刚在别处改过，请重新打开。',
-    DISABLED:'请先在应用管理里启用思维白板。',
-    NO_APP:'请先在应用管理里打开思维白板。',
-    PROVIDER_STOPPED:'请先在应用管理里打开思维白板。',
+    DISABLED:'请先在应用管理里启用白板。',
+    NO_APP:'请先在应用管理里打开白板。',
+    PROVIDER_STOPPED:'请先在应用管理里打开白板。',
     DENIED:'当前无法在本机打包应用，请先检查本机打包设置。',
     STORAGE_PAUSED:'存储已暂停，请先检查本机存储。',
     READ_ONLY:'内容暂时无法读取，原件已保留。',
@@ -48,7 +48,7 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
         for(const target of targets) choose.append(new Option(target.name,target.id))
         choose.disabled=!targets.length
         group.append(field('目标白板',choose))
-        if(!targets.length)group.append(node('p','请先在思维白板里新建一块白板。','surfaceNote'))
+        if(!targets.length)group.append(node('p','请先在白板里新建一块白板。','surfaceNote'))
       }
       group.append(field('名称',name))
       if(preview.incognito)group.append(node('p','这是无痕会话。确认后会在'+(board?'白板':'案头')+'留下独立副本，关闭无痕会话不会清除它。','surfaceCaution'))
