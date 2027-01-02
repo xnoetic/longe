@@ -113,6 +113,7 @@ internal static class ServiceProtocol
             [(false, "noteReferences")] = "agent@1",
             [(false, "coldReviewStop")] = "agent@1",
             [(false, "attributeDeviation")] = "agent@1",
+            [(false, "liupeiJob")] = "agent@1",
             [(false, "triageColdReview")] = "agent@1",
             [(false, "memoryList")] = "agent@1",
             [(false, "memorySave")] = "agent@1",

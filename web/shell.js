@@ -2644,7 +2644,8 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // M19 #440 (R-115). Closed Host GitHub write action channel (only admitted for ai.longe.github).
         githubAction:(action,input={})=>call('githubAction',action,input),
         githubReconcile:recordId=>call('githubReconcile',recordId),
-        githubPending:()=>call('githubPending')
+        githubPending:()=>call('githubPending'),
+        githubMergeCheck:(target={})=>call('githubMergeCheck',target)
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -2686,7 +2687,7 @@ function runTrial(copy) {
         const reply = result => port.postMessage({ id:data.id,...result })
         // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending' || data.operation === 'githubMergeCheck') return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2914,6 +2915,14 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   return value
 }
 // M19 #440 (R-115). The same path for a page in this window and one in its own.
+// D-144 Q3. Looks for the local gh only because the owner just clicked; never on its own.
+function githubMergeCheck(target) {
+  if (!userActed()) throw failure('DENIED')
+  const query = new URLSearchParams()
+  for (const name of ['owner','repo','number','headSha'])
+    if (target?.[name] != null) query.set(name, String(target[name]))
+  return api('github/merge/gh-check?' + query)
+}
 async function runGitHubActionBridge(appKey, generation, leaseToken, action, input, signal) {
   if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
     throw failure('BAD_INPUT')
@@ -3640,7 +3649,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
-      if (['githubAction','githubReconcile','githubPending'].includes(operation) &&
+      if (['githubAction','githubReconcile','githubPending','githubMergeCheck'].includes(operation) &&
           !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
         return reply({ error:'DENIED', detail:message('DENIED') })
       if (operation==='githubAction') {
@@ -3663,6 +3672,11 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           const code = error.code || 'BAD_INPUT'
           reply({ error:code, detail:message(code) })
         }
+        return
+      }
+      if (operation==='githubMergeCheck') {
+        try { reply({ value:await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error:error.code || 'DENIED', detail:message(error.code || 'DENIED') }) }
         return
       }
       if (operation==='githubPending') {
@@ -3730,7 +3744,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
   return createStandardRegistry({
-    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : ''
+    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : '',
+    // Host R-116. Only the copy that came with this build may open GitHub pointers.
+    githubPublisherFingerprint: snapshot?.applications?.find(app => app.id === 'ai.longe.github' &&
+      snapshot.bundled?.some(item => item.key === app.key))?.installation?.fingerprint ?? ''
   })
 }
 function deliverReference(target,reference) {
@@ -4883,7 +4900,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
-      present, dismissAuthority, runGitHubActionBridge, changes, storage,
+      present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       copyGeneratedUi:surfaceCopies.copy,
       onUnauthorized: fn => { onUnauthorized = fn },

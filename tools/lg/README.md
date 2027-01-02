@@ -37,6 +37,7 @@
 | 生成思维白板样例 | 先预览 `./lg data seed whiteboard`，确认后加 `--write`。在全新临时目录写出 Word、Excel、PowerPoint、CSV 和网页各一份，三份应当拒收的，再加一份别处来的白板。把 `samples` 里的文件拖进思维白板：带 `shows` 的点「打开看看」能看到那句话，带 `refused` 的不收并写明原因，带 `opens` 的开出一块叫这个名字的新白板。不安装、不启动、不联网。 |
 | 生成 M17 AG-UI 1.0 合成样例 | 先预览 `./lg data seed agui`，确认后加 `--write`。在全新临时目录写出合成合同对比夹具（`contract-fixtures.json`）、白瓷 `compare`/`signup` 零回传样例（`baici-samples.json`）与多 Agent 并发归属矩阵（`subagent-matrix.json`），返回本机验证命令与接入手册路径。不安装、不启动、不发网络请求。 |
 | 生成个人远程守护合成样例 | 先预览 `./lg data seed remote-daemon`，确认后加 `--write`。在全新临时目录写出脱敏的 `host-identity-sample.json`、`remote-devices-sample.json`（含 `viewer` / `operator` / `revoked` 角色样例）与三路径配对链接格式演示 `pairing-paths-sample.json`，不含任何真实私钥、API Key 或活跃会话令牌，不启动监听也不改动当前档案。 |
+| 生成白瓷 GitHub 回环合成样例 | 先预览 `./lg data seed github`，确认后加 `--write`。在当前开发档案的 `samples/github/` 下幂等写出确定性回环假 GitHub 服务 `mock-github-server.mjs`（覆盖 RFC 8628 设备流、ETag 304、只读 GraphQL 与公私仓样例）及合成数据集 `dataset.json`，零真实凭据、零外网请求。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。仅在调试档案签名，与同一档案应用管理的打包用同一把本机打包密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

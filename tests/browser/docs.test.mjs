@@ -41,7 +41,7 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
     ['runtime','运行时和独立应用管理'],['isolation','多应用契约与隔离'],['storage','空间不足与写满后的恢复'],['developer','本机打包与应用之间的依赖'],
     ['wiring','一款应用经用户同意调用另一款'],['background','一款应用的后台程序怎样起、答复和停'],['bundled','随 Longe 带来的应用怎样装上'],
     ['windows','把视图拆到独立系统窗口'],
-    ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['skill-library','把自己的技能收进技能库'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 白话办一件事'],
+    ['workbench','审阅并提交一份文档'],['skills','为一条消息选择技能'],['skill-library','把自己的技能收进技能库'],['liupei','用六辔查一件事的两面'],['liupei-agent','用六辔 Agent 把一件活做到成'],
     ['offer-material','应用交材料给 Agent'],['note-capture','把问答与划线收进拾页笔记'],['diff-write','经差异确认由 Agent 修改笔记与书稿'],['publish','书稿试排、受信确认与发布到灯下']]) {
     await page.locator('a[data-internal]').filter({hasText:title}).first().click()
     await heading(title)

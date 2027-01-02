@@ -46,7 +46,7 @@
     {
       "id": "github",
       "issuer": "https://github.com",
-      "clientId": "unconfigured-official-longe-github-app",
+      "clientId": "Iv23liZtvDgGwAjyKjFC",
       "destination": "github-api",
       "audience": "https://api.github.com",
       "scopes": [

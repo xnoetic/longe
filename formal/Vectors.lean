@@ -51,6 +51,7 @@ import Formal.WorkbenchModulesVectors
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublishVectors
 import Formal.AgUiProtocolVectors
+import Formal.LiupeiGateVectors
 import Formal.CapabilityEconomyVectors
 import Formal.GitHubAppVectors
 
@@ -76,7 +77,7 @@ def manifest : List Formal.VectorFile :=
     Formal.WorkbenchModules.vectorFile, Formal.ManuscriptTypeset.vectorFile,
     Formal.ExternalPublish.vectorFile,
     Formal.AgUiProtocol.vectorFile,
-    Formal.CapabilityEconomy.vectorFile,
+    Formal.CapabilityEconomy.vectorFile, Formal.LiupeiGate.vectorFile,
     Formal.GitHubApp.vectorFile ]
 
 def main (args : List String) : IO Unit :=
