@@ -179,6 +179,7 @@ internal static class HostRoutes
             var data = await center.CallAsync(input);
             return Results.Json(new CallDataPayload(data.Text, data.Revision), HostJsonContext.Strict.CallDataPayload);
         });
+        MapScratchpad(app, center);
         app.MapGet("/api/export/{key}", (string key) =>
             Results.Json(new TextPayload(center.Export(key).Text), HostJsonContext.Strict.TextPayload));
         app.MapGet("/api/previous", () =>
@@ -222,6 +223,31 @@ internal static class HostRoutes
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             access.RevokeViewTickets(viewId);
             return Results.Json(center.CloseView(viewId, input?.Reason), HostJsonContext.Strict.ViewSummary);
+        });
+    }
+
+    // D-127, R-103. Host-isolated per-application temporary UI draft scratchpad.
+    // Allow JSON escaping and metadata. ApplicationCenter enforces the exact UTF-8 payload limit.
+    internal static void MapScratchpad(WebApplication app, ApplicationCenter center)
+    {
+        app.MapPost("/api/draft", async (HttpContext context, CancellationToken token) =>
+        {
+            if (context.Request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            if (context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = ApplicationCenter.ScratchpadRequestMaxBytes;
+            AppScratchpadRequest? input;
+            try
+            {
+                input = await context.Request.ReadFromJsonAsync(HostJsonContext.Strict.AppScratchpadRequest, token)
+                    .ConfigureAwait(false);
+            }
+            catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+            {
+                throw new HostError("DRAFT_TOO_LARGE", 413);
+            }
+            if (input == null) throw new HostError("BAD_INPUT", 400);
+            return Results.Json(await center.ScratchpadAsync(input).ConfigureAwait(false),
+                HostJsonContext.Strict.AppScratchpadResult);
         });
     }
 
@@ -570,6 +596,27 @@ internal static class HostRoutes
             var errCode = !ok && reply.TryGetProperty("refused", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
             var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
             return Results.Json(new CalendarResolveResult(ok, st, rem, errCode, detail), HostJsonContext.Strict.CalendarResolveResult);
+        });
+
+        // D-150 / Ledger R-10 / Calendar R-9. Host-trusted status & managed reminder sync from bundled Ledger to Calendar.
+        app.MapGet("/api/ledger/calendar/status", (HttpRequest request) =>
+        {
+            Trusted(request);
+            return Results.Json(center.LedgerCalendarStatus(), HostJsonContext.Strict.LedgerCalendarStatusView);
+        });
+
+        app.MapPost("/api/ledger/calendar/sync", async (HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            JsonElement payload;
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(request.Body, cancellationToken: token).ConfigureAwait(false);
+                payload = doc.RootElement.Clone();
+            }
+            catch (JsonException) { throw new HostError("BAD_INPUT", 400); }
+            var result = await center.SyncLedgerCalendarRemindersAsync(payload, token).ConfigureAwait(false);
+            return Results.Json(result, HostJsonContext.Strict.LedgerCalendarSyncResult);
         });
     }
 

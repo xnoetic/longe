@@ -2327,6 +2327,14 @@ export function createSettingsPage(ctx) {
     }, 500)
   }
 
+  function buildConsentChips(items, extraClass = '') {
+    const wrap = node('div', null, 'spConsentChips')
+    for (const item of items || []) {
+      wrap.append(node('span', item, 'spConsentChip mono' + (extraClass ? ' ' + extraClass : '')))
+    }
+    return wrap
+  }
+
   async function openAccountConsentModal(appKey, slotId, chooseAccount = false) {
     if (accountsBusy || ctx.isEnded()) return
     accountsBusy = true
@@ -2334,53 +2342,130 @@ export function createSettingsPage(ctx) {
     try {
       const preview = await ctx.previewAccountConsent(appKey, slotId, chooseAccount)
       const isDeviceFlow = preview.authFlow === 'github_device_code'
-      const body = []
+      const installedApps = ctx.getState?.()?.applications || []
+
+      const root = node('div', null, 'spConsentModal')
+      root.dataset.consentFlow = isDeviceFlow ? 'github_device_code' : 'oidc_pkce'
+      root.dataset.consentBorrow = preview.borrowingExistingLogin ? '1' : '0'
+
+      // 1. Unified Subject Card: requesting app + account/login context
+      const subjectCard = node('section', null, 'spConsentSubject')
+      const appRow = node('div', null, 'spConsentApp')
+      if (ctx.glyph) {
+        const matched = installedApps.find(a => a.key === appKey || a.id === preview.appId)
+        const glyphArg = matched || {
+          key: /^[0-9a-f]{2}/i.test(appKey || '') ? appKey : '00',
+          id: preview.appId,
+          name: preview.appName || '?'
+        }
+        const gEl = ctx.glyph(glyphArg)
+        gEl.classList.add('spConsentGlyph')
+        appRow.append(gEl)
+      }
+      const appMeta = node('div', null, 'spConsentAppMeta')
+      const appLine = node('div', null, 'spConsentAppLine')
+      appLine.append(
+        node('b', preview.appName, 'spConsentAppName'),
+        node('span', preview.appId, 'spConsentPkg mono')
+      )
+      appMeta.append(
+        appLine,
+        node('span', `发布者 ${preview.publisher}`, 'spConsentPub')
+      )
+      appRow.append(appMeta)
+      subjectCard.append(appRow)
+
       if (preview.borrowingExistingLogin) {
-        const banner = node('div', null, 'flagNote')
-        const copy = node('div')
-        const acctLabel = [preview.accountDisplayName, preview.accountSubject].filter(Boolean).join(' · ')
-        copy.append(
-          node('strong', '将使用已登录的账户'),
-          node('p', acctLabel
-            ? `当前已登录账户：${acctLabel}。确认后将向「${preview.appName}」开放下列限定受众与权限；访问令牌由宿主代为注入，应用无法读取主凭据。`
-            : `确认后将复用已登录的主凭据，向「${preview.appName}」开放下列限定受众与权限；访问令牌由宿主代为注入，应用无法读取主凭据。`)
-        )
-        banner.append(svgUse('info'), copy)
-        body.push(banner)
-      } else if (isDeviceFlow) {
-        body.push(node('p', chooseAccount
-          ? '确认后将生成 8 位一次性验证码。在 GitHub 登录新账户后自动切换，原账户留在本机。'
-          : '确认后将生成 8 位一次性验证码，复制到 GitHub 完成授权。登录凭据由系统安全存储保管。'))
+        const acctStrip = node('div', null, 'spConsentAccount isBorrow')
+        const borrowHead = node('div', null, 'spConsentBorrowHead')
+        const borrowLabel = node('span', null, 'spConsentBorrowLabel')
+        borrowLabel.append(svgUse('check-circle'), node('strong', '将使用已登录的账户'))
+        borrowHead.append(borrowLabel)
+        if (preview.accountDisplayName || preview.accountSubject) {
+          const chip = node('span', null, 'spConsentAcctChip')
+          if (preview.accountDisplayName) {
+            chip.append(node('span', preview.accountDisplayName, 'spConsentAcctName'))
+          }
+          if (preview.accountSubject && preview.accountSubject !== preview.accountDisplayName) {
+            chip.append(node('span', preview.accountSubject, 'spConsentAcctSub mono'))
+          }
+          borrowHead.append(chip)
+        }
+        acctStrip.append(borrowHead)
+        const borrowHintText = preview.needsBrowserConsent
+          ? (isDeviceFlow
+            ? '需生成 8 位验证码并在 GitHub 完成补充确认；访问令牌由宿主代为注入，应用无法读取主凭据。'
+            : '需在系统浏览器免密补充同意新增受众或范围；访问令牌由宿主代为注入，应用无法读取主凭据。')
+          : '访问令牌由宿主代为注入，应用无法读取主凭据。'
+        acctStrip.append(node('p', borrowHintText, 'spConsentAcctHint'))
+        subjectCard.append(acctStrip)
       } else {
-        body.push(node('p', chooseAccount
-          ? '在浏览器里选择账户。登录成功后切换，原账户留在本机。取消时保留当前账户。'
-          : '在系统浏览器里选择账户。登录凭据由系统安全存储保管。'))
+        const acctStrip = node('div', null, 'spConsentAccount isFresh')
+        acctStrip.append(
+          svgUse('shield'),
+          node('p', isDeviceFlow
+            ? (chooseAccount
+              ? '确认后将生成 8 位一次性验证码。在 GitHub 登录新账户后自动切换，原账户留在本机。'
+              : '确认后将生成 8 位一次性验证码，复制到 GitHub 完成授权；登录凭据由系统安全存储保管。')
+            : (chooseAccount
+              ? '确认后将在系统浏览器中选择账户，登录成功后切换，原账户留在本机；取消时保留当前账户。'
+              : '确认后将在系统浏览器中选择账户；登录凭据由系统安全存储保管。'), 'spConsentAcctHint')
+        )
+        subjectCard.append(acctStrip)
       }
-      const dl = node('dl', null, 'spAccountConsentDl')
-      const rowsData = [
-        ['应用', `${preview.appName}（${preview.appId}）`],
-        ['发布者', preview.publisher],
+      root.append(subjectCard)
+
+      // 2. Connection Target Facts (compact 2x2 hairline grid)
+      const facts = node('div', null, 'spConsentFacts')
+      const factItems = [
         ['身份提供方', preview.issuer],
-        ['客户端标识', preview.clientId],
-        ['槽位与目的地', `${preview.slotId} → ${preview.destination}（${preview.audience}）`],
-        [isDeviceFlow ? 'Longe 内许可' : '申请范围', buildPermChips(preview.scopes)],
-        ['允许路径', buildPermChips(preview.paths)],
-        ['允许方法', buildPermChips(preview.methods)]
+        ['受众地址', preview.audience],
+        ['槽位与目的地', `${preview.slotId} → ${preview.destination}`],
+        ['客户端标识', preview.clientId]
       ]
-      for (const [k, v] of rowsData) {
-        const dd = node('dd', typeof v === 'string' ? v : null, ['身份提供方', '客户端标识', '槽位与目的地'].includes(k) ? 'mono' : '')
-        if (typeof v !== 'string') dd.append(v)
-        dl.append(node('dt', k), dd)
+      for (const [label, value] of factItems) {
+        const cell = node('div', null, 'spConsentFact')
+        cell.append(
+          node('span', label, 'spConsentFactLabel'),
+          node('span', value, 'spConsentFactVal mono')
+        )
+        facts.append(cell)
       }
-      body.push(dl)
+      root.append(facts)
+
+      // 3. Permissions Matrix + quiet integrated footnote
+      const permsCard = node('section', null, 'spConsentPerms')
+      const permsHead = node('div', null, 'spConsentPermsHead')
+      const scopeList = preview.scopes || []
+      const pathList = preview.paths || []
+      const methodList = preview.methods || []
+      permsHead.append(
+        node('span', isDeviceFlow ? 'Longe 内开放范围' : '申请权限范围', 'spConsentPermsTitle'),
+        node('span', `${scopeList.length} 项许可 · ${pathList.length} 条路径 · ${methodList.join(' / ')}`, 'spConsentPermsStat')
+      )
+      permsCard.append(permsHead)
+
+      const permList = node('dl', null, 'spConsentPermRows')
+      const permRows = [
+        [isDeviceFlow ? 'Longe 内许可' : '申请范围', buildConsentChips(scopeList)],
+        ['允许路径', buildConsentChips(pathList)],
+        ['允许方法', buildConsentChips(methodList, 'isMethod')]
+      ]
+      for (const [k, v] of permRows) {
+        const dd = node('dd')
+        dd.append(v)
+        permList.append(node('dt', k), dd)
+      }
+      permsCard.append(permList)
+
       if (preview.scopesNotice) {
-        body.push(node('p', preview.scopesNotice, 'note'))
+        const foot = node('div', null, 'spConsentFootnote')
+        foot.append(svgUse('info'), node('p', preview.scopesNotice))
+        permsCard.append(foot)
       }
-      if (preview.borrowingExistingLogin && preview.needsBrowserConsent) {
-        body.push(node('p', isDeviceFlow
-          ? '该应用需要补充授权，确认后将生成 8 位验证码并在 GitHub 完成确认。'
-          : '该应用需要的受众或范围尚未全部同意，确认后将在系统浏览器打开免密增量同意页面。', 'note'))
-      }
+      root.append(permsCard)
+
+      const body = [root]
       const confirmText = !preview.borrowingExistingLogin
         ? (isDeviceFlow ? '获取 GitHub 验证码' : '确认并打开浏览器登录')
         : preview.needsBrowserConsent

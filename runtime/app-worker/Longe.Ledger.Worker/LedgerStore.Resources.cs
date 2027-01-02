@@ -89,6 +89,32 @@ internal sealed partial class LedgerStore
             ov.AppendLine();
             foreach (var a in accts.Values)
                 ov.AppendLine($"- {a.Name}（{a.Type}）：¥{LedgerFiles.FmtYuan(a.Balance)}｜计入总资产={(a.InNet ? "是" : "否")}｜计入预算={(a.InBudget ? "是" : "否")}｜余额提醒线=¥{LedgerFiles.FmtYuan(a.AlertFloor)}");
+            if (root.TryGetProperty("subscriptions", out var subsEl) && subsEl.ValueKind == JsonValueKind.Array)
+            {
+                var activeSubs = new List<(string Name, string Cycle, string Orig, long Cny, string Anchor)>();
+                foreach (var s in subsEl.EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.Object) continue;
+                    if (s.TryGetProperty("status", out var stEl) && stEl.ValueEquals("cancelled")) continue;
+                    var sname = s.TryGetProperty("name", out var sn) ? sn.GetString() ?? "" : "";
+                    var cy = s.TryGetProperty("cycle", out var cyEl) ? cyEl.GetString() ?? "monthly" : "monthly";
+                    var cyLbl = cy switch { "weekly" => "每周", "quarterly" => "每季", "yearly" => "每年", _ => "每月" };
+                    var cur = s.TryGetProperty("currency", out var curEl) ? curEl.GetString() ?? "CNY" : "CNY";
+                    var pc = s.TryGetProperty("priceCents", out var pcEl) && pcEl.TryGetInt64(out var pcv) ? pcv : 0L;
+                    var rb = s.TryGetProperty("rateBp", out var rbEl) && rbEl.TryGetInt64(out var rbv) ? rbv : 72500L;
+                    var cny = cur == "USD" ? (long)Math.Round(pc * (rb / 10000m), MidpointRounding.AwayFromZero) : pc;
+                    var orig = cur == "USD" ? "$" + LedgerFiles.FmtYuan(pc) : "¥" + LedgerFiles.FmtYuan(pc);
+                    var anchor = s.TryGetProperty("anchorDate", out var adEl) ? adEl.GetString() ?? "" : "";
+                    activeSubs.Add((sname, cyLbl, orig, cny, anchor));
+                }
+                if (activeSubs.Count > 0)
+                {
+                    ov.AppendLine();
+                    ov.AppendLine($"生效周期订阅：{activeSubs.Count} 项");
+                    foreach (var sub in activeSubs)
+                        ov.AppendLine($"- {sub.Name}（{sub.Cycle}）：{sub.Orig}（约 ¥{LedgerFiles.FmtYuan(sub.Cny)}）｜锚定日 {sub.Anchor}");
+                }
+            }
             items.Add(MakeItem("overview", "账户总览与净资产", ov.ToString().TrimEnd()));
 
             // 2. budgets

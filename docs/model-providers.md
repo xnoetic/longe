@@ -1,6 +1,6 @@
 # 模型提供方
 
-[默认 Agent](agent.md) · [工作台规则 R-8 至 R-10](../semantics/workbench/03-rules.md) · [裁定 D-30、D-35](../semantics/decisions.md)
+[默认 Agent](agent.md) · [受管 Harness 模型兼容网关](managed-harnesses.md) · [工作台规则 R-8 至 R-10](../semantics/workbench/03-rules.md) · [裁定 D-30、D-35](../semantics/decisions.md)
 
 工作台的模型配置、选择和使用按 D-30 复用 [longe-legacy 7d9f6a6](https://github.com/xnoetic/longe-legacy/tree/7d9f6a6c78c72ac2d0db4843995c2861809e18a4) 的多提供方设计，并对照 [DSH bb6cdc3](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87)。
 

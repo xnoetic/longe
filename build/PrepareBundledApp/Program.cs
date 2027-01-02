@@ -109,13 +109,13 @@ async Task WhiteboardAsync()
         [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
-// D-143. Bundled desktop Ledger (账本) app with its background worker & private directory.
+// D-143, D-150. Bundled desktop Ledger (账本) app with its background worker & private directory.
 async Task LedgerAsync()
 {
     const string file = "apps/ledger-catalog.json", archive = "apps/ledger-program.zip";
     const string project = "runtime/app-worker/Longe.Ledger.Worker/Longe.Ledger.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Ledger.Worker.dll"];
-    await WorkerBundledAsync("ledger","apps/ledger",["ledger.css","model.js","store.js","gauge.js","ledger.js"],
+    await WorkerBundledAsync("ledger","apps/ledger",["ledger.css","model.js","store.js","gauge.js","subscriptions.js","ledger.js"],
         file,archive,"apps/retired-ledger-identities.json",project,wanted);
 }
 

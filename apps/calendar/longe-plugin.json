@@ -31,7 +31,8 @@
         { "name": "resolveReminder", "effect": "write", "input": ["id", "action"], "output": ["status", "reminder", "refused", "detail"] },
         { "name": "listUpcoming", "effect": "read", "input": ["fromDate", "days"], "output": ["date", "dueTodayCount", "pendingCount", "hasTodayJournal", "todayMomentCount", "dueToday", "upcoming", "pending"] },
         { "name": "searchJournal", "effect": "read", "input": ["query", "fromDate", "toDate", "limit", "maxSensitivity"], "output": ["hits", "skippedSecret"] },
-        { "name": "recordMemoryLink", "effect": "write", "input": ["date", "memoryId", "excerpt", "category", "momentId"], "output": ["status", "revision", "refused", "detail"] }
+        { "name": "recordMemoryLink", "effect": "write", "input": ["date", "memoryId", "excerpt", "category", "momentId"], "output": ["status", "revision", "refused", "detail"] },
+        { "name": "syncManagedReminders", "effect": "write", "input": ["items"], "output": ["status", "synced", "removed", "revision", "refused", "detail"] }
       ]
     }
   ],

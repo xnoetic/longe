@@ -132,7 +132,10 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   const app = page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
   await app.getByText('已打开',{exact:true}).waitFor()
   const editor = app.locator('textarea'), draft = '未保存的独立草稿'
+  // D-127. Wait for the actual write before measuring help's independent requests.
+  const draftWritten = page.waitForResponse(r => r.url().endsWith('/api/draft') && r.request().postDataJSON().payload?.includes(draft))
   await editor.fill(draft)
+  assert.ok((await draftWritten).ok())
   // Leaving the app frame refreshes Host state. As on desktop, focus the visible
   // launch button first, then require zero requests from opening help until return.
   await page.locator('#toggleNav').press('Enter')

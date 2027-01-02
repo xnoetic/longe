@@ -114,5 +114,21 @@ function serializeForDisk(ledger) {
     budgetCap: ledger.budgetCap,
     catBudgets: ledger.catBudgets,
     goal: ledger.goal,
+    ...(Array.isArray(ledger.subscriptions) && ledger.subscriptions.length ? {
+      subscriptions: ledger.subscriptions.map(s => {
+        const row = {
+          id: s.id, name: s.name, plan: s.plan || '', currency: s.currency,
+          priceCents: s.priceCents, rateBp: s.rateBp || 72500,
+          cycle: s.cycle, anchorDate: s.anchorDate, accountId: s.accountId,
+          isTrial: !!s.isTrial, syncToCalendar: s.syncToCalendar !== false,
+          remindOffsets: Array.isArray(s.remindOffsets) ? s.remindOffsets : [3, 0],
+          remindTime: s.remindTime || '09:30', status: s.status || 'active',
+        }
+        if (s.cancelledAt) row.cancelledAt = s.cancelledAt
+        if (s.serviceEndMemo) row.serviceEndMemo = s.serviceEndMemo
+        if (s.lastBookedCycle) row.lastBookedCycle = s.lastBookedCycle
+        return row
+      }),
+    } : {}),
   }))
 }

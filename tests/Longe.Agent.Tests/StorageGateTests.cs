@@ -34,6 +34,29 @@ public sealed class StorageGateTests
     private static Func<Turn,Completion> Say(string text)=>_=>new(text,[],new(1,1));
     private static string Code(Action act)=>Assert.Throws<DeskError>(act).Code;
 
+    // D-127 / A-191, A-192. One receipt covers the first input, without changing the normal draft gate.
+    [Fact]
+    public async Task A192_CloseBlankComposerPersistsOnlyItsOwnInitialDraft()
+    {
+        var gate=new Gate();
+        await using var t=new TestSession(storage:gate);
+        var session=Wire.Id();
+        var receipt=t.Call("create",new {session,initialDraft="关闭前的最后一句"});
+        var saved=t.Call("snapshot",new {session});
+        Assert.Equal("关闭前的最后一句",saved.GetProperty("draft").GetString());
+        Assert.Equal(saved.GetProperty("draftVersion").GetInt64(),receipt.GetProperty("draftVersion").GetInt64());
+        Assert.Equal("DRAFT_CHANGED",Code(()=>t.Call("create",new {session,initialDraft="覆盖已有会话"})));
+        Assert.Equal("关闭前的最后一句",t.Call("snapshot",new {session}).GetProperty("draft").GetString());
+        var fresh=Wire.Id();
+        Assert.Equal("BAD_INPUT",Code(()=>t.Call("create",new {session=fresh,incognito=true,initialDraft="无痕"})));
+        Assert.Equal("BAD_INPUT",Code(()=>t.Call("create",new {session=fresh,initialDraft=new string('字',32001)})));
+        gate.Paused=true;
+        Assert.Equal("STORAGE_PAUSED",Code(()=>t.Call("create",new {session=fresh,initialDraft="暂停"})));
+        gate.Paused=false;
+        t.Call("create",new {session=fresh,initialDraft="现在可以保存"});
+        Assert.Equal("现在可以保存",t.Call("snapshot",new {session=fresh}).GetProperty("draft").GetString());
+    }
+
     [Fact]
     public async Task A60_PausedRefusesNewWorkAndKeepsReadingReplayingAndStopping()
     {
