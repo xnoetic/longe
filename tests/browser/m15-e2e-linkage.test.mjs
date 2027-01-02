@@ -373,8 +373,8 @@ test('M15 #341 / Round 1 continuous 甲乙丙丁 full-chain E2E (read, ask, capt
   }
 
   async function openAppByKey(key, ariaLabel) {
-    if (await page.locator('#openApps').isVisible().catch(() => false)) {
-      await page.locator('#openApps').click()
+    if (await page.locator('#barBrand').isVisible().catch(() => false)) {
+      await page.locator('#barBrand').click()
     }
     await page.locator('#list').waitFor()
     await page.locator(`#list article[data-key="${key}"]`).getByRole('button', { name: '打开', exact: true }).click()
