@@ -2,6 +2,7 @@
 // Write allow-list plus explicit read/write deny paths for host credentials,
 // vault-v1, owner.key, cli-admin.key, and systemd CREDENTIALS_DIRECTORY.
 // Apply in the child immediately before exec, never in the host or supervisor.
+#include <dirent.h>
 #include <limits.h>
 #include <stdlib.h>
 
@@ -132,7 +133,7 @@ static int add_landlock_rule(int rules, const char *path, const char *identity, 
     if (fd < 0) return 0;
     rule.allowed_access = rights;
     rule.parent_fd = fd;
-    int ok = fstat(fd, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : (S_ISCHR(st.st_mode) || S_ISREG(st.st_mode))) &&
+    int ok = fstat(fd, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) &&
              (identity == NULL || *identity == '\0' || matches_identity(&st, identity)) &&
              syscall(__NR_landlock_add_rule, rules, 1 /* PATH_BENEATH */, &rule, 0) == 0;
     close(fd);
@@ -150,6 +151,58 @@ static int path_contains_any_deny(const char *candidate, char canon[][PATH_MAX],
     return 0;
 }
 
+#define LL_READ_FILE (1ULL << 2)
+#define MAX_READ_WALK_DEPTH 64
+
+static int is_denied_exact(const char *candidate, char canon[][PATH_MAX], size_t deny_count)
+{
+    for (size_t i = 0; i < deny_count; i++)
+        if (strcmp(canon[i], candidate) == 0) return 1;
+    return 0;
+}
+
+// Landlock only has allow rules, so "read everything except these paths" is built as a
+// complement: a subtree that holds no denied path is granted whole, a directory that holds
+// one is opened and its children are granted one by one, and the denied path itself gets
+// nothing. Symbolic links are skipped because Landlock checks the real target.
+// An entry that appears later next to a denied path stays unreadable, which fails closed.
+// Only READ_FILE is handled: a grant on a listed parent would also cover the denied folder,
+// so file names inside it can be listed while their contents cannot be read.
+static int grant_reads_except(int rules, const char *dir, char canon[][PATH_MAX],
+                              size_t deny_count, int depth)
+{
+    if (depth > MAX_READ_WALK_DEPTH) return 0;
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    // A directory this user cannot list hides no more than the OS already hides.
+    if (fd < 0) return errno == EACCES || errno == EPERM || errno == ENOENT || errno == ENOTDIR;
+    DIR *stream = fdopendir(fd);
+    if (stream == NULL) {
+        close(fd);
+        return 0;
+    }
+    int ok = 1;
+    struct dirent *entry;
+    while (ok && (entry = readdir(stream)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        char child[PATH_MAX];
+        int n = snprintf(child, sizeof(child), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, entry->d_name);
+        if (n <= 0 || (size_t)n >= sizeof(child)) continue;
+        if (is_denied_exact(child, canon, deny_count)) continue;
+        struct stat st;
+        if (lstat(child, &st) != 0 || S_ISLNK(st.st_mode)) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (path_contains_any_deny(child, canon, deny_count))
+                ok = grant_reads_except(rules, child, canon, deny_count, depth + 1);
+            else
+                (void)add_landlock_rule(rules, child, NULL, LL_READ_FILE, 1);
+        } else {
+            (void)add_landlock_rule(rules, child, NULL, LL_READ_FILE, 0);
+        }
+    }
+    closedir(stream);
+    return ok;
+}
+
 static int restrict_sandbox(
     const char *project,
     const char *identity,
@@ -159,7 +212,11 @@ static int restrict_sandbox(
 {
     if (deny_count > MAX_DENY_READS) return 0;
     int has_project = project != NULL && *project != '\0';
-    if (!has_project && deny_count == 0) return 1;
+    // Full access and a per-command relaxation are outside the read-deny promise (workbench R-76).
+    // An allow-only ruleset there would break ordinary work: files created next to a denied path
+    // would be unreadable and moves between directories would fail. Seatbelt can subtract paths,
+    // so macOS still hides them as an extra layer.
+    if (!has_project) return 1;
 
     long abi = syscall(__NR_landlock_create_ruleset, NULL, 0, 1 /* VERSION */);
     if (abi < 3) return 0;
@@ -167,13 +224,11 @@ static int restrict_sandbox(
     const uint64_t file_writes = (1ULL << 1) /* WRITE_FILE */ | (1ULL << 14) /* TRUNCATE */ |
                                  (abi >= 5 ? (1ULL << 15) /* IOCTL_DEV */ : 0);
     const uint64_t writes = file_writes | ((1ULL << 14) - (1ULL << 4));
-    const uint64_t reads = (1ULL << 2) /* READ_FILE */ | (1ULL << 3) /* READ_DIR */;
-
-    uint64_t handled = (has_project ? writes : 0) | (deny_count > 0 ? reads : 0);
+    uint64_t handled = writes | (deny_count > 0 ? LL_READ_FILE : 0);
     int rules = (int)syscall(__NR_landlock_create_ruleset, &handled, sizeof(handled), 0);
     if (rules < 0) return 0;
 
-    char canon[MAX_DENY_READS][PATH_MAX];
+    static char canon[MAX_DENY_READS][PATH_MAX];
     for (size_t i = 0; i < deny_count; i++) {
         if (!canonicalize_deny_path(deny_reads[i], canon[i])) {
             close(rules);
@@ -181,32 +236,14 @@ static int restrict_sandbox(
         }
     }
 
-    int ok = 1;
-    if (has_project) {
-        uint64_t proj_rights = writes | (deny_count > 0 && !path_contains_any_deny(project, canon, deny_count) ? reads : 0);
-        ok = ok && add_landlock_rule(rules, project, identity, proj_rights, 1);
-        if (strcmp(project, tmp) != 0) {
-            uint64_t tmp_rights = writes | (deny_count > 0 && !path_contains_any_deny(tmp, canon, deny_count) ? reads : 0);
-            ok = ok && add_landlock_rule(rules, tmp, NULL, tmp_rights, 1);
-        }
-        ok = ok && add_landlock_rule(rules, "/dev/null", NULL, file_writes | (deny_count > 0 ? (1ULL << 2) : 0), 0);
-    }
-
-    if (deny_count > 0) {
-        static const char *const sys_read_dirs[] = {
-            "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/proc", "/dev", "/sys"
-        };
-        for (size_t i = 0; i < sizeof(sys_read_dirs) / sizeof(sys_read_dirs[0]); i++) {
-            struct stat st;
-            if (lstat(sys_read_dirs[i], &st) == 0 && S_ISDIR(st.st_mode) &&
-                !path_contains_any_deny(sys_read_dirs[i], canon, deny_count)) {
-                (void)add_landlock_rule(rules, sys_read_dirs[i], NULL, reads, 1);
-            }
-        }
-        if (!has_project && !path_contains_any_deny(tmp, canon, deny_count)) {
-            (void)add_landlock_rule(rules, tmp, NULL, reads, 1);
-        }
-    }
+    // A project or temporary folder that holds a denied path gets writes here and its
+    // readable part from the walk below.
+    int ok = add_landlock_rule(rules, project, identity, writes, 1);
+    if (strcmp(project, tmp) != 0)
+        ok = ok && add_landlock_rule(rules, tmp, NULL, writes, 1);
+    ok = ok && add_landlock_rule(rules, "/dev/null", NULL, file_writes, 0);
+    if (deny_count > 0)
+        ok = ok && grant_reads_except(rules, "/", canon, deny_count, 0);
 
     ok = ok && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
          syscall(__NR_landlock_restrict_self, rules, 0) == 0;
