@@ -1,0 +1,115 @@
+{
+  "packageId": "ai.longe.github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "kind": "bundle",
+  "entry": "index.html",
+  "contract": ">=1.0.0 <2.0.0",
+  "capabilities": [],
+  "network": [
+    {
+      "id": "github-api",
+      "origin": "https://api.github.com",
+      "paths": [
+        "/repos/",
+        "/search/",
+        "/users/",
+        "/user/installations",
+        "/graphql"
+      ],
+      "methods": ["GET", "POST"],
+      "queries": [
+        {
+          "id": "inbox-review-requested",
+          "document": "query InboxReviewRequested($q: String!, $first: Int!) { search(query: $q, type: ISSUE, first: $first) { nodes { ... on PullRequest { number title state url updatedAt headRefOid headRefName baseRefName merged author { login } repository { nameWithOwner isPrivate visibility } labels(first: 10) { nodes { name } } } } } }"
+        },
+        {
+          "id": "inbox-authored",
+          "document": "query InboxAuthored($q: String!, $first: Int!) { search(query: $q, type: ISSUE, first: $first) { nodes { ... on PullRequest { number title state url updatedAt headRefOid headRefName baseRefName merged author { login } repository { nameWithOwner isPrivate visibility } labels(first: 10) { nodes { name } } } ... on Issue { number title state url updatedAt author { login } repository { nameWithOwner isPrivate visibility } labels(first: 10) { nodes { name } } } } } }"
+        },
+        {
+          "id": "inbox-mentioned",
+          "document": "query InboxMentioned($q: String!, $first: Int!) { search(query: $q, type: ISSUE, first: $first) { nodes { ... on PullRequest { number title state url updatedAt headRefOid author { login } repository { nameWithOwner isPrivate visibility } labels(first: 10) { nodes { name } } } ... on Issue { number title state url updatedAt author { login } repository { nameWithOwner isPrivate visibility } labels(first: 10) { nodes { name } } } } } }"
+        },
+        {
+          "id": "pr-summary",
+          "document": "query PrSummary($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { nameWithOwner isPrivate visibility pullRequest(number: $number) { number title body bodyHTML state merged headRefOid headRefName baseRefName updatedAt author { login } labels(first: 20) { nodes { name } } comments(first: 50) { nodes { id body bodyHTML createdAt author { login } } } } } }"
+        },
+        {
+          "id": "activity-overview",
+          "document": "query ActivityOverview($from: DateTime!, $to: DateTime!) { viewer { login contributionsCollection(from: $from, to: $to) { commitContributionsByRepository(maxRepositories: 30) { repository { nameWithOwner isPrivate visibility } contributions(first: 30) { nodes { occurredAt commitCount } } } pullRequestContributions(first: 30) { nodes { occurredAt pullRequest { number title state repository { nameWithOwner isPrivate visibility } } } } issueContributions(first: 30) { nodes { occurredAt issue { number title state repository { nameWithOwner isPrivate visibility } } } } pullRequestReviewContributions(first: 30) { nodes { occurredAt pullRequest { number title state repository { nameWithOwner isPrivate visibility } } } } } } }"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "id": "github",
+      "issuer": "https://github.com",
+      "clientId": "unconfigured-official-longe-github-app",
+      "destination": "github-api",
+      "audience": "https://api.github.com",
+      "scopes": [
+        "profile",
+        "metadata:read",
+        "pull_requests:read",
+        "pull_requests:write",
+        "issues:read",
+        "issues:write",
+        "contents:read",
+        "checks:read",
+        "statuses:read"
+      ],
+      "paths": [
+        "/repos/",
+        "/search/",
+        "/users/",
+        "/user/installations",
+        "/graphql"
+      ],
+      "methods": ["GET", "POST"]
+    }
+  ],
+  "provides": [
+    {
+      "interface": "ai.longe.github.activity@1",
+      "operations": [
+        { "name": "status", "effect": "read", "input": ["partitionId"], "output": ["available", "accountCount", "accounts", "fetchedAt", "authorizedReposOnlyNotice", "refused", "detail"] },
+        { "name": "queryDailyActivity", "effect": "read", "input": ["partitionId", "fromDate", "toDate"], "output": ["fetchedAt", "days", "refused", "detail"] }
+      ]
+    },
+    {
+      "interface": "ai.longe.github.pr@1",
+      "operations": [
+        { "name": "getCachedPr", "effect": "read", "input": ["partitionId", "owner", "repo", "kind", "number"], "output": ["found", "item", "refused", "detail"] },
+        { "name": "listCachedItems", "effect": "read", "input": ["partitionId"], "output": ["fetchedAt", "items", "refused", "detail"] }
+      ]
+    }
+  ],
+  "consumes": [
+    {
+      "interface": "ai.longe.workbench.ask@1",
+      "scope": ["offer"],
+      "providers": "one"
+    }
+  ],
+  "worker": {
+    "entry": "Longe.GitHub.Worker.dll",
+    "operations": [
+      { "name": "state", "effect": "read", "input": ["partitionId"], "output": ["partitionId", "draftCount", "cachedDetailCount", "inboxFetchedAt", "activityFetchedAt", "prefs", "refused", "detail"] },
+      { "name": "saveInbox", "effect": "write", "input": ["partitionId", "fetchedAt", "accountLogin", "etag", "items"], "output": ["ok", "count", "fetchedAt", "refused", "detail"] },
+      { "name": "getInbox", "effect": "read", "input": ["partitionId"], "output": ["fetchedAt", "accountLogin", "etag", "items", "refused", "detail"] },
+      { "name": "savePrCache", "effect": "write", "input": ["partitionId", "owner", "repo", "kind", "number", "visibility", "title", "state", "author", "authorId", "headSha", "baseRef", "headRef", "merged", "etag", "fetchedAt", "labels", "bodyMarkdown", "comments", "diffSummary"], "output": ["ok", "bodyPersisted", "visibility", "refused", "detail"] },
+      { "name": "getPrCache", "effect": "read", "input": ["partitionId", "owner", "repo", "kind", "number"], "output": ["found", "item", "refused", "detail"] },
+      { "name": "purgeRepoCache", "effect": "write", "input": ["partitionId", "owner", "repo"], "output": ["ok", "removed", "refused", "detail"] },
+      { "name": "saveActivitySnapshot", "effect": "write", "input": ["partitionId", "fetchedAt", "accountLogin", "days"], "output": ["ok", "fetchedAt", "dayCount", "refused", "detail"] },
+      { "name": "getActivitySnapshot", "effect": "read", "input": ["partitionId"], "output": ["fetchedAt", "accountLogin", "days", "refused", "detail"] },
+      { "name": "saveDraft", "effect": "write", "input": ["partitionId", "targetKey", "kind", "body"], "output": ["ok", "deleted", "updatedAt", "refused", "detail"] },
+      { "name": "getDraft", "effect": "read", "input": ["partitionId", "targetKey"], "output": ["found", "draft", "refused", "detail"] },
+      { "name": "deleteDraft", "effect": "write", "input": ["partitionId", "targetKey"], "output": ["ok", "refused", "detail"] },
+      { "name": "countDrafts", "effect": "read", "input": ["partitionId"], "output": ["count", "refused", "detail"] },
+      { "name": "getUiPrefs", "effect": "read", "input": ["partitionId"], "output": ["prefs", "refused", "detail"] },
+      { "name": "saveUiPrefs", "effect": "write", "input": ["partitionId", "mergeHintDismissed", "activeTab"], "output": ["ok", "prefs", "refused", "detail"] }
+    ]
+  }
+}

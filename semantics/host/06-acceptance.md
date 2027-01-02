@@ -443,3 +443,17 @@
 | A-201 | S-115，R-108、工作台 R-76 | 屏蔽 `DISPLAY`/`WAYLAND_DISPLAY`/`DBUS_SESSION_BUS_ADDRESS` 且无 `zenity`/`secret-tool` 的无头环境完成信封金库初始化、`stdin` 录密钥、`longe project add`、开守护、配对与重启恢复；反例：沙箱内项目命令读主密钥、`vault-v1/`、`owner.key`、`$CREDENTIALS_DIRECTORY` 及运行 `longe daemon pair/enable` 全部失败；非交互执行高危动词被拒。 |
 | A-202 | S-116，R-105、R-109 | 路径 A 客户端桥直连自签 `127.0.0.1:<port>` 零自签警告；应用页/Agent/`lg` 调桥接或传未配对地址、`/api/*` 均被拒且远端收到请求数为 `0`。防掉包反例：旋转远程主机身份密钥后，客户端与 `longe connect` 立即阻断报 `HOST_IDENTITY_MISMATCH`，零 `auth/verify` 设备签名与零业务请求发出；`public` 模式下公信证书续期换钥不误报。 |
 | A-203 | S-116，R-105、R-109 | 路径 B 浏览器以 `extractable: false` WebCrypto 密钥完成 `#pair=` 配对并立即清除地址栏片段；路径 C 浏览器接受自签警告后配对并默认 `maxMode=ask`，WebSocket 不通自动换用 `/remote/v1/events` HTTPS 事件流；反例：从未公布源接入、票据模式不符或 `--browser-untrusted off` 时一律拒绝；只读接口 `ping`/`host`/`projects`/`query` 前后日志行数、回执数与模型调用数增量均为 `0`。 |
+
+## 设备流账户、只读 GraphQL 与 GitHub 动作通道验收（M19，#433、#435）
+
+依据 [D-144](../decisions.md) 与[规则](03-rules.md#设备流账户只读-graphql动作通道与分区擦除m19433435) R-112 至 R-116。
+
+| 样例 | 场景与规则 | 期望 |
+| --- | --- | --- |
+| A-208 | S-119，R-83、R-112 | 非内置 OIDC 提供方在发现文档里指向其他域名仍 100% 拒 `ACCOUNT_DISCOVERY_INVALID`；非官方应用包或发布者指纹不符包声明 `https://github.com` 准入拒 `ACCOUNT_PROVIDER_APP_FORBIDDEN`；回环假服务返回钓鱼 `verification_uri`（非 `github.com/login/device`）立即拒收且零浏览器拉起；`device_code` 在前端响应、快照、日志与导出包中出现数为 `0`。 |
+| A-209 | S-119，R-112 | RFC 8628 设备流覆盖正常输码、`authorization_pending`、`slow_down` 单调加时、`access_denied`、`expired_token`、`unverified_user_email` 与用户中途取消：未完成授权或 `/user` 缺数字 `id` 时安全存储零写入；同一用户改 `@login` 后凭不可变数字 `id` 保持原账户不串号。 |
+| A-210 | S-120，R-84、R-86、R-113 | 双槽位与账户切换并发触发刷新时仅发出 1 次无 `client_secret` 刷新请求且不互相踢掉 `ghu_`；在途旧令牌收 `401` 重试 1 次成功；HTTP `200` `bad_refresh_token` 自动清主凭据与内存 `ghu_` 回退 `ACCOUNT_SIGNIN_REQUIRED`；纯断网、5xx、刷新响应丢失与 `incorrect_client_credentials` 均保留主凭据；钥匙串写失败明确提示重启需重登；退登清空本机凭据并诚实返 `RemoteRevoked: false` 与网页撤权入口。 |
+| A-211 | S-121，R-79、R-80、R-114 | 清单 GraphQL 含 `mutation`、`subscription`、带注释/片段/别名变形或多操作准入一律拒收；运行期自带查询文本、未登记 `queryId` 或向 `/graphql` 直接 `POST` 正文零出站。`window.Longe.request` 传 `headers`、`POST` 带 `ifNoneMatch` 或 `ifNoneMatch` 含 CR/LF/非法字符一律拒 `BAD_INPUT` 且零出站；合法 `GET`+`ifNoneMatch` 命中无 `Content-Type` 零字节 `304` 正常交付并可读 `link` 与 `x-ratelimit-*`（`set-cookie` 被剥除）；`304` 响应头夹带令牌回显仍拒 `ACCOUNT_TOKEN_ECHO_REFUSED`。 |
+| A-212 | S-122，R-95 至 R-97、R-115 | 页面经 `window.Longe.request` 发任意写请求、调动作表外动作或传自拟路径零出站；轻量评论绑定当前 `@login` 成功发送；伪报「这是我的 Issue」去关他人 Issue 或 PR、提交任何 `submitReview`、以及 Agent 发起任何写提议均须宿主受信确认框；确认框打开期间改正文、切账户或远端 `headSha` 变更即作废零出站；非当前激活账户发写请求数为 `0`。 |
+| A-213 | S-122，R-115 | 写请求发出后注入断网/超时/5xx/宿主重启：进入 `GITHUB_WRITE_OUTCOME_UNKNOWN`，自动重发数为 `0`，草稿完整保留；恢复后只读查询命中则自动收尾清草稿；迟到写入（先查不到后出现）时界面仅提示「没有查到，可能仍会出现」，绝不宣称未发出。 |
+| A-214 | S-123，R-42、R-85、R-87、R-116 | 退出账号 A（含窗口已关闭与擦除中途强杀宿主重启）后，账号 A 分区在擦完前读一律拒 `GITHUB_CACHE_ERASING`，擦完后私有仓缓存彻底不可读且不影响账号 B；私有/`internal`/未知可见性仓库正文与 Diff 磁盘出现数为 `0`；冒名签名包尝试声明或解析 `longe://github/owner/repo/pull/1` 恒坍缩为不可区分 `(MISSING)`。 |

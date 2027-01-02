@@ -101,7 +101,7 @@ export function inspectorReader(snapshot) {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -991,15 +991,18 @@ export async function startDetachedWindow({
       if (operation === 'network') {
         const destination = data.text
         const opts = data.revision ?? {}
-        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account'])
+        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account', 'ifNoneMatch', 'queryId', 'variables'])
         if (typeof destination !== 'string' || !destination || !opts || typeof opts !== 'object' || Array.isArray(opts) ||
             Object.keys(opts).some(k => !allowedKeys.has(k)))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
-        const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+        const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
         if (typeof path !== 'string' || !path || typeof method !== 'string' ||
             (body !== null && typeof body !== 'string') ||
             (contentType !== null && typeof contentType !== 'string') ||
             (account !== null && (typeof account !== 'string' || !account)) ||
+            (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+            (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+            (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
             (query !== null && (typeof query !== 'object' || Array.isArray(query))))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
         const reqBody = { key: view.appKey, generation: view.generation, token: payload.token, destination, path, method }
@@ -1007,6 +1010,9 @@ export async function startDetachedWindow({
         if (body !== null) reqBody.body = body
         if (contentType !== null) reqBody.contentType = contentType
         if (account !== null) reqBody.account = account
+        if (ifNoneMatch !== null) reqBody.ifNoneMatch = ifNoneMatch
+        if (queryId !== null) reqBody.queryId = queryId
+        if (variables !== null) reqBody.variables = variables
         const timer = AbortSignal.timeout(35000)
         const combined = AbortSignal.any([networkAbort.signal, timer])
         try {
@@ -1059,6 +1065,52 @@ export async function startDetachedWindow({
           if (phase !== 'active') return
           if (error.code === 'DENIED') verifyLiveGeneration()
           reply({ error: error.code || 'UNAVAILABLE' })
+        }
+        return
+      }
+      if (['githubAction', 'githubReconcile', 'githubPending', 'githubMergeCheck'].includes(operation)) {
+        // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+        let owner = null
+        try {
+          const state = await api('state')
+          owner = state.bundled?.some(item => item.key === view.appKey) && state.applications.find(a => a.key === view.appKey)
+        } catch {}
+        if (phase !== 'active') return
+        if (owner?.id !== 'ai.longe.github') return reply({ error: 'DENIED', detail: message('DENIED') })
+      }
+      if (operation === 'githubAction') {
+        try {
+          const value = await runGitHubActionBridge(view.appKey, view.generation, payload.token, data.text, data.revision, networkAbort.signal)
+          if (phase === 'active') reply({ value })
+        } catch (error) {
+          if (phase !== 'active') return
+          const code = error.code || 'BAD_INPUT'
+          reply({ error: code, detail: error.detail || message(code), info: error.info })
+        }
+        return
+      }
+      if (operation === 'githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('github/action/reconcile', { recordId })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'BAD_INPUT', detail: message(error.code || 'BAD_INPUT') })
+        }
+        return
+      }
+      if (operation === 'githubMergeCheck') {
+        try { reply({ value: await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') }) }
+        return
+      }
+      if (operation === 'githubPending') {
+        try {
+          const val = await api('github/action/pending')
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') })
         }
         return
       }
