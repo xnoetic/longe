@@ -28,7 +28,7 @@
 | F-22 | 验收通过 | M15、#339 第 2 部分：书稿按文件代发试排（不放宽工作进程 R-39/R-41 禁联网）、私有目录普通文件/防越界/防软硬链接/SHA-256 摘要校验与发完即删门禁，以及绑定 `(书稿, 目的地, 账户)` 且不等于发布同意的每份书稿一次试排同意；已通过 `ManuscriptTypeset.lean`（25 条定理零 `sorry`、公理审计与 328 条 C# 向量全量回放）、`ShiyeTypesetTests`（含目录外/软链接/硬链接/摘要不符零请求发出与发完即删校验）与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收）。 |
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
 | F-28 | 已实现 | #421　保存、重开、修改和移除独立界面。已覆盖修订冲突和指定白板交付，未接入安装流程。 |
-| F-29 | 已实现 | M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、334 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。 |
+| F-29 | 已实现 | M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、333 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。 |
 
 ## 场景
 

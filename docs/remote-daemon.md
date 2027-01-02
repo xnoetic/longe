@@ -449,7 +449,7 @@ longe host remove DevPC                         # 移除本地保存的远程主
 ### 实施落地记录（2027-01-02）
 
 八批任务（`#423` 至 `#430`）已在堆叠分支链路实现完毕，macOS arm64 本机专项实测覆盖：
-- Lean 4 `RemoteDaemon.lean` 19 条定理（0 `sorry`、公理审计全通）与 334 条回放向量在 `Longe.Core` 100% 对拍；
+- Lean 4 `RemoteDaemon.lean` 19 条定理（0 `sorry`、公理审计全通）与 333 条回放向量在 `Longe.Core` 100% 对拍；
 - 双端口物理隔离、256-bit P-256 配对与挑战重连、远程工作台派发与 WSS/HTTPS NDJSON 三游标续流、回合钳制与绑定摘要双设备并发审批、无桌面信封密库与 Seatbelt 沙箱双模式拒读、路径 A 直连桥与 `HOST_IDENTITY_MISMATCH` 防掉包、真实 Google Chrome 零安装浏览器工作台（`extractable: false` IndexedDB 密钥、HTTP/2 `wss://`、零存储令牌、日夜双主题与桌面/窄屏响应）以及 `RemoteDaemonEndToEndTests` 全部六项零容忍计数 `= 0`。
 - **尚未验证范围**：完整 28 分钟 `bash build/verify.sh` 全量门禁、物理 Linux 主机（Landlock + `systemd --user` 实机）与真机 iOS Safari / Firefox 浏览器测试未在本机执行。
 
