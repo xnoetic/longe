@@ -31,24 +31,24 @@
 - `job_output(resourceId, cursor?)` 读取本轮后台命令的新输出，`job_kill(resourceId)` 停止该命令。资源号不足以授权。计划模式、冷复核与六辔只读探针均不提供。带 `escalationReason` 的命令是单次放宽申请，只接受本轮相同的受限失败命令。
 - 其他工具默认不可用。移除编辑能力不影响查看、继续对话或已授权的读取。`set_yardstick`、`settle_finding` 和 `hold_job` 都不写文件、不跑命令，也不算批准。
 
-第三版（D-98）做好之前，六辔 Agent 没有上面三个新工具，也没有写入和命令，用的仍是第二版的 `stage_liupei_snapshot`，字段见[提交 74145c0 的本页](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/04-agent.md)。
+第 1 步（#418）之后，绑定了项目的六辔 Agent 有上面三个工具和 Longe Agent 的项目工具。没有绑定项目时，它没有这三个工具，也没有写入和命令，用的仍是第二版的 `stage_liupei_snapshot`，字段见[提交 74145c0 的本页](https://github.com/xnoetic/longe/blob/74145c0/semantics/workbench/04-agent.md)。
 
 ## 六辔 Agent 认得出的命令
 
-下面几份名单写死在程序里，都只看直接写在命令里的，藏在脚本里的认不出。一条命令里串着几段的逐段看。
+下面几份名单写死在程序里，都只看直接写在命令里的，藏在脚本里的认不出。一条命令里串着几段的逐段看，`sh -c "…"` 引号里的也看；前面的环境变量、`sudo`，和 `git -C`、`gh -R` 这类全局选项不影响认。
 
 **收不回的动作（R-48）。** 第 2 步照这张表起步。
 
 | 动作 | 认得出的写法 |
 | --- | --- |
 | 合并 | `gh pr merge`；用 `gh api` 调合并接口 |
-| 推主干 | `git push` 的目标是远端的默认分支，包括 `HEAD:main` 这类写法，和停在默认分支上不带参数的 `git push` |
+| 推主干 | `git push` 的目标是远端的默认分支，包括 `HEAD:main` 这类写法，停在默认分支上不带参数或推 `HEAD` 的 `git push`，以及 `--all`、`--mirror` |
 | 关掉 issue 或合并请求 | `gh issue close`、`gh pr close` |
 | 发布 | `gh release create`，推标签，`npm publish`、`pnpm publish`、`yarn publish`、`dotnet nuget push`、`cargo publish`、`twine upload` |
 | 部署 | `wrangler deploy`、`vercel --prod`、`netlify deploy --prod`、`kubectl apply`、`helm upgrade` |
 | 删远端分支 | `git push --delete`、`git push <远端> :<分支>`、`gh pr merge --delete-branch` |
 
-**只读命令（R-45）。** 只在看不出目录变没变的时候用：`ls`、`cat`、`head`、`tail`、`wc`、`rg`、`grep`、`find`（不带 `-delete` 和 `-exec`）、`git status`、`git diff`、`git log`、`git show`、`gh issue view`、`gh pr view`、`gh pr diff`、`gh pr checks`。带重定向写文件的不算只读。其余一律当作改过。
+**只读命令（R-45）。** 只在看不出目录变没变的时候用：`ls`、`cat`、`head`、`tail`、`wc`、`rg`、`grep`、`find`（不带 `-delete` 和 `-exec`）、`git status`、`git diff`、`git log`、`git show`、`gh issue view`、`gh pr view`、`gh pr diff`、`gh pr checks`。带重定向写文件、命令替换或后台运行的不算只读。其余一律当作改过。
 
 **看过点名的东西（R-45 第 3 格）。** 文件看 `read_file` 的回执。issue 和合并请求要连评论一起看，认 `gh issue view`、`gh pr view` 带 `--comments`，和用 `gh api` 读它们的评论。网址看命令里写没写着这个网址。认不出来的先提醒，提醒两次还是认不出，按没看到最新的写进交付卡。
 

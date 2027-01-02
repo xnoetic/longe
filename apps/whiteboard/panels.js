@@ -3,7 +3,10 @@
 // ---- 顶栏和工具条 ----
 
 function buildTop() {
-  byId('top').prepend(h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')))
+  byId('top').prepend(
+    h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')),
+    h('button', { type: 'button', id: 'boardSensitivity', class: 'quiet localLockBtn', hidden: true, on: { click: toggleBoardSensitivity } })
+  )
   const command = id => COMMANDS.find(one => one.id === id)
   const button = (id, picture) => iconButton(picture, command(id).name, () => command(id).run(), { id: `do-${id}`, 'data-tip': `${command(id).name}　${keyName(keysOf(command(id)))}` })
   byId('tools').append(button('undo', 'undo'), button('redo', 'redo'), h('span', { class: 'split' }),
@@ -29,6 +32,33 @@ function showName() {
   const name = byId('boardName')
   name.firstChild.textContent = app.name || (app.closed ? '白板' : '没有名字')
   name.setAttribute('aria-label', `白板：${app.name}。换一块、新建和管理`)
+  const lock = byId('boardSensitivity')
+  if (lock) {
+    const secret = app.sensitivity === 'secret'
+    lock.hidden = !app.id || !!app.closed
+    lock.setAttribute('aria-pressed', String(secret))
+    lock.replaceChildren(icon(secret ? 'lock' : 'unlock'), h('span', { class: 'word' }, secret ? '仅本机' : '云端可读'))
+    lock.dataset.tip = secret
+      ? '已设为仅本机：普通云端模型读不到这块白板；点击切回云端可读'
+      : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
+    lock.setAttribute('aria-label', secret ? '仅本机：已开启，点击切回云端可读' : '仅本机：未开启，点击开启仅本机锁')
+  }
+}
+
+async function toggleBoardSensitivity() {
+  const lock = byId('boardSensitivity'), boardId = app.id
+  if (!boardId || app.closed || lock.disabled) return
+  lock.disabled = true
+  const next = app.sensitivity === 'secret' ? 'public' : 'secret'
+  const answer = await attempt(() => ask('setSensitivity', { boardId, sensitivity: next }))
+  lock.disabled = false
+  if (answer?.board?.id !== boardId) return
+  ++refreshSeq
+  putRow(answer.board)
+  if (app.id !== boardId || app.closed) return
+  app.sensitivity = answer.board.sensitivity === 'secret' ? 'secret' : 'public'
+  showName()
+  say(app.sensitivity === 'secret' ? '已设为仅本机，普通云端模型读不到这块白板。' : '已恢复常规密级，云端模型可以只读这块白板。')
 }
 
 function openMore(at) {
@@ -487,11 +517,11 @@ async function attempt(work) {
   try { return await work() } catch (error) { say(inWords(error)); return null }
 }
 
-async function newBoard(name, board) {
+async function newBoard(name, board, source) {
   closePop(false)
   const turn = ++opening
   if (!await settled()) return say('这块白板还没存上，先不换。')
-  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard()))
+  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard(), source))
   if (row && turn === opening && !showing) await openBoard(row.id)
 }
 
@@ -505,11 +535,11 @@ function openBoards(at) {
   const main = () => {
     const list = h('div', { class: 'boardList' }), rows = [...app.boards].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const fill = wanted => fillWith(list, ...rows.filter(row => row.name.toLowerCase().includes(wanted)).map(row => h('button', { type: 'button', class: 'line', 'aria-current': row.id === app.id ? 'true' : null, on: { click: async () => { closePop(false); if (row.id !== app.id || app.closed) await openBoard(row.id); stage.focus() } } },
-      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), h('small', null, whenText(row.updatedAt)))))
+      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), row.sensitivity === 'secret' && h('small', { class: 'localTag' }, '仅本机'), h('small', null, whenText(row.updatedAt)))))
     fill('')
     return [rows.length > 8 && h('input', { type: 'text', class: 'field', placeholder: '找一块白板', 'aria-label': '找一块白板', on: { input: event => fill(event.target.value.trim().toLowerCase()) } }), list, h('hr'),
       item('plus', '新建空白白板', () => newBoard(nextName())), item('gantt', '从项目计划开始', () => newBoard(freeName('项目计划'), planBoard())), item('show', '看看示例', () => newBoard(freeName('示例'), exampleBoard())), h('hr'),
-      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board)), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
+      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board, copySource())), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
       app.deleted.length > 0 && [h('hr'), item('restore', `最近删除 ${app.deleted.length}`, () => show(deleted))]]
   }
   const rename = () => {
@@ -589,7 +619,7 @@ function showConflict(code) {
   const resolve = copy => replaceCurrent('resolve', async () => {
     let id = gone ? null : app.id
     if (copy) {
-      const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board))
+      const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board, copySource()))
       if (!row) return
       id = row.id
     }

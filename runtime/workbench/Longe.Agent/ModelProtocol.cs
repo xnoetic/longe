@@ -103,7 +103,8 @@ internal static class Contracts
     internal static string[] Tools(Stage stage,AccessGrant grant,MethodStamp? method=null,bool dialogue=false,
         ProjectTools? project=null,bool extraGraph=false,string executor="longe",bool hasActivePlan=false,
         bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,bool generatedUi=false,bool leadMode=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,
+        ExternalResourceProvider[]? bundledReadApps=null,bool generatedUi=false,bool leadMode=false)
     {
         if (leadMode && executor=="longe")
         {
@@ -111,11 +112,15 @@ internal static class Contracts
             Longe.Agent.Core.TurnSkillGate.AssertNoSkillLoaderTools(leadFiltered);
             return leadFiltered;
         }
+        var offerBundled=executor=="longe" && dialogue && bundledReadApps is { Length:>0 };
         string[] raw=[
             ..grant.Materials.Length>0 ? new[]{Read} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.ToolName) ? new[]{ResourceGrantPolicy.ToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.SearchToolName) ? new[]{ResourceGrantPolicy.SearchToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceGrantPolicy.ReadItemToolName) ? new[]{ResourceGrantPolicy.ReadItemToolName} : Array.Empty<string>(),
+            ..offerBundled ? new[]{BundledAppTools.ListContainersTool,BundledAppTools.ReadContainerTool} : Array.Empty<string>(),
+            ..offerBundled && bundledReadApps!.Any(p=>p.SupportsSearch) ? new[]{BundledAppTools.SearchContainerTool} : Array.Empty<string>(),
+            ..offerBundled && bundledReadApps!.Any(p=>p.SupportsRange) ? new[]{BundledAppTools.ReadItemTool} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ResourceWritePolicy.ToolName) ? new[]{ResourceWritePolicy.ToolName} : Array.Empty<string>(),
             ..executor=="longe" && externalResources is { Length:>0 } && externalResources.Any(r=>r.ToolId==ManuscriptTypesetTool.ToolName) ? new[]{ManuscriptTypesetTool.ToolName} : Array.Empty<string>(),
             ..executor=="liupei" && (extraGraph || grant.Materials.Any(m=>!m.Source.Instruction)) ? new[]{Harness} : Array.Empty<string>(),
@@ -134,7 +139,9 @@ internal static class Contracts
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && project.Mode==AccessMode.Plan ? new[]{ProjectPlan.Tool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && project!=null && !project.ProbesOnly && hasActivePlan ? new[]{ProjectPlan.AmendTool} : Array.Empty<string>(),
             ..executor=="longe" && dialogue && webTools && method==null ? new[]{WebTools.Search,WebTools.Fetch} : Array.Empty<string>(),
-            ..executor=="longe" ? project?.Offered ?? [] : []
+            ..executor=="longe" ? project?.Offered ?? [] : [],
+            // R-44 to R-47 (#418). 六辔 Agent works with the same project tools plus the three ledger tools.
+            ..executor=="longe" && dialogue && project is {Gate:true} && project.Mode!=AccessMode.Plan ? LiupeiGateText.Tools : []
         ];
         var filtered=Longe.Agent.Core.TurnToolGate.FilterToolNames(raw);
         Longe.Agent.Core.TurnSkillGate.AssertNoSkillLoaderTools(filtered);
@@ -149,7 +156,8 @@ internal static class Contracts
     internal static string Instruction(Stage stage,AccessGrant grant,SkillProfile? skill=null,MethodStamp? method=null,
         bool dialogue=false,ProjectTools? project=null,SourceStamp[]? extraGraphSources=null,string executor="longe",
         ProjectPlanRecord? activePlan=null,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,bool generatedUi=false,bool leadMode=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,
+        ExternalResourceProvider[]? bundledReadApps=null,bool generatedUi=false,bool leadMode=false)
     {
         if (leadMode && executor=="longe") return LeadPolicy;
         var mode=stage switch
@@ -168,6 +176,7 @@ internal static class Contracts
         var activeDialogue=executor!="liupei" && dialogue;
         var policy=executor=="liupei" ? (hasGraph ? LiupeiPolicy : LiupeiChat) :
             activeProject==null ? Policy : Policy.Replace("不能声称文件已写入。","没有相应的工具结果，不能声称已写入或已运行。");
+        if (activeDialogue && activeProject is {Gate:true}) policy=LiupeiGateText.Policy+"\n"+policy;
         if (activeDialogue)
             policy=policy.Replace("缺关键证据或生效依据冲突时以「需要确认」开头向用户提问。",
                 "先自行查证现状；遇到真正影响外观、行为或取舍的意图歧义时，不要输出残缺猜想，直接调用 ask_user 发起选择题访谈（给出 2–4 个具体候选、每项附反例并标出推荐项）。");
@@ -178,6 +187,11 @@ internal static class Contracts
         {
             var calGuide=CalendarTools.BuildGuide(calendarReminderTool,calendarJournalTool);
             if (!string.IsNullOrEmpty(calGuide)) policy+="\n"+calGuide;
+        }
+        if (activeDialogue && executor=="longe" && bundledReadApps is { Length:>0 })
+        {
+            var bundledGuide=BundledAppTools.BuildGuide(bundledReadApps);
+            if (!string.IsNullOrEmpty(bundledGuide)) policy+="\n"+bundledGuide;
         }
         return policy+"\n"+mode+(grant.Materials.Length==0 ? "" :
             "\n请使用 read_material 获取相应编号的资料。资料索引 "+Wire.Text(refs))+
@@ -418,6 +432,10 @@ internal static class Contracts
             {
                 if (!Dialogue.TryTodos(call,out _,out var err)) errors[call.Id]="错误："+err;
             }
+            else if (LiupeiGateText.Known(call.Name))
+            {
+                if (!LiupeiGateText.TryVerify(call,out var err)) errors[call.Id]="错误："+err;
+            }
             else if (call.Name==Dialogue.Ask)
             {
                 if (!Dialogue.TryQuestions(call,out _,out var err)) errors[call.Id]="错误："+err;
@@ -447,6 +465,11 @@ internal static class Contracts
             {
                 if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者无权调用外部只读资源分段读取工具。";
                 else if (!ResourceGrantTools.TryParseReadItem(call,out _,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (BundledAppTools.Known(call.Name))
+            {
+                if (turn.Executor!="longe") errors[call.Id]="错误：当前执行者无权调用随附应用只读工具。";
+                else if (!BundledAppTools.TryValidate(call,out var err)) errors[call.Id]="错误："+err;
             }
             else if (call.Name==ResourceWritePolicy.ToolName)
             {
@@ -564,6 +587,11 @@ internal static class Contracts
             else if (call.Name==ResourceGrantPolicy.ReadItemToolName)
             {
                 if (turn.Executor!="longe" || !ResourceGrantTools.TryParseReadItem(call,out _,out _))
+                    throw new ModelError(turn.Executor!="longe" ? "DENIED" : "INVALID_TOOL_ARGUMENTS",true);
+            }
+            else if (BundledAppTools.Known(call.Name))
+            {
+                if (turn.Executor!="longe" || !BundledAppTools.TryValidate(call,out _))
                     throw new ModelError(turn.Executor!="longe" ? "DENIED" : "INVALID_TOOL_ARGUMENTS",true);
             }
             else if (call.Name==ResourceWritePolicy.ToolName)

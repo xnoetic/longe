@@ -6,7 +6,7 @@ const encoder = new TextEncoder(), decoder = new TextDecoder()
 
 const app = {
   boards: [], deleted: [], prefs: {},
-  id: '', name: '', revision: 0, board: emptyBoard(),
+  id: '', name: '', revision: 0, sensitivity: 'public', board: emptyBoard(),
   // 文件里有几项认不出，没有画出来。
   dropped: 0,
   // 读不出来、版本太新或还没打开时是一句话，这时什么也不能改。
@@ -17,7 +17,7 @@ const REASONS = {
   missing: '这块白板已经不在了。', conflict: '这块白板在别处改过。', unreadable: '这块白板的文件读不出来，可能已经损坏。',
   newer: '这些白板是更新的 Longe 存的。升级 Longe 以后再打开，内容都在。', too_large: '这块白板超过 8 MB 了。把一部分内容挪到另一块白板。',
   too_many: '一块白板最多两千项。把一部分内容挪到另一块白板。', bad_board: '这块白板里有认不出的内容。', bad_name: '名字要有一到六十个字，不能有看不见的字符。',
-  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。'
+  full: '已经有一百块白板了。先删掉几块不用的。', bad_asset: '这份文件的类型收不了。', storage: '磁盘上写不进去，可能是空间满了或没有权限。', bad_prefs: '设置没存上。', bad_sensitivity: '仅本机状态没改上。'
 }
 
 class Refusal extends Error {
@@ -95,8 +95,14 @@ function takeState(state) {
 }
 const putRow = row => { app.boards = app.boards.some(one => one.id === row.id) ? app.boards.map(one => one.id === row.id ? row : one) : [...app.boards, row] }
 
-// R-8。带进来的卡片可能和当前板重号，不能借用画布上量到的高度。
-const createBoard = (name, board) => send('createBoard', { name }, encoder.encode(JSON.stringify(board === app.board ? withHeights(board) : board))).then(answer => { putRow(answer.board); return answer.board })
+// R-10. Copying the current board or saving a conflicting draft as a new board keeps its lock.
+const copySource = () => ({ sourceBoardId: app.id, localOnly: app.sensitivity === 'secret' })
+async function createBoard(name, board, source = {}) {
+  // R-8. Imported cards can share IDs with the open board but not its measured heights.
+  const answer = await send('createBoard', { name, ...source }, encoder.encode(JSON.stringify(board === app.board ? withHeights(board) : board)))
+  putRow(answer.board)
+  return answer.board
+}
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
 const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: card.kind === 'surface' ? card.h : Math.round(heights.get(card.id) || card.h || 0) })) })
 
@@ -227,7 +233,7 @@ async function openBoard(id, { quiet = false } = {}) {
   } while (saver.dirty || saver.running)
   keepView()
   const row = problem ? app.boards.find(one => one.id === id) : read.row
-  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
+  Object.assign(app, { id, name: row?.name || '', revision: problem ? 0 : row.revision, sensitivity: row?.sensitivity === 'secret' ? 'secret' : 'public', board: problem ? emptyBoard() : read.board, dropped: problem ? 0 : read.dropped, closed: problem ? inWords(problem) : '' })
   Object.assign(saver, { dirty: false, problem: null, retry: 0, since: 0 })
   if (problem) {
     showBoard({})
@@ -269,15 +275,22 @@ async function start() {
   }
 }
 
-// 切回这个窗口时看一眼别处有没有改过。这里有没存的就不动，存的时候自然会发现。
-async function refresh() {
-  if (!app.id || replacing || showing || saver.dirty || saver.running) return
+// R-10. 切回窗口、从设置改锁时，哪怕画布有草稿也要刷新锁。未保存的内容保持原样。
+let refreshSeq = 0
+async function refresh({ locksOnly = false } = {}) {
+  if (!app.id || replacing || showing) return
   const turn = opening
+  const seq = ++refreshSeq
   let state
   try { state = await ask('state') } catch { return }
-  if (turn !== opening || replacing || showing || op || saver.dirty || saver.running || editing) return
+  if (seq !== refreshSeq || turn !== opening || replacing || showing) return
   takeState(state)
   const row = app.boards.find(one => one.id === app.id)
+  if (row && row.sensitivity !== app.sensitivity) {
+    app.sensitivity = row.sensitivity === 'secret' ? 'secret' : 'public'
+    showName()
+  }
+  if (locksOnly || op || saver.dirty || saver.running || editing) return
   if (!row) {
     say(`「${app.name}」在别处删掉了，可以从「最近删除」里放回来。`)
     app.boards.length ? await openBoard(app.boards[0].id) : await start()

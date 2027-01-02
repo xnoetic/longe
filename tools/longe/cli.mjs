@@ -49,6 +49,7 @@ import {
   rollbackRelease,
   switchRelease,
   syncSource,
+  syncSubmodules,
 } from './builder.mjs'
 import {
   confirmInFlightBeforeUpdate,
@@ -529,6 +530,12 @@ async function cmdUpdate(opts) {
   // Step 1: Sync latest source from origin/main (or --from local repo) unless phase-2 re-exec already synced it.
   let synced
   if (opts['_source-ready']) {
+    // When handed off from an older `longe update` that did not initialize git submodules
+    // in the managed `~/.local/share/longe-cli/source` checkout, ensure submodules are synced
+    // before reading the revision or building (never mutating a user's `--from` local repo).
+    if (!opts.from) {
+      syncSubmodules(opts['_source-ready'], { gitPath: tools.git || 'git' })
+    }
     synced = syncSource({
       sourceDir: paths.sourceDir,
       repoUrl,

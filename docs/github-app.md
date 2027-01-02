@@ -73,7 +73,7 @@
   - `ExpectedApiAudience = https://api.github.com`
   - `RevocationEndpoint = null`（无 `client_secret` 公客户端不可调，走诚实本地清除 + 网页撤权引导）
 - **调试版本机回环验收映射**：仅当运行调试版、包由 `Signer.Local` 签名，且回环来源已在 `LoopbackOrigins` 逐个允许时，允许本机测试包指向回环假 GitHub 服务做无外网验收；非 `Signer.Local` 或来源未允许时，准入与账户连接拒 `NETWORK_LOOPBACK_NOT_ALLOWED`，运行期请求拒 `NETWORK_ADDRESS_REFUSED`。
-- **只给官方应用用**：生产登记项绑定 `ai.longe.github` 的包 ID、发布者指纹与官方 `clientId`，任一不符在准入时拒绝。官方 GitHub App 尚未注册，`clientId` 由负责人注册后给出；给出之前只用回环假服务，正式包里的 GitHub 登录保持关闭。
+- **只给官方应用用**：生产登记项绑定 `ai.longe.github` 的包 ID、发布者指纹与官方 `clientId`（`Iv23liZtvDgGwAjyKjFC`，注册于 `xnoetic` 组织），任一不符在准入或连接时拒绝；缺失官方 `clientId` 时仍以 `GITHUB_APP_UNCONFIGURED` 关闭。
 
 ### 3.2 RFC 8628 设备流状态机与单次轮换刷新（扩展 R-83、R-84、R-86）
 
@@ -122,7 +122,7 @@
     {
       "id": "github",
       "issuer": "https://github.com",
-      "clientId": "<official-longe-github-app-client-id>",
+      "clientId": "Iv23liZtvDgGwAjyKjFC",
       "destination": "github_api",
       "audience": "https://api.github.com",
       "scopes": [

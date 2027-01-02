@@ -88,7 +88,7 @@ public readonly record struct NetworkLimits(
 
 public enum NetworkRouteKind { Direct, Proxy }
 
-public enum NetworkIpClass { Public, Loopback, Private, LinkLocal, Reserved }
+public enum NetworkIpClass { Public, TunFakeIp, Loopback, Private, LinkLocal, Reserved }
 
 public enum NetworkRunState { Active, Disabled, Repair, Removed, Pending }
 
@@ -600,7 +600,7 @@ public static class AppNetworkPolicy
                     : NetworkTransportVerdict.Direct;
             }
             if (!needsTls) return NetworkTransportVerdict.Reject("NETWORK_ADDRESS_REFUSED");
-            if (resolvedIps.Count == 0 || !resolvedIps.All(ip => ip == NetworkIpClass.Public))
+            if (resolvedIps.Count == 0 || !resolvedIps.All(ip => ip is NetworkIpClass.Public or NetworkIpClass.TunFakeIp))
                 return NetworkTransportVerdict.Reject("NETWORK_ADDRESS_REFUSED");
             return !certValid ? NetworkTransportVerdict.Reject("NETWORK_CERT_INVALID") : NetworkTransportVerdict.Direct;
         }

@@ -179,9 +179,68 @@ example : deliverEgressVectors.length =
     exhaustiveCard (((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) :=
   exhaustiveVectors_length _
 
+def bTag (b : Bool) : String := if b then "t" else "f"
+
+def exposeBundledVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × ((Bool × Bool) × (Bool × Bool))) fun
+    ((ib, wc), ((md, ex), (ni, dt))) =>
+      vec "exposeBundledRead"
+        (String.join ([ib, wc, md, ex, ni, dt].map bTag))
+        [("isBundled", boolJson ib), ("wiringConfirmed", boolJson wc),
+         ("modeIsDefault", boolJson md), ("isLongeExecutor", boolJson ex),
+         ("notIncognito", boolJson ni), ("dialogueSupportsTools", boolJson dt)]
+        (boolJson (exposeBundledRead ib wc md ex ni dt))
+
+example : exposeBundledVectors.length = exhaustiveCard ((Bool × Bool) × ((Bool × Bool) × (Bool × Bool))) :=
+  exhaustiveVectors_length _
+
+def visibleBundledVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × Bool) fun
+    ((cb, s), ma) =>
+      vec "visibleBundledContainer"
+        (String.join ([cb, s, ma].map bTag))
+        [("containerBlocked", boolJson cb), ("isSecret", boolJson s),
+         ("modelAllowsSecret", boolJson ma)]
+        (boolJson (visibleBundledContainer cb s ma))
+
+example : visibleBundledVectors.length = exhaustiveCard ((Bool × Bool) × Bool) :=
+  exhaustiveVectors_length _
+
+def authorizeBundledVectors : List String :=
+  exhaustiveVectors (α := (ReadOp × (Bool × Bool)) × (((Bool × Bool) × (Bool × Bool)) × (Bool × Bool))) fun
+    ((op, (ib, wc)), (((md, cb), (ex, ni)), (cs, pu))) =>
+      vec "authorizeBundledOp"
+        (readOpTag op ++ "-" ++ String.join ([ib, wc, md, cb, ex, ni, cs, pu].map bTag))
+        [("readOp", strJson (readOpName op)), ("isBundled", boolJson ib),
+         ("wiringConfirmed", boolJson wc), ("modeIsDefault", boolJson md),
+         ("containerBlocked", boolJson cb), ("isLongeExecutor", boolJson ex),
+         ("notIncognito", boolJson ni), ("capSupported", boolJson cs),
+         ("providerUp", boolJson pu)]
+        (strJson (probeOutcomeName (authorizeBundledOp op ib wc md cb ex ni cs pu)))
+
+example : authorizeBundledVectors.length =
+    exhaustiveCard ((ReadOp × (Bool × Bool)) × (((Bool × Bool) × (Bool × Bool)) × (Bool × Bool))) :=
+  exhaustiveVectors_length _
+
+def deliverBundledVectors : List String :=
+  exhaustiveVectors (α := ((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) fun
+    (((wc, md), (cb, ss)), ((ai, ag), (eg, hp))) =>
+      vec "deliverBundledEgress"
+        (String.join ([wc, md, cb, ss, ai, ag, eg, hp].map bTag))
+        [("wiringConfirmed", boolJson wc), ("modeStillDefault", boolJson md),
+         ("containerBlocked", boolJson cb), ("sameSession", boolJson ss),
+         ("sameAppIdentity", boolJson ai), ("sameAppGeneration", boolJson ag),
+         ("egressAllowed", boolJson eg), ("hostPointerOnly", boolJson hp)]
+        (boolJson (deliverBundledEgress wc md cb ss ai ag eg hp))
+
+example : deliverBundledVectors.length =
+    exhaustiveCard (((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) :=
+  exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
   { fileName := "resource-grant-vectors.json"
     vectors := bindingsVectors ++ authorizeVectors ++ deliverVectors ++ exposeVectors ++
-      rangeVectors ++ mergeVectors ++ authorizeOpVectors ++ exposeToolVectors ++ deliverEgressVectors }
+      rangeVectors ++ mergeVectors ++ authorizeOpVectors ++ exposeToolVectors ++ deliverEgressVectors ++
+      exposeBundledVectors ++ visibleBundledVectors ++ authorizeBundledVectors ++ deliverBundledVectors }
 
 end Formal.ResourceGrant

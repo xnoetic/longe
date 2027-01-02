@@ -35,6 +35,7 @@ internal sealed class LeaseStateJson() : JsonStringEnumConverter<LeaseState>(Jso
 internal sealed class FindingCategoryJson() : JsonStringEnumConverter<FindingCategory>(JsonNamingPolicy.CamelCase, false);
 
 internal sealed record WorkspaceScopePayload(string Root, string Identity);
+internal sealed record CommandBindingPayload(string Command, string Directory, string Identity);
 internal sealed record FileKeyPayload(string Parent, string Name);
 internal sealed record FileVersionPayload(string RootIdentity, string Parent, string Identity, string Digest, long Modified);
 internal sealed record ProposalStampPayload(
@@ -266,7 +267,8 @@ internal sealed record SnapshotView(
     MemorySnapshotView Memory, ExecutionResourceSnapshot[] Resources, TurnCheckpointRecord[] Checkpoints,
     string? Project, string Workspace, bool Bound, string Revision,
     JsonObject[]? ToolSchemas, ExecutorView[]? Executors, SourceStamp[] Sources, string? Target,
-    AgentDesk.EditorState Editor, bool CanWrite, Entry[] History, long Through, long[] Available);
+    AgentDesk.EditorState Editor, bool CanWrite, Entry[] History, long Through, long[] Available,
+    LiupeiJobRecord? LiupeiJob=null, string? LiupeiStep=null, DateTimeOffset? LiupeiSince=null);
 // S-9, R-22. Return only the user-visible command and status, never the process or its environment.
 internal sealed record BackgroundCommandView(string ResourceId, string Command, DateTimeOffset Started,
     string Status, string Scope, bool Running);
@@ -494,6 +496,8 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ArtifactInput))]
 [JsonSerializable(typeof(HostVerifyInput))]
 [JsonSerializable(typeof(DeviationAttributionInput))]
+[JsonSerializable(typeof(LiupeiJobInput))]
+[JsonSerializable(typeof(LiupeiJobView))]
 [JsonSerializable(typeof(ColdReviewTriageInput))]
 [JsonSerializable(typeof(ColdReviewPreviewInput))]
 [JsonSerializable(typeof(ColdReviewStartInput))]
@@ -597,6 +601,18 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(JsonElement))]
 // Digest payloads
 [JsonSerializable(typeof(WorkspaceScopePayload))]
+[JsonSerializable(typeof(CommandBindingPayload))]
+[JsonSerializable(typeof(LiupeiJobRecord))]
+[JsonSerializable(typeof(LiupeiCheck))]
+[JsonSerializable(typeof(LiupeiCheckResult))]
+[JsonSerializable(typeof(LiupeiFinding))]
+[JsonSerializable(typeof(LiupeiGateText.YardstickArgs))]
+[JsonSerializable(typeof(LiupeiGateText.CheckArgs))]
+[JsonSerializable(typeof(LiupeiGateText.SettleArgs))]
+[JsonSerializable(typeof(LiupeiGateText.HoldArgs))]
+[JsonSerializable(typeof(LiupeiReviewAnswer))]
+[JsonSerializable(typeof(LiupeiReviewItem))]
+[JsonSerializable(typeof(LiupeiDisputeAnswer))]
 [JsonSerializable(typeof(FileKeyPayload))]
 [JsonSerializable(typeof(FileVersionPayload))]
 [JsonSerializable(typeof(ProposalStampPayload))]
@@ -779,6 +795,16 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ManuscriptTypesetArgs))]
 [JsonSerializable(typeof(ManuscriptTypesetToolSuccess))]
 [JsonSerializable(typeof(ManuscriptTypesetToolFailure))]
+[JsonSerializable(typeof(ListAppContainersArgs))]
+[JsonSerializable(typeof(ReadAppContainerArgs))]
+[JsonSerializable(typeof(SearchAppContainerArgs))]
+[JsonSerializable(typeof(ReadAppItemArgs))]
+[JsonSerializable(typeof(BundledAppContainerRow))]
+[JsonSerializable(typeof(BundledAppListSuccess))]
+[JsonSerializable(typeof(BundledAppReadSource))]
+[JsonSerializable(typeof(BundledAppReadSuccess))]
+[JsonSerializable(typeof(BundledAppSearchSuccess))]
+[JsonSerializable(typeof(BundledAppReadItemSuccess))]
 // #70. Capability economy, bidirectional error-rate comparison, emergence sandbox & shadow economy ledger.
 [JsonSerializable(typeof(HeteroRecordVerdict))]
 [JsonSerializable(typeof(EmergenceVerdict))]

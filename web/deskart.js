@@ -90,8 +90,14 @@ export function agentMark(id) {
   return svg
 }
 
-// 默认五款随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
+// 随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
 const bundledApps = {
+  'ai.longe.workbench': ['workbench', [
+    ['path',{ class:'am-wash',d:'M5.8 5.2h6.4a6.4 6.4 0 0 0 7.2 7.2v5.4a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 17.8V8a2.8 2.8 0 0 1 2.8-2.8Z' }],
+    ['path',{ class:'am-ink',d:'M12.2 5.2H5.8A2.8 2.8 0 0 0 3 8v9.8a2.8 2.8 0 0 0 2.8 2.8h10.8a2.8 2.8 0 0 0 2.8-2.8v-5.4' }],
+    ['path',{ class:'am-ink',d:'M7.1 10.4l3 2.5-3 2.5M11.8 15.4h3.6' }],
+    ['path',{ class:'am-red',d:'M17.8 3.2C18.2 5.6 18.8 6.2 21.2 6.6C18.8 7 18.2 7.6 17.8 10C17.4 7.6 16.8 7 14.4 6.6C16.8 6.2 17.4 5.6 17.8 3.2Z' }]
+  ]],
   'ai.longe.shiye': ['shiye', [
     ['path',{ class:'am-wash am-ink',d:'M6 3h7.8l4.2 4.2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z' }],
     ['path',{ class:'am-ink',d:'M13.8 3v3.2a1 1 0 0 0 1 1H18' }],

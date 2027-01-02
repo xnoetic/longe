@@ -10,7 +10,7 @@
 | A-4 | S-4，R-1、R-6 | 三十万字的白板存好以后，换一个后台进程读回来逐字节相同；界面里写三张各五万字的便签，刷新后一字不少。后台程序还没答复时不写「已保存」，也不换到别的白板。换白板的当口写下的字和放下的文件，不进另一块。调用失败时写出原因，内容还在屏幕上，再试一次能存上。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-5 | S-5，R-3 | 用旧修订存不进去，磁盘上不变；同样的内容再传一次不算冲突。界面里选「另存」后两份都在。这边没有没存的改动时换成新的，撤销不会把旧的带回来，在「详情」里接着写的字存进新的那份。连了一半的线不带到别的白板。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
 | A-6 | S-6，R-2、R-4、R-5 | 删掉的白板放回来，名字、内容和修订不变，彻底删除后磁盘上没有它。改动前一天的样子留成副本，恢复得到新白板，最多七份。文件只剩半份时写明读不出来，别的白板照常打开；目录坏了按现有白板重建；更新的 Longe 写的目录和单独一块白板，都不读也不改。界面上读不出来的那块不画成空白板，也写不进去。有一项认不出时，头一次存之前先把原样另留一块，留不成就不存。 | `WhiteboardTests`、`tests/browser/whiteboard.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |
-| A-7 | S-7，R-2、R-10 | 每种内容都读得到文字，写着分区、上级、状态、负责人、结论和连到谁。分段按码点读，拼起来与整段相同，搜索翻页不重不漏。删掉的读不到，坏的白板是读取失败，不是空的。 | `WhiteboardTests` |
+| A-7 | S-7，R-2、R-10 | 每种内容都读得到文字，写着分区、上级、状态、负责人、结论和连到谁。分段按码点读，拼起来与整段相同，搜索翻页不重不漏。删掉的读不到，坏的白板是读取失败，不是空的。新建白板默认云端可读。锁定后再复制、另存和重开，仍显示「仅本机」。在设置中修改后，已打开的白板同步显示，未保存的改动保留。 | `WhiteboardTests` |
 | A-8 | S-8，R-8、R-11 | 每次存完都有一份能直接读的 Markdown，名字再长也有；改名以后旧的那份不留，彻底删除以后也不留。别处来的白板数据成为一块新白板，认不出的不收并写明少了几项。复制到另一块白板，连线和位置跟着过去。 | `WhiteboardTests`、`tests/browser/whiteboard-page.test.mjs` |
 | A-9 | R-6、R-7 | 名字、项数、大小和块数到了上限，一份文件超过 20 MiB，各给出对应的原因。一百块白板都用最长的名字，列表仍拿得到。同一份图片只存一次。满两千项以后，双击、粘贴、拖放、再来一份和加到待办都放不进来，并写明原因。 | `WhiteboardTests`、`tests/browser/whiteboard-page.test.mjs` |
 | A-10 | R-7 | Word、Excel、PowerPoint 和文本的内容按文字显示，文件里写的脚本和标签不起作用。网页在隔离的框里显示，里面的图片、样式、自动跳转、链接和表单都不往外发请求。坏的压缩包、撑得过大的压缩包、旧格式和打不开的类型各给出原因。 | `tests/browser/whiteboard-files.test.mjs`、`tests/browser/whiteboard-page.test.mjs` |

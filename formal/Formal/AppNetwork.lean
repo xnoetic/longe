@@ -32,10 +32,16 @@ inductive RouteKind where
   | direct | proxy
   deriving DecidableEq, Repr
 
-/-- DNS 解析出的单个 IP 类别（R-80）。 -/
+/-- DNS 解析出的单个 IP 类别（R-80）。`tunFakeIp` 仅指经本机活跃虚拟 TUN 隧道路由的透明代理 Fake-IP。 -/
 inductive IpClass where
-  | publicIp | loopbackIp | privateIp | linkLocalIp | reservedIp
+  | publicIp | tunFakeIp | loopbackIp | privateIp | linkLocalIp | reservedIp
   deriving DecidableEq, Repr
+
+/-- R-80：非回环 HTTPS 直连允许的解析地址类别（公网地址，或经本机活跃虚拟 TUN 路由的透明代理 Fake-IP）。 -/
+def isDirectHttpsAdmittedIp : IpClass → Bool
+  | .publicIp => true
+  | .tunFakeIp => true
+  | _ => false
 
 /-- 稳定拒绝代码（与 `contracts/errors.json` 对应）。 -/
 inductive NetError where
@@ -147,7 +153,7 @@ def checkTransport (dest : NetworkDest) (route : RouteKind) (resolvedIps : List 
       else .sendDirect
     else
       if !needsTls then .reject .addressRefused
-      else if resolvedIps.isEmpty || !(resolvedIps.all (· == .publicIp)) then .reject .addressRefused
+      else if resolvedIps.isEmpty || !(resolvedIps.all isDirectHttpsAdmittedIp) then .reject .addressRefused
       else if !certValid then .reject .certInvalid
       else .sendDirect
   | .proxy =>
@@ -453,19 +459,30 @@ theorem proxy_failure_never_downgrades (dest : NetworkDest) (ips : List IpClass)
   unfold checkTransport
   cases isLoopbackOrigin dest.origin <;> cases dest.origin.startsWith "https://" <;> simp
 
--- R-80：非回环直连只要解析出任一非公网地址（回环/私网/链路本地/保留），一律拒绝建连。
+-- R-80：非回环直连只要解析出任一未准入非公网地址（回环/私网/链路本地/未走活跃 TUN 的保留地址），一律拒绝建连。
 theorem direct_nonpublic_never_sends (dest : NetworkDest) (ips : List IpClass) (proxyOk certValid : Bool)
     (hnlb : isLoopbackOrigin dest.origin = false)
-    (hbad : ∃ ip ∈ ips, ip ≠ .publicIp) :
+    (hbad : ∃ ip ∈ ips, isDirectHttpsAdmittedIp ip = false) :
     checkTransport dest .direct ips proxyOk certValid = .reject .addressRefused := by
   unfold checkTransport
-  obtain ⟨ip, hip, hne⟩ := hbad
-  have hall : ips.all (· == .publicIp) = false := by
-    simp only [List.all_eq_false, beq_iff_eq]
-    exact ⟨ip, hip, by simpa using hne⟩
+  obtain ⟨ip, hip, hbadIp⟩ := hbad
+  have hall : ips.all isDirectHttpsAdmittedIp = false := by
+    simp only [List.all_eq_false]
+    exact ⟨ip, hip, by simp [hbadIp]⟩
   cases htls : dest.origin.startsWith "https://" <;> simp [hnlb, hall]
 
--- R-80：HTTPS 目的地证书校验不通过时，直连与代理均绝不发送。
+-- R-80：回环目的地绝不接受 TUN Fake-IP（只接受纯回环地址）。
+theorem loopback_rejects_tun_fake_ip (dest : NetworkDest) (ips : List IpClass) (proxyOk certValid : Bool)
+    (hlb : isLoopbackOrigin dest.origin = true)
+    (htun : .tunFakeIp ∈ ips) :
+    checkTransport dest .direct ips proxyOk certValid = .reject .addressRefused := by
+  unfold checkTransport
+  have hall : ips.all (· == .loopbackIp) = false := by
+    simp only [List.all_eq_false, beq_iff_eq]
+    exact ⟨.tunFakeIp, htun, by decide⟩
+  simp [hlb, hall]
+
+-- R-80：HTTPS 目的地证书校验不通过时，直连（含 TUN Fake-IP）与代理均绝不发送。
 theorem invalid_cert_never_sends_https (dest : NetworkDest) (route : RouteKind)
     (ips : List IpClass) (proxyOk : Bool)
     (htls : dest.origin.startsWith "https://" = true) :
@@ -474,7 +491,7 @@ theorem invalid_cert_never_sends_https (dest : NetworkDest) (route : RouteKind)
   unfold checkTransport
   cases route
   · cases isLoopbackOrigin dest.origin <;> cases ips.isEmpty <;>
-      cases ips.all (· == .loopbackIp) <;> cases ips.all (· == .publicIp) <;> simp [htls]
+      cases ips.all (· == .loopbackIp) <;> cases ips.all isDirectHttpsAdmittedIp <;> simp [htls]
   · cases isLoopbackOrigin dest.origin <;> cases proxyOk <;> simp [htls]
 
 -- R-80：重定向永远不跟、永远不交付（不产生第二跳）。

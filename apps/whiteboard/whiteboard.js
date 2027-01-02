@@ -644,7 +644,10 @@ function leave() {
 document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' ? leave() : refresh())
 addEventListener('pagehide', () => { finishEditing(); leave() })
 addEventListener('focus', refresh)
-addEventListener('longe:workspace', event => useTheme(event.detail?.preferences?.theme))
+addEventListener('longe:workspace', ({ detail }) => {
+  if (detail?.preferences?.theme) useTheme(detail.preferences.theme)
+  if (detail?.agentAccessChanged) void refresh({ locksOnly: true })
+})
 
 buildTop()
 buildDock()

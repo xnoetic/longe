@@ -36,7 +36,7 @@ internal sealed partial class CalendarStore
         var remFile = LoadRemindersForRead();
         var activeRemCount = remFile.Items.Count(r => r.Status != "pending");
         var remUpdated = remFile.Items.Count > 0 ? remFile.Items.Max(r => r.UpdatedAt) ?? "" : "";
-        containers.Add(new { id = RemindersContainerId, name = "日历提醒", itemCount = activeRemCount, updatedAt = remUpdated });
+        containers.Add(new { id = RemindersContainerId, name = "日历提醒", itemCount = activeRemCount, updatedAt = remUpdated, sensitivity = "public" });
 
         var byMonth = index.Days.Values
             .Where(d => d.HasBody || d.Title.Length > 0 || d.MomentCount > 0)
@@ -52,7 +52,8 @@ internal sealed partial class CalendarStore
                 id = "month_" + g.Key,
                 name = label,
                 itemCount = g.Sum(d => (d.HasBody || d.Title.Length > 0 ? 1 : 0) + (d.MomentCount > 0 ? 1 : 0)),
-                updatedAt = g.Max(x => x.UpdatedAt) ?? ""
+                updatedAt = g.Max(x => x.UpdatedAt) ?? "",
+                sensitivity = g.Any(d => NormalizeSensitivity(d.Sensitivity) == "secret") ? "secret" : "public"
             };
             var sz = Utf8WireBytes(row) + 1;
             if (room - sz < 0 && containers.Count > 1) break;

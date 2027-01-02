@@ -47,7 +47,8 @@ import {
   renderServiceScript,
   renderSystemdUnit,
 } from '../tools/longe/service.mjs'
-import { pruneOldReleases, rollbackRelease, switchRelease } from '../tools/longe/builder.mjs'
+import { spawnSync } from 'node:child_process'
+import { pruneOldReleases, readSourceRevision, rollbackRelease, switchRelease, syncSource, syncSubmodules } from '../tools/longe/builder.mjs'
 import { connectCliAdmin } from '../tools/longe/host-client.mjs'
 import { qrMatrix } from '../tools/longe/qr.mjs'
 import { parseCliArgs, resolveIncompatibility } from '../tools/longe/cli.mjs'
@@ -690,4 +691,89 @@ test('M18 (#428): the pairing QR code is a real one', () => {
     const rows = matrix.map(row => Array.from(row, on => on ? 1 : 0).join('')).join('\n')
     assert.equal(createHash('sha256').update(rows).digest('hex'), digest)
   }
+})
+
+test('D-120 / D-145: syncSource and syncSubmodules initialize, advance, and repair submodules cleanly on clone, update, and re-exec handoff', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'longe-submodule-sync-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Longe Test',
+    GIT_AUTHOR_EMAIL: 'test@longe.invalid',
+    GIT_COMMITTER_NAME: 'Longe Test',
+    GIT_COMMITTER_EMAIL: 'test@longe.invalid',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'protocol.file.allow',
+    GIT_CONFIG_VALUE_0: 'always',
+  }
+  const git = (cwd, ...args) => {
+    const res = spawnSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' })
+    assert.equal(res.status, 0, `git ${args.join(' ')} failed: ${res.stderr || res.stdout}`)
+    return res.stdout.trim()
+  }
+
+  // 1. Create a local bare submodule repo with two commits (v1 and v2; v1 is non-tip to also test fallback past --depth 1).
+  const subBare = join(dir, 'suban.git')
+  const subSeed = join(dir, 'suban-seed')
+  mkdirSync(subBare, { recursive: true })
+  mkdirSync(subSeed, { recursive: true })
+  git(subBare, 'init', '--bare', '-b', 'main')
+  git(subSeed, 'init', '-b', 'main')
+  git(subSeed, 'remote', 'add', 'origin', subBare)
+  mkdirSync(join(subSeed, 'src', 'Suban.Core'), { recursive: true })
+  writeFileSync(join(subSeed, 'src', 'Suban.Core', 'Suban.Core.csproj'), '<Project>v1</Project>\n')
+  git(subSeed, 'add', '.')
+  git(subSeed, 'commit', '-m', 'suban v1')
+  const subV1 = git(subSeed, 'rev-parse', 'HEAD')
+  git(subSeed, 'push', '-u', 'origin', 'main')
+
+  writeFileSync(join(subSeed, 'src', 'Suban.Core', 'Suban.Core.csproj'), '<Project>v2</Project>\n')
+  git(subSeed, 'add', '.')
+  git(subSeed, 'commit', '-m', 'suban v2')
+  const subV2 = git(subSeed, 'rev-parse', 'HEAD')
+  git(subSeed, 'push', 'origin', 'main')
+
+  // 2. Create a local bare main repo pinning vendor/suban at non-tip commit v1.
+  const mainBare = join(dir, 'longe.git')
+  const mainSeed = join(dir, 'longe-seed')
+  mkdirSync(mainBare, { recursive: true })
+  mkdirSync(mainSeed, { recursive: true })
+  git(mainBare, 'init', '--bare', '-b', 'main')
+  git(mainSeed, 'init', '-b', 'main')
+  git(mainSeed, 'remote', 'add', 'origin', mainBare)
+  mkdirSync(join(mainSeed, 'host', 'Longe.Host'), { recursive: true })
+  writeFileSync(join(mainSeed, 'host', 'Longe.Host', 'Longe.Host.csproj'), '<Project />\n')
+  git(mainSeed, 'submodule', 'add', subBare, 'vendor/suban')
+  git(join(mainSeed, 'vendor', 'suban'), 'checkout', subV1)
+  git(mainSeed, 'add', '.gitmodules', 'vendor/suban', 'host')
+  git(mainSeed, 'commit', '-m', 'main pins suban v1')
+  git(mainSeed, 'push', '-u', 'origin', 'main')
+
+  // 3. Fresh clone via syncSource must populate vendor/suban at v1 (even though v1 is not tip) and keep worktree clean!
+  const sourceDir = join(dir, 'managed-source')
+  const synced1 = syncSource({ sourceDir, repoUrl: mainBare, branch: 'main', quiet: true, env: gitEnv })
+  assert.equal(synced1.dirty, false)
+  assert.equal(readFileSync(join(sourceDir, 'vendor', 'suban', 'src', 'Suban.Core', 'Suban.Core.csproj'), 'utf8'), '<Project>v1</Project>\n')
+  assert.equal(git(join(sourceDir, 'vendor', 'suban'), 'rev-parse', 'HEAD'), subV1)
+
+  // 4. Advance main repo submodule pointer to v2; incremental syncSource must update vendor/suban to v2 and stay clean!
+  git(join(mainSeed, 'vendor', 'suban'), 'checkout', subV2)
+  git(mainSeed, 'add', 'vendor/suban')
+  git(mainSeed, 'commit', '-m', 'main advances suban to v2')
+  git(mainSeed, 'push', 'origin', 'main')
+
+  const synced2 = syncSource({ sourceDir, repoUrl: mainBare, branch: 'main', quiet: true, env: gitEnv })
+  assert.equal(synced2.dirty, false)
+  assert.equal(readFileSync(join(sourceDir, 'vendor', 'suban', 'src', 'Suban.Core', 'Suban.Core.csproj'), 'utf8'), '<Project>v2</Project>\n')
+  assert.equal(git(join(sourceDir, 'vendor', 'suban'), 'rev-parse', 'HEAD'), subV2)
+
+  // 5. Simulate an older `longe update` handoff (`--_source-ready`) where sourceDir was cloned without submodules:
+  //    syncSubmodules must hydrate vendor/suban cleanly so the very first self-updating run succeeds!
+  const legacySource = join(dir, 'legacy-handoff-source')
+  git(dir, 'clone', '--depth', '1', '--branch', 'main', '--single-branch', mainBare, legacySource)
+  assert.equal(existsSync(join(legacySource, 'vendor', 'suban', 'src', 'Suban.Core', 'Suban.Core.csproj')), false)
+  assert.equal(syncSubmodules(legacySource, { quiet: true, env: gitEnv }), true)
+  assert.equal(readFileSync(join(legacySource, 'vendor', 'suban', 'src', 'Suban.Core', 'Suban.Core.csproj'), 'utf8'), '<Project>v2</Project>\n')
+  assert.equal(readSourceRevision(legacySource).dirty, false)
 })

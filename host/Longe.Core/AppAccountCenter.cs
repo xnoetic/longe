@@ -65,8 +65,8 @@ public sealed partial class ApplicationCenter
     /// <summary>R-83. Login callback timeout (5 minutes in production; configurable in tests).</summary>
     internal TimeSpan AccountLoginTimeout { get; init; } = DefaultAccountLoginTimeout;
 
-    /// <summary>R-112. Official Longe GitHub App clientId (empty until registered by owner; keeps prod GitHub login closed).</summary>
-    internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? "";
+    /// <summary>R-112. Official Longe GitHub App clientId registered under xnoetic; overridable via LONGE_GITHUB_CLIENT_ID.</summary>
+    internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? WellKnownAccountProviders.OfficialGitHubClientId;
 
     /// <summary>R-112. Loopback GitHub provider registry for local mock servers. Never registered by the production entry; each origin must also be on the allowlist.</summary>
     internal IReadOnlyDictionary<string, WellKnownAccountProvider>? DevGitHubProviders { get; init; }
