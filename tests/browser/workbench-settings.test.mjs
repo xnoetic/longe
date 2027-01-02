@@ -596,10 +596,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await sp.waitFor()
   await shot(page,'settings-general-light')
 
-  // D-67, M15 #331, #310. Check the complete navigation, including the trusted accounts page and web access.
+  // D-67, M15 #331, #310, D-130. Check the complete navigation, including Agent access, trusted accounts and web access.
   assert.deepEqual(await sp.locator('.spNavItem[role=tab]').evaluateAll(items => items.map(item => item.dataset.tab)),[
-    'general','appearance','providers','web','usage','terminal','shortcuts','apps','accounts','help','about'
+    'general','appearance','providers','web','usage','terminal','shortcuts','agent-access','apps','accounts','help','about'
   ])
+  assert.equal(await sp.locator('#settingsTab-agent-access').isVisible(),true)
   assert.equal(await sp.locator('#settingsTab-web').isVisible(),true)
   assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)

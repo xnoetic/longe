@@ -98,6 +98,7 @@
 - [010-answer-during-command-drain.md](010-answer-during-command-drain.md) — 后台命令收尾时，已经显示的回答从会话中短暂消失
 - [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
+- [393-agent-access.md](393-agent-access.md) — 关闭读取后，旧授权和日历回查仍可读到内容（PR #393）
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）

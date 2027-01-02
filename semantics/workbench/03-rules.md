@@ -674,9 +674,9 @@ pi 的参数照它的官方文档写，没有在装了 pi 的电脑上跑过。
 
 用户在受信界面里选一位来管案头（宿主 T-57），默认是 Longe Agent。确认时写明以后的新会话由谁做、内容交给谁、已有的会话不动、它动手之前怎样。选定以后只影响新开的会话。它的外壳停用、卸载或需修复时，新会话由 Longe Agent 做，选择留着；外壳恢复以后，又由它来管。随附的练习会话不受影响。应用页、Agent 和模型都不能改这个选择。
 
-## R-54 外部只读资源授权、按能力暴露搜索与分段读及一次性回执（D-71 第七点、D-105、#136、#336）
+## R-54 外部只读资源授权、按能力暴露搜索与分段读及一次性回执（D-71 第七点、D-105、D-130、#136、#336）
 
-- **泛化 `#62`/`#63` 底座，不认应用**：任何经 M4 接线提供正式只读资源接口 `longe.resource.read@1` 的应用（如拾页笔记、灯下阅读等），均由同一套不认应用的受信审批视图（`web/authority.js` 的 `resourceGrant`）发起授权。打开外部应用或浏览条目绝不自动授权给 Agent。
+- **泛化 `#62`/`#63` 底座，不认应用**：任何经 M4 接线提供正式只读资源接口 `longe.resource.read@1` 的应用，均由同一套不认应用的受信审批视图（`web/authority.js` 的 `resourceGrant`）支持单容器手工授权。第三方安装的应用（如灯下阅读等）以及用户在「Agent 权限」中改为「仅单次授权」的随附应用必须经此视图授权，打开外部应用或浏览条目绝不自动授权给 Agent；随附应用在默认开放模式下的通用只读工具见 R-67（D-130）。
 - **按提供方能力动态暴露工具，兼容老版本**：M15-4 在同一次接口结构修改中为 `longe.resource.read@1` 新增可选操作 `search` 与 `readItem` 可选 Unicode 码点范围输入（不出 `@2`）。升级后已有接线仅要求重新确认一次，确认前旧授权不生效。工作台按提供方当前清单声明动态冻结工具：`read_resource` 始终提供（兼容老提供方整本只读）；仅当提供方声明只读 `search` 时暴露 `search_resource`（单次最多 20 条 + 可选续取游标）；仅当提供方 `readItem` 声明 `start`/`end` 范围字段时暴露 `read_resource_item`（Unicode 码点左闭右开，绝不撕裂代理对与扩展区汉字）。老版本提供方缺少 `search` 或范围字段时不暴露对应工具、不报错，仍按原方式只读；不认识的字段照旧拒绝。
 - **严格绑定、一次性消费与摘要变更防护**：每次授权签发会话级单容器范围与 `#62` 一次性回执（`AuthorizationProvenance` + `GrantLedger`），绑定 `(sessionId, appIdentity, appGeneration, resourceId, action="read", executor, interfaceId, providerDigest, toolId, toolVersion, toolSchemaDigest, snapshotId)`，并在当轮冻结的 `#63` `RuntimeCapabilitySnapshot.ExternalTools` 中记录来源与可用性。回执至多消费一次，绝不跨轮复用（同回合分段读与搜索续取仅绑定该已受理回合，每步调用与交付前均重验未撤权、未过期、接线与代次未变；`read_resource` 整本读取消费后立即退休）。跨容器（含同名另一本）、写入、转交其他执行者（如 `liupei`）、已消费、已过期、待重确认或代次变更一律拒绝，不返回多余内容，也不泄露未授权容器的存在性或数量。`search_resource` 与 `read_resource_item` 对未授权容器、不存在容器及远端不可见容器返回完全不可区分的 `(MISSING)`，且未授权时不调用提供方。分段读取记录整条内容摘要 `digest`：若续读时整条摘要较先前已读段或 `expectedDigest` 发生变化，工作台立即拒绝（`DIGEST_CHANGED`）并不交付新段正文，要求放弃旧段从头重读，绝不拼接两版内容。
 - **密级传导与宿主自拼出处指针**：答复可携带密级标签（公开对 `Public`、受限对 `Confidential`、缺失或未识别按 `Secret` 失败关闭，M15-7），交付给模型前必须核对当前模型的外发密级上限（`AllowsEgress`），超上限拒绝交付且不泄露正文或摘句；放行后单调抬升会话敏感水位。返回给模型的出处指针一律由 Longe 按已授权容器编号与返回范围拼接（如 `longe://note/<bookId>/<noteId>:<start>-<end>`、`longe://dengxia/<bookId>/<volId>:<start>-<end>`），绝不信任或透传提供方自写的任何指针。
@@ -810,6 +810,15 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 2. **伪造调用拒收与回执不入轨迹。** 若模型在工具调用中编造发布类工具名，或在正文里宣称「已帮你发布」，工作台按未知工具拒绝、绝不触达宿主任何发布路由、界面绝不显示已发布状态；正式发布回执仅保存于拾页本地（拾页 R-24），会话轨迹不另记发布回执。
 
 需在 [`ExternalPublish.lean`](../../formal/Formal/ExternalPublish.lean) 与 [`ManuscriptTypeset.lean`](../../formal/Formal/ManuscriptTypeset.lean) 中证明：任何来自 `agentTool` 或 `typesetConsent` 通道的对外发布请求恒被拒绝且零出站写请求发出。
+
+## R-67 随附应用默认只读发现与读取及单容器密级/禁用门禁（D-130，要形式化）
+
+1. **随附应用默认开放、第三方严格保持 R-54。** 凡随附且与工作台的 `longe.resource.read@1` 接线有效、且宿主「Agent 权限」（宿主 R-98）中该应用处于「默认开放（`default`）」模式的应用（如思维白板、拾页笔记、日历及未来随附应用），在常规非无痕、非教程、支持工具调用的 Longe Agent 对话中自动暴露通用只读发现与读取工具（`list_app_containers`、`read_app_container`、`search_app_container`、`read_app_item`），并在系统提示中动态列出当前可用随附应用名称与包 ID。第三方安装应用（`isBundled = false`）、无痕会话、冷复核、六辔 Agent 或用户将应用切为「仅单次授权（`manual`）」/「关闭（`off`）」或撤回接线时，该应用绝不通过本通道暴露或调用。
+2. **只读红线与单容器屏蔽。** 本通道只允许只读操作，任何写入尝试恒拒（`DENIED:WRITE_NOT_ALLOWED`）；宿主中标记为「禁止读取」的单个容器（`blocked`）在列表枚举中完全隐藏（只计入跳过数，不泄露标题或编号），直接读取、搜索或分段读一律拒绝。
+3. **默认 `public` 与「仅本机（`secret`）」出域过滤。** 思维白板与拾页笔记容器默认密级为 `public`，可由用户按单块白板 / 单本笔记本 / 单份书稿切换为「仅本机（`secret`）」。当前模型外发上限低于 `Secret`（如默认 `external-byok` 云端模型）时：`list_app_containers` 跳过 `secret` 容器且只报跳过数，绝不泄露名称或编号；`read_app_container`、`search_app_container` 与 `read_app_item` 在交付前复核接线、模式、屏蔽状态、代次与 `AllowsEgress`，超上限一律拒发 `WATERMARK_EXCEEDED`；成功交付后按实际密级单调抬升会话水位，且全部随附读取工具均计入 `ReadsProject`（受 R-5 联网外发门禁约束）。
+4. **出处指针与在途复核。** 搜索与分段读仍遵守码点边界、整条摘要变更拒拼（`DIGEST_CHANGED`）、单次搜索上限 20 条与宿主自拼出处指针；工具执行期间若接线撤销、应用切离默认模式、容器被屏蔽或代次变化，迟到结果直接丢弃不交付。用户禁止读取的容器也不能由旧的单容器授权或日历回查读到。同一轮多项工具先后完成，发给模型前须再次核对已返回结果的权限和密级。
+
+需在 [`formal/Formal/ResourceGrant.lean`](../../formal/Formal/ResourceGrant.lean) 中证明：非随附应用、无痕会话、非 `longe` 执行者、非默认模式、已屏蔽容器与写操作在随附默认通道中恒被拒绝；被屏蔽容器与超密级「仅本机」容器对外部云模型永不可见；在途撤权、改模式、加屏蔽、超密级或伪造提供方指针时迟到结果永不交付。
 
 ## 白瓷组件的公开与投稿
 

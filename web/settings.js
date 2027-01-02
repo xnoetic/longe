@@ -6,6 +6,7 @@ import { closePopup, confirmSheet, node, picker, searchBox, switcher } from './c
 import { handleEmbeddedEscape, isEmbeddedHelpOpen, mountEmbeddedHelp, syncHelpPractice, unmountEmbeddedHelp } from './help.js'
 import { mountCentre } from './models.js'
 import { openUsage } from './usage.js'
+import { mountAgentAccess } from './agent-access.js'
 import { extractReferencedUris } from './references.js'
 import { LEVELS, RESUMED, cause, checkedAt, detailedSize, explain, size } from './storage.js'
 
@@ -22,6 +23,7 @@ const TABS = [
   { id: 'usage', label: '用量与额度', icon: 'usage', group: 1, wide: true, fill: true },
   { id: 'terminal', label: '终端', icon: 'terminal', group: 1 },
   { id: 'shortcuts', label: '快捷键', icon: 'keyboard', group: 1 },
+  { id: 'agent-access', label: 'Agent 权限', icon: 'shield', group: 2, wide: true, fill: true },
   { id: 'apps', label: '应用管理', icon: 'apps', group: 2 },
   { id: 'accounts', label: '账户', icon: 'account', group: 2 },
   { id: 'help', label: '帮助与教程', icon: 'help', group: 2, wide: true, fill: true, flush: true },
@@ -62,6 +64,7 @@ const SEARCH_CATALOG = [
   { id: 'terminal-completion', tab: 'terminal', title: '命令与路径补全', section: '行内自动补全', keywords: '终端 自动补全 路径 文件名' },
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
+  { id: 'tab-agent-access', tab: 'agent-access', title: 'Agent 应用访问权限与流向', section: 'Agent 权限', keywords: 'agent 权限 访问 白板 拾页 日历 仅本机 默认读取 开关 关闭未用 permission access whiteboard' },
   { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 打包 随附 app package pack' },
   { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 切换账户 添加账户 移除 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
@@ -291,6 +294,7 @@ export function createSettingsPage(ctx) {
   let pendingModelsSession = null // { resolve, focus } when opened from composer authority picker
   let usageHandle = null
   let usageLeaseKey = ''
+  let agentAccessHandle = null
   let activeModuleView = null
   let moduleViewEpoch = 0
   let renderedProvidersModKey = ''
@@ -621,6 +625,11 @@ export function createSettingsPage(ctx) {
       usageHandle = null
       usageLeaseKey = ''
       renderedUsageModKey = ''
+      h.close()
+    }
+    if (keepTab !== 'agent-access' && agentAccessHandle) {
+      const h = agentAccessHandle
+      agentAccessHandle = null
       h.close()
     }
     if (activeModuleView && (keepTab !== (activeModuleView.kind === 'models' ? 'providers' : 'usage'))) {
@@ -1705,6 +1714,23 @@ export function createSettingsPage(ctx) {
     })
   }
 
+  function renderAgentAccess() {
+    if (agentAccessHandle) return
+    unmountHeavyTabs(null)
+    contentEl.replaceChildren()
+    const host = node('div', null, 'spModuleBuiltinHost')
+    contentEl.append(host)
+    agentAccessHandle = mountAgentAccess({
+      container: host,
+      getSnapshot: days => ctx.getAgentAccess(days),
+      setMode: body => ctx.setAgentAccessMode(body),
+      setContainer: body => ctx.setAgentContainerAccess(body),
+      turnOffUnused: body => ctx.turnOffUnusedAgentAccess(body),
+      onChanged: () => ctx.onAgentAccessChanged?.(),
+      openApps: () => selectTab('apps')
+    })
+  }
+
   // Terminal settings are written one after another. A second change waits for its turn instead of being
   // dropped, and the page is drawn again once the last one has settled.
   function changeTerminal(job, problem) {
@@ -1925,7 +1951,11 @@ export function createSettingsPage(ctx) {
       ctx.openLibrary()
     }, 'secondary', null, 'settingsOpenLibrary')
 
-    const headerActions = [openMainBtn]
+    const openAccessBtn = actionBtn('Agent 权限', () => {
+      selectTab('agent-access')
+    }, 'secondary', 'shield', 'settingsOpenAgentAccess')
+
+    const headerActions = [openAccessBtn, openMainBtn]
     // S-19, R-24. Use the same trusted folder picker and preview as the main window.
     if (ctx.packable() && snap?.view !== 'diagnostics') {
       const pack = actionBtn('打包', () => ctx.packFolder(), 'secondary', null, 'settingsPack')
@@ -3686,12 +3716,13 @@ export function createSettingsPage(ctx) {
       case 'usage': renderUsage(); break
       case 'terminal': renderTerminal(); break
       case 'shortcuts': renderShortcuts(); break
+      case 'agent-access': renderAgentAccess(); break
       case 'apps': renderApps(); break
       case 'accounts': renderAccounts(); break
       case 'help': renderHelp(opts); break
       case 'about': renderAbout(); break
     }
-    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help') {
+    if (keepScroll && activeTab !== 'providers' && activeTab !== 'usage' && activeTab !== 'help' && activeTab !== 'agent-access') {
       mainEl.scrollTop = prevTop
       if (wireFocus) {
         const box = contentEl.querySelector('.spWirings')
@@ -3916,6 +3947,8 @@ export function createSettingsPage(ctx) {
         renderActiveTab()
       } else if (reason === 'state' && ['apps', 'accounts', 'about'].includes(activeTab)) {
         renderActiveTab()
+      } else if (reason === 'state' && activeTab === 'agent-access') {
+        agentAccessHandle?.reload?.()
       } else if (reason === 'accounts' && activeTab === 'accounts') {
         renderActiveTab()
       }

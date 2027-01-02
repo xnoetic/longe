@@ -37,7 +37,7 @@ class LocalHost(unittest.TestCase):
         self.root = Path(sandbox.name) / "repo"
         self.home = Path(sandbox.name) / "profile"
         self.env = dict(os.environ, LONGE_DEV_HOME=str(self.home), LONGE_DEV_PREBUILT="1")
-        for component in ("build", "tools/lg", "contracts", "tests/applications", "host/Longe.Migrate/bin/Debug/net10.0",
+        for component in ("build", "tools/lg", "tools/longe", "contracts", "tests/applications", "host/Longe.Migrate/bin/Debug/net10.0",
                           "host/Longe.Host/bin/Debug/net10.0"):
             shutil.copytree(ROOT / component, self.root / component)
         shutil.copy2(ROOT / "lg", self.root / "lg")
