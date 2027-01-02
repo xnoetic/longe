@@ -3,7 +3,7 @@
 const KINDS = {
   card: { name: '卡片', w: 264 }, note: { name: '便签', w: 240 }, text: { name: '标题', w: 440 }, flow: { name: '流程节点', w: 176 },
   table: { name: '表格', w: 520 }, todo: { name: '待办清单', w: 340 }, timeline: { name: '时间线', w: 640 }, gantt: { name: '甘特图', w: 700 },
-  image: { name: '图片', w: 360 }, file: { name: '文件', w: 264 }
+  surface: { name: '交互卡片', w: 440 }, image: { name: '图片', w: 360 }, file: { name: '文件', w: 264 }
 }
 const STATUSES = [['idea', '想法'], ['open', '待确认'], ['discussing', '讨论中'], ['confirmed', '已确认']]
 const STATUS_NAME = Object.fromEntries(STATUSES)
@@ -66,8 +66,15 @@ function cleanCard(raw) {
   const card = { id: '', kind, x: asNumber(raw.x, -1e6, 1e6), y: asNumber(raw.y, -1e6, 1e6), w: asNumber(raw.w, MIN_W, MAX_W, KINDS[kind].w), h: asNumber(raw.h, 0, 1e5, 0), color: asColor(raw.color) }
   if (raw.locked) card.locked = true
   if (kind !== 'note') card.title = asText(raw.title)
-  if (!['todo', 'timeline', 'gantt'].includes(kind)) card.body = asText(raw.body)
-  if (kind === 'card') {
+  if (!['todo', 'timeline', 'gantt', 'surface'].includes(kind)) card.body = asText(raw.body)
+  if (kind === 'surface') {
+    // R-14. A description is opaque board data until the worker approves its exact bytes.
+    // Keep invalid records intact for recovery, even when they cannot be displayed here.
+    card.ui = raw.ui
+    if (typeof raw.receipt === 'string' && /^[a-f0-9]{64}$/.test(raw.receipt)) card.receipt = raw.receipt
+    card.w = Math.max(280, card.w)
+    card.h = Math.max(140, card.h || 360)
+  } else if (kind === 'card') {
     card.status = oneOf(raw.status, STATUSES, '')
     card.owner = asLine(raw.owner)
     card.parentId = asText(raw.parentId)
@@ -123,6 +130,7 @@ function cleanBoard(raw, { keepIds = true } = {}) {
     const card = one && typeof one === 'object' && room() ? cleanCard(one) : null
     if (!card) { dropped++; continue }
     card.id = name(one.id, 'c')
+    if (card.id !== one.id) delete card.receipt
     cards.push(card)
     board.cards.push(card)
   }

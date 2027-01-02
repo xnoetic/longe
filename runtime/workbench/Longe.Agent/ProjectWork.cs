@@ -100,11 +100,11 @@ public sealed partial class AgentDesk
 
     // #151, #175. Snapshot() runs on every poll: the projection only changes when the journal, bound root, or live cold review changes.
     private readonly Dictionary<string,(long Seq,bool Orphan,string? Root,string? LiveColdReviewId,TurnCheckSummary[] Checks)> turnCheckCache=new(StringComparer.Ordinal);
+    private string? PresentRoot(Conversation s)=>
+        s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var root) ? root : null;
     private TurnCheckSummary[] TurnChecksFor(Conversation s,bool orphan)
     {
-        string? projectRoot=null;
-        if (s.Workspace.Length>0 && TryGetPresentWorkspace(s.Workspace,false,out var presentRoot))
-            projectRoot=presentRoot;
+        var projectRoot=PresentRoot(s);
         var liveColdReviewId=activeColdReviews.GetValueOrDefault(s.Id)?.ReviewId;
         if (turnCheckCache.TryGetValue(s.Id,out var c) && c.Seq==s.Seq && c.Orphan==orphan &&
             c.Root==projectRoot && c.LiveColdReviewId==liveColdReviewId)

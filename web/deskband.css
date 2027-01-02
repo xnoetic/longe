@@ -51,8 +51,7 @@
 #deskLine {
   position:relative;height:var(--desk-line);display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;pointer-events:none
 }
-/* 右端总留一段空白，名字再多也有地方点开。 */
-.deskNames { margin-right:44px;display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden }
+.deskNames { display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden }
 #deskband .deskNames [hidden] { display:none }
 .deskLeft { flex:none;padding:0 8px;font-size:var(--text-xs);color:var(--d-quiet) }
 .deskNames button,#deskPlace { pointer-events:auto }
@@ -208,9 +207,9 @@
 }
 @container deskband (max-width:440px) {
   #deskband #deskLine { padding:0 8px 0 10px;gap:4px }
-  #deskband .deskNames { margin-right:16px }
   #deskband .deskAgent.lead { min-width:0;flex:0 1 auto;padding:0 6px;gap:6px }
   #deskband .deskAgent.lead>span { min-width:0;overflow:hidden;text-overflow:ellipsis }
+  #deskband .tight .deskAgents { min-width:0;flex:0 1 auto }
   #deskband .deskTally { padding:0 5px;gap:6px }
   #deskband .deskLeft { padding:0 4px }
 }
@@ -266,3 +265,11 @@
 .apartManifest summary { cursor:pointer;font-size:var(--text-sm) }
 .apartManifest pre { margin:8px 0 0;padding:12px;overflow:auto;font-size:var(--text-xs);background:var(--soft);border-radius:var(--r) }
 @media (forced-colors:active) { #deskband { border-top:1px solid CanvasText } }
+
+/* S-109. A separate action, never part of the count of installed applications. */
+/* 右端总留一段空白，名字再多也有地方点开。 */
+#deskband #keptSurfaces { flex:none;margin-right:44px;pointer-events:auto;gap:6px;width:auto;min-width:32px;height:calc(var(--desk-line) - 8px);min-height:0;max-height:36px;padding:0 9px;color:var(--d-quiet);font-size:var(--text-sm);border-radius:var(--d-radius,8px) }
+#deskband #keptSurfaces svg { width:16px;height:16px;fill:none }
+#deskband #keptSurfaces:hover { color:var(--d-ink);background:var(--d-hover) }
+@media(max-width:760px){#keptSurfaces span{display:none}#deskband #keptSurfaces{padding:0 6px}}
+@container deskband (max-width:440px) { #deskband #keptSurfaces { margin-right:16px } }

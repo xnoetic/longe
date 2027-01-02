@@ -70,6 +70,15 @@ public sealed partial class AgentDesk
             if (!TryStepGrant(GrantAction.Reject)) throw new DeskError("STALE");
         }
 
+        internal bool TryComputeReject(out GrantState rejectedState)
+        {
+            rejectedState=State;
+            var next=HarnessDecisions.StepGrant(State,GrantAction.Reject,true);
+            if (next.Kind!=GrantOutcomeKind.Next) return false;
+            rejectedState=next.State!.Value;
+            return true;
+        }
+
         internal void RevokeGrant()=>TryStepGrant(GrantAction.Revoke);
         internal void ExpireGrant()=>TryStepGrant(GrantAction.Expire);
     }
@@ -95,7 +104,26 @@ public sealed partial class AgentDesk
         bool calendarReminderToolEnabled=false,
         bool calendarJournalToolEnabled=false)
     {
-        internal readonly Conversation Session=s;
+        internal Conversation Session { get; private set; }=s;
+
+        // S-31 / R-6. Called under the desk lock. Append marks its failed projection
+        // read-only. Leave it that way and rebind only to the very same verified prefix.
+        internal bool TryReloadWaitingSession(Journal log)
+        {
+            try
+            {
+                var current=log.Read(Session.Id);
+                if (current.ReadOnly || current.Task!=Id || current.Phase!=JobState.Waiting ||
+                    current.Seq!=Session.Seq || current.Head!=Session.Head) return false;
+                Session=current;
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or DeskError)
+            {
+                return false;
+            }
+        }
+
         internal readonly string Id=id;
         internal readonly AccessGrant Grant=grant;
         internal readonly IModel Model=model;
@@ -338,7 +366,7 @@ public sealed partial class AgentDesk
         var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,
-            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot));
+            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot),projectRoot:PresentRoot(s));
         Summarize(s,result);
         return new CompressView(s.Seq,result.Before,result.After,result.References);
     }
@@ -368,7 +396,7 @@ public sealed partial class AgentDesk
         try
         {
             result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,
-                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
         }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^result.RetainedCount..]],compacted:true);
@@ -945,6 +973,7 @@ public sealed partial class AgentDesk
         List<List<Line>> units;
         long baseRevision;
         string basePrefixDigest,permRev,defaultSummary;
+        Longe.Agent.Core.ContractLedgerSnapshot? contractLedger;
         int beforeBytes;
         lock (sync)
         {
@@ -960,8 +989,10 @@ public sealed partial class AgentDesk
             beforeBytes=Meter(job,job.NextTurn()).UncalibratedInput;
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
             var effectiveMaxInput=EffectiveMaxInputOf(job.Snapshot);
+            contractLedger=ContractLedgerBuilder.BuildFromSession(job.Session,job.Id,job.ActivePlan,openOps,
+                projectRoot:job.Project?.Root);
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode,contractLedger);
         }
 
         string? extraSummary=null;
@@ -1026,7 +1057,7 @@ public sealed partial class AgentDesk
             var cp=new TurnCheckpointRecord(Wire.Id(),s.Id,job.Id,sourceStart,baseRevision,lastToolSeq,
                 baseRevision,basePrefixDigest,job.Snapshot.Generation,job.Snapshot.SnapshotId,permRev,
                 sourceRefs,openOps,artifactIds,Wire.Hash(Wire.Utf8.GetBytes(sanitizedSummary)),
-                beforeBytes,afterBytes,continuationStep);
+                beforeBytes,afterBytes,continuationStep,ContractLedger:contractLedger);
             log.Append(s,new Note("turnCheckpoint",sanitizedSummary,job.Id,Step:continuationStep,
                 Generation:binding.Generation,Usage:new Usage(beforeBytes,afterBytes),
                 Code:"LOCAL_BYTES",References:sourceRefs,Checkpoint:cp));
@@ -1196,7 +1227,7 @@ public sealed partial class AgentDesk
             try
             {
                 result=ContextView.Compact(s,rows,ignoreBusy:true,previousSidecar:sidecar,erasedIds:erased,
-                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
             }
             catch (DeskError)
             {
