@@ -14,6 +14,14 @@
 
 ## 按模块索引
 
+### Workbench / Web
+
+- [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
+
+### Host / Windows
+
+- [316-window-layout.md](316-window-layout.md) — 主窗正常关闭后缺少会话布局引用（PR #316）
+
 ### 拾页笔记
 
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
