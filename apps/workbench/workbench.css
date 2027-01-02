@@ -63,7 +63,6 @@ pre{max-width:100%}
 [role=tablist] button[aria-selected=true]{color:var(--accent);font-weight:var(--weight-semibold)}
 [role=tablist] button[aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--accent)}
 [role=tablist] button:hover:not(:disabled){background:transparent;color:var(--accent)}
-#tabs{padding-left:var(--gutter);gap:34px;flex:none}
 .wrap{width:min(820px,calc(100% - 64px));margin-inline:auto}
 @container desk (min-width:935px){.wrap{width:clamp(720px,67%,915px)}}
 :root[data-chat-width=wide] .wrap{width:min(1160px,calc(100% - 48px))}
@@ -74,6 +73,9 @@ pre{max-width:100%}
 #record{display:flex;flex-direction:column;align-items:stretch}
 #record article{scroll-margin-top:20px;overflow-wrap:anywhere}
 #record article:focus{outline-offset:3px}
+#record article.traceLinked{border-radius:10px;box-shadow:inset 3px 0 0 var(--accent);background:color-mix(in srgb,var(--tint) 52%,transparent);transition:background-color .4s ease,box-shadow .4s ease}
+#record .user.traceLinked{border-radius:14px;box-shadow:0 0 0 1.5px color-mix(in srgb,var(--accent) 55%,transparent);background:color-mix(in srgb,var(--tint) 58%,var(--soft))}
+@media (prefers-reduced-motion:reduce){#record article.traceLinked{transition:none}}
 #record .user{margin:28px 0 0 auto;max-width:min(90%,670px);background:var(--code);border-radius:16px;line-height:var(--leading-ui);padding:10px 16px}
 #record .user:first-child{margin-top:4px}
 #record .user[data-delivery-state]{border:1px dashed var(--line);opacity:.86}
