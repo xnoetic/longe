@@ -119,6 +119,13 @@ const bundledApps = {
     ['rect',{ class:'am-ink',x:4.4,y:3.2,width:15.2,height:17.6,rx:2.4 }],
     ['path',{ class:'am-ink',d:'M8.4 3.2v17.6M11 8.6h5.8M11 12.2h4.2' }],
     ['circle',{ class:'am-red',cx:15.5,cy:16.3,r:2.2 }]
+  ]],
+  'ai.longe.github': ['github', [
+    ['rect',{ class:'am-wash am-ink',x:3.2,y:3.2,width:17.6,height:17.6,rx:3.6 }],
+    ['path',{ class:'am-ink',d:'M8.4 7.4v9.2M15.6 10.6v2.2a3.2 3.2 0 0 1-3.2 3.2H8.4' }],
+    ['circle',{ class:'am-ink',cx:8.4,cy:7.4,r:1.7 }],
+    ['circle',{ class:'am-ink',cx:8.4,cy:16.6,r:1.7 }],
+    ['circle',{ class:'am-red',cx:15.6,cy:8.6,r:2.1 }]
   ]]
 }
 
