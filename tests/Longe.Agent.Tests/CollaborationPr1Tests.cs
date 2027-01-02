@@ -490,7 +490,8 @@ public sealed class CollaborationPr1Tests : IDisposable
     public void CA11_CA12_CA13_CA14_CharterGate_Confirmation_Separation_FailClosed_And_DataBoundary()
     {
         var clock = new ManualClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
-        var gate = new ExecutableCharterGate(clock, TimeSpan.FromMilliseconds(200));
+        // Far more than any evaluation takes, so that a busy computer is not mistaken for a verdict.
+        var gate = new ExecutableCharterGate(clock, TimeSpan.FromSeconds(60));
 
         var doc = new CharterDocument(
             "ch-1", "1.0.0",
@@ -575,7 +576,8 @@ public sealed class CollaborationPr1Tests : IDisposable
             FaultInjector: _ => throw new InvalidOperationException("boom")));
         Assert.Equal(GateVerdict.DenyGateError, threw);
 
-        var timedOut = gate.Evaluate(new(doc, confirmed, CharterSourceKind.TrustedUiCharter, "exec-subj",
+        var impatient = new ExecutableCharterGate(clock, TimeSpan.FromMilliseconds(200));
+        var timedOut = impatient.Evaluate(new(doc, confirmed, CharterSourceKind.TrustedUiCharter, "exec-subj",
             CharterRole.Executor, CharterAction.WriteCandidate, CharterResource.CandidateCode,
             doc.CandidateDigest, doc.PolicyDigest, doc.FixtureDigest, true,
             FaultInjector: ct => { Thread.Sleep(500); return GateErrorState.Ok; }));

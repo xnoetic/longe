@@ -91,7 +91,7 @@ public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered
 public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<Declaration> Declarations,
     bool Outdated, bool Fields, string Contract, IReadOnlyList<string> Capabilities, IReadOnlyList<string> Experimental)
 {
-    /// <summary>R-111. Declared packageId from the strict manifest (empty when manifest could not be parsed).</summary>
+    /// <summary>R-112. Declared packageId from the strict manifest (empty when manifest could not be parsed).</summary>
     public string PackageId { get; init; } = "";
     // R-29. The interface names in the three optional fields.
     public IReadOnlyList<string> Provides { get; init; } = [];
@@ -211,7 +211,7 @@ public static class Admission
     /// <summary>R-91, D-71 third point. Terminal replacement is closed until workbench R-23 is revised.</summary>
     public static bool TerminalTakeoverAllowed(PackageFacts p) => !p.Supersedes.Contains(WorkbenchTerminalInterface);
 
-    /// <summary>R-111, D-144 Q2. Built-in account providers (https://github.com) are strictly bound to
+    /// <summary>R-112, D-144 Q2. Built-in account providers (https://github.com) are strictly bound to
     /// the official bundled package (ai.longe.github signed by the bundled trust root).</summary>
     public static bool BuiltInAccountProviderAllowed(PackageFacts p)
     {

@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Longe.Core;
 
-// M19 #440 (R-114, D-144 Q1, A-209).
+// M19 #440 (R-115, D-144 Q1, A-213).
 // Host-owned closed GitHub write action channel (`comment`, `reviewComment`, `createIssue`,
 // `setIssueState`, `addLabels`, `removeLabel`, `submitReview`), tiered host confirmation,
 // single-use bound confirmation tickets, serial rate-throttled writes (>=1s & Retry-After),
@@ -139,7 +139,7 @@ public sealed partial class ApplicationCenter
     private DateTimeOffset lastGitHubWriteSentUtc = DateTimeOffset.MinValue;
     private DateTimeOffset githubRetryAfterUtc = DateTimeOffset.MinValue;
 
-    /// <summary>Test-only override for minimum delay between serial GitHub writes (default 1s per R-114).</summary>
+    /// <summary>Test-only override for minimum delay between serial GitHub writes (default 1s per R-115).</summary>
     internal TimeSpan? GitHubWriteMinIntervalOverride { get; init; }
 
     private sealed class ActiveGitHubTicket(
@@ -194,7 +194,7 @@ public sealed partial class ApplicationCenter
             var loaded = DevelopmentProfile.Load<GitHubActionLedgerRecord>(home, GitHubActionLedgerRecord.File, 1024 * 1024);
             lock (githubActionGate)
             {
-                // Any record left inFlight across Host restart deterministically becomes unknownOutcome (R-114).
+                // Any record left inFlight across Host restart deterministically becomes unknownOutcome (R-115).
                 githubActionLedger = (loaded.Records ?? [])
                     .Select(r => r.State == "inFlight" ? r with { State = "unknownOutcome" } : r)
                     .ToList();
@@ -212,7 +212,7 @@ public sealed partial class ApplicationCenter
         DevelopmentProfile.Store(home, GitHubActionLedgerRecord.File, new GitHubActionLedgerRecord(1, trimmed));
     }
 
-    /// <summary>R-114. Lists pending confirmation tickets and unresolved unknownOutcome records for trusted UI.</summary>
+    /// <summary>R-115. Lists pending confirmation tickets and unresolved unknownOutcome records for trusted UI.</summary>
     public GitHubActionPendingView GetGitHubPendingActions()
     {
         if (unavailable) throw new HostError("READ_ONLY");
@@ -235,7 +235,7 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    /// <summary>R-114. Executes a GitHub write action requested directly by the active ai.longe.github page.
+    /// <summary>R-115. Executes a GitHub write action requested directly by the active ai.longe.github page.
     /// Applies D-144 Q1 tiered confirmation: low-impact explicit clicks proceed directly;
     /// closing another user's Issue, closing/reopening any PR, and ALL submitReview actions return
     /// a pending host confirmation ticket (GITHUB_CONFIRMATION_REQUIRED) with zero outbound write.</summary>
@@ -303,7 +303,7 @@ public sealed partial class ApplicationCenter
             .ConfigureAwait(false);
     }
 
-    /// <summary>R-114, D-144 Q1. Creates a mandatory host-confirmation ticket for an Agent or Workbench write proposal.
+    /// <summary>R-115, D-144 Q1. Creates a mandatory host-confirmation ticket for an Agent or Workbench write proposal.
     /// NEVER dispatches directly.</summary>
     public GitHubActionTicketView ProposeGitHubAction(GitHubActionProposeRequest req)
     {
@@ -323,7 +323,7 @@ public sealed partial class ApplicationCenter
         return ticket.View();
     }
 
-    /// <summary>R-114. Trusted UI only. Confirms a pending ticket, checks account/digest/PR headSha drift,
+    /// <summary>R-115. Trusted UI only. Confirms a pending ticket, checks account/digest/PR headSha drift,
     /// atomically consumes the ticket once, and executes the serial write.</summary>
     public async Task<GitHubActionResultView> ConfirmGitHubActionAsync(
         GitHubActionConfirmRequest req, CancellationToken ct = default)
@@ -368,7 +368,7 @@ public sealed partial class ApplicationCenter
             throw new HostError("GITHUB_CONFIRMATION_INVALID", 409);
         }
 
-        // R-114: For submitReview, verify live PR head.sha has NOT drifted since confirmation opened!
+        // R-115: For submitReview, verify live PR head.sha has NOT drifted since confirmation opened!
         if (ticket.Kind == GitHubActionKind.SubmitReview)
         {
             var liveHeadSha = await FetchGitHubPullHeadShaAsync(
@@ -387,7 +387,7 @@ public sealed partial class ApplicationCenter
             .ConfigureAwait(false);
     }
 
-    /// <summary>R-114. Trusted UI cancels a pending confirmation ticket (zero outbound calls).</summary>
+    /// <summary>R-115. Trusted UI cancels a pending confirmation ticket (zero outbound calls).</summary>
     public GitHubActionTicketView CancelGitHubAction(GitHubActionCancelRequest req)
     {
         if (unavailable) throw new HostError("READ_ONLY");
@@ -402,7 +402,7 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    /// <summary>R-114. Performs EXACTLY ONE read-only query using the original sending account to check whether
+    /// <summary>R-115. Performs EXACTLY ONE read-only query using the original sending account to check whether
     /// an unknownOutcome write landed on GitHub. If not found, marks notFoundUncertain and NEVER claims it was not sent.</summary>
     public async Task<GitHubActionResultView> ReconcileGitHubActionAsync(
         GitHubActionReconcileRequest req, CancellationToken ct = default)
@@ -462,7 +462,7 @@ public sealed partial class ApplicationCenter
         var now = NetworkClock.GetUtcNow();
         var targetLabel = input.Number is { } n ? $"{input.Owner}/{input.Repo}#{n}" : $"{input.Owner}/{input.Repo}";
 
-        // R-114: Persist inFlight/unknownOutcome record BEFORE sending the HTTP write request!
+        // R-115: Persist inFlight/unknownOutcome record BEFORE sending the HTTP write request!
         var persisted = new PersistedGitHubActionRecord(
             recordId, "inFlight", action, master.Issuer, master.ClientId, provider.ApiOrigin,
             master.Subject!, master.DisplayName ?? master.Subject!,

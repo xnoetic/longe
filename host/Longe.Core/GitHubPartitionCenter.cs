@@ -5,24 +5,24 @@ using System.Text.Json.Nodes;
 
 namespace Longe.Core;
 
-/// <summary>R-115. Pending-erase marker record persisted under Host profile so crash-restart continues blocking reads.</summary>
+/// <summary>R-116. Pending-erase marker record persisted under Host profile so crash-restart continues blocking reads.</summary>
 public sealed record GitHubEraseMarkerLedger(int Schema, string[] ErasingPartitions)
 {
     public const string File = "github-erasing-partitions.json";
     public static readonly GitHubEraseMarkerLedger Empty = new(1, []);
 }
 
-/// <summary>R-115. Unsent draft count preview for a GitHub account before sign-out.</summary>
+/// <summary>R-116. Unsent draft count preview for a GitHub account before sign-out.</summary>
 public sealed record GitHubDraftCountView(int DraftCount, string? AccountDisplayName);
 
-// M19 #439 (R-115, D-144 Q8). Host-side opaque GitHub account partition derivation,
+// M19 #439 (R-116, D-144 Q8). Host-side opaque GitHub account partition derivation,
 // mandatory partition injection into Longe.GitHub.Worker calls, and crash-safe sign-out/revoke erasure.
 public sealed partial class ApplicationCenter
 {
     private readonly Lock githubPartitionGate = new();
     private readonly HashSet<string> githubErasingPartitions = new(StringComparer.Ordinal);
 
-    /// <summary>R-115. Computes an opaque 32-hex partition ID bound to (profile, issuer, clientId, numeric subject).
+    /// <summary>R-116. Computes an opaque 32-hex partition ID bound to (profile, issuer, clientId, numeric subject).
     /// Pages never see raw account primary keys and cannot address another account's partition.</summary>
     public static string ComputeGitHubPartitionId(string profileId, string issuer, string clientId, string subject)
     {
@@ -98,7 +98,7 @@ public sealed partial class ApplicationCenter
         DevelopmentProfile.Store(home, GitHubEraseMarkerLedger.File, record);
     }
 
-    /// <summary>R-115. Called during startup recovery to complete any partition erasures interrupted by a Host crash.</summary>
+    /// <summary>R-116. Called during startup recovery to complete any partition erasures interrupted by a Host crash.</summary>
     internal async Task SweepPendingGitHubPartitionErasuresAsync()
     {
         string[] pending;
@@ -120,7 +120,7 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    /// <summary>R-115. Marks a partition pending-erase atomically BEFORE stopping the worker or deleting files
+    /// <summary>R-116. Marks a partition pending-erase atomically BEFORE stopping the worker or deleting files
     /// so any concurrent or post-crash read fails closed with GITHUB_CACHE_ERASING, then deletes ONLY that partition.</summary>
     internal async Task EraseGitHubPartitionAsync(
         string issuer, string clientId, string? subject, CancellationToken cancellationToken = default, bool simulateCrashBeforeDelete = false)
@@ -180,7 +180,7 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    /// <summary>R-115. Rewrites worker input for ai.longe.github so the page can NEVER forge or target
+    /// <summary>R-116. Rewrites worker input for ai.longe.github so the page can NEVER forge or target
     /// another account's partitionId, and fails closed with GITHUB_CACHE_ERASING while erasure is in progress.</summary>
     internal JsonElement InjectGitHubWorkerPartition(string appIdentity, JsonElement input)
     {
@@ -202,7 +202,7 @@ public sealed partial class ApplicationCenter
         return doc.RootElement.Clone();
     }
 
-    /// <summary>R-115. Reads unsent draft count for a GitHub account before sign-out confirmation.</summary>
+    /// <summary>R-116. Reads unsent draft count for a GitHub account before sign-out confirmation.</summary>
     public GitHubDraftCountView GetGitHubDraftCount(AccountSignOutRequest input)
     {
         if (unavailable) throw new HostError("READ_ONLY");

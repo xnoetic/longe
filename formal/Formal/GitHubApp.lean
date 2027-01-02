@@ -5,7 +5,7 @@ import Formal.References
 import Formal.WorkerTaint
 
 /-!
-Longe Host · M19 白瓷 GitHub 应用、设备流账户、只读 GraphQL、动作通道与生态接线（D-144，R-111～R-115，
+Longe Host · M19 白瓷 GitHub 应用、设备流账户、只读 GraphQL、动作通道与生态接线（D-144，R-112～R-116，
 工作台 R-77，日历 R-8，#435、#436）。先于实现写成，照语义包写。
 
 全部 43 条性质零 `sorry`、零 `native_decide`，仅依赖 Lean 三条标准公理。
@@ -38,7 +38,7 @@ open Formal.AppNetwork
 open Formal.References
 open Formal.WorkerTaint
 
-/-! ## 1. 内置封闭账户提供方目录与 OIDC 同源正交边界（R-83、R-111） -/
+/-! ## 1. 内置封闭账户提供方目录与 OIDC 同源正交边界（R-83、R-112） -/
 
 def officialGitHubIssuer : String := "https://github.com"
 def officialGitHubPackageId : String := "ai.longe.github"
@@ -184,7 +184,7 @@ theorem non_official_app_cannot_use_builtin_github (req : ProviderBindRequest)
   simp only [hnoLoop, hbi, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hcfg]
   rcases hmismatch with h | h | h <;> simp [h]
 
-/-! ## 2. RFC 8628 设备流状态机、单调退避与零落盘（R-111） -/
+/-! ## 2. RFC 8628 设备流状态机、单调退避与零落盘（R-112） -/
 
 inductive DeviceFlowPhase where
   | polling
@@ -313,7 +313,7 @@ theorem missing_subject_or_token_never_persists_master (s : DeviceFlowState)
   | timedOut => simp [stepDeviceFlow, hp]
   | failed _ => simp [stepDeviceFlow, hp]
 
-/-! ## 3. 单账户共享 `ghu_`、单飞单次轮换刷新与 `bad_refresh_token` 清理（R-112） -/
+/-! ## 3. 单账户共享 `ghu_`、单飞单次轮换刷新与 `bad_refresh_token` 清理（R-113） -/
 
 structure SharedAccessEntry where
   accountKey : String
@@ -396,7 +396,7 @@ theorem single_flight_refresh_at_most_one_request (s : RotationState) (acct : St
   · simp [h]
   · simp [h]
 
-/-! ## 4. 账户分区缓存退登擦除与崩溃重启保护（R-42、R-85、R-115） -/
+/-! ## 4. 账户分区缓存退登擦除与崩溃重启保护（R-42、R-85、R-116） -/
 
 inductive PartitionStatus where
   | active
@@ -488,7 +488,7 @@ theorem erase_account_preserves_other_account (ps : List PartitionEntry) (pid ot
   unfold finishPartitionErase beginPartitionErase
   rw [partitionStatusOf_set_other _ _ _ _ hne, partitionStatusOf_set_other _ _ _ _ hne]
 
-/-! ## 5. 清单只读 GraphQL、受控 `If-None-Match` / `304` 与响应头白名单（R-79、R-80、R-113） -/
+/-! ## 5. 清单只读 GraphQL、受控 `If-None-Match` / `304` 与响应头白名单（R-79、R-80、R-114） -/
 
 inductive GraphQlOpKind where
   | singleQuery
@@ -722,7 +722,7 @@ theorem github_response_headers_never_leak_set_cookie (headers : List (String ×
   · intro heq; rw [heq] at hcont; simp [allowedGitHubResponseHeaders, allowedResponseHeaders] at hcont
   · intro heq; rw [heq] at hcont; simp [allowedGitHubResponseHeaders, allowedResponseHeaders] at hcont
 
-/-! ## 6. `github` 扩展指针解析、公私仓密级现查与 Q8 私有仓正文禁落盘（R-87、R-115、工作台 R-77） -/
+/-! ## 6. `github` 扩展指针解析、公私仓密级现查与 Q8 私有仓正文禁落盘（R-87、R-116、工作台 R-77） -/
 
 structure GitHubPointer where
   owner : String
@@ -876,7 +876,7 @@ theorem private_internal_unknown_body_never_persisted (vis : RepoVisibility)
 theorem user_draft_always_persistable (vis : RepoVisibility) :
     canPersistBodyToDisk vis true = true := rfl
 
-/-! ## 7. 宿主 GitHub 动作通道、分级确认与 `unknownOutcome` 恢复（R-114、工作台 R-77） -/
+/-! ## 7. 宿主 GitHub 动作通道、分级确认与 `unknownOutcome` 恢复（R-115、工作台 R-77） -/
 
 inductive GitHubActionKind where
   | comment

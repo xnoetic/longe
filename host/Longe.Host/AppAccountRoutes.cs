@@ -42,7 +42,7 @@ internal static class AppAccountRoutes
                 HostJsonContext.Strict.AccountLoginStatusView);
         });
 
-        // R-111. Trusted UI re-opens the host-validated verification_uri in the system browser during Device Flow.
+        // R-112. Trusted UI re-opens the host-validated verification_uri in the system browser during Device Flow.
         app.MapPost("/api/accounts/login/{loginId}/open-browser", async (string loginId, HttpRequest request, CancellationToken token) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
@@ -50,7 +50,7 @@ internal static class AppAccountRoutes
             return Results.Json(center.GetAccountLoginStatus(loginId), HostJsonContext.Strict.AccountLoginStatusView);
         });
 
-        // R-111. Trusted UI / onboarding query for the signed-in account's GitHub App installations (0-install & SSO guidance).
+        // R-112. Trusted UI / onboarding query for the signed-in account's GitHub App installations (0-install & SSO guidance).
         app.MapPost("/api/accounts/github/installations", async (AccountTargetRequest input, HttpRequest request, CancellationToken token) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);

@@ -9,7 +9,7 @@ namespace Longe.Core;
 /// trusted user confirmation (refused on ordinary <c>window.Longe.request</c>).</summary>
 public sealed record ConfirmRule(string Path, string[] Methods);
 
-/// <summary>R-77, R-95, R-113. One network destination declared in an application manifest.</summary>
+/// <summary>R-77, R-95, R-114. One network destination declared in an application manifest.</summary>
 public sealed record NetworkDestination(
     string Id,
     string Origin,
@@ -36,7 +36,7 @@ public sealed record NetworkWidening(
     WidenedMethodItem[] AddedMethods,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WeakenedConfirmItem[]? WeakenedConfirmations = null);
 
-/// <summary>R-79, R-85, R-113. Page request forwarded by the shell over the host proxy endpoint.
+/// <summary>R-79, R-85, R-114. Page request forwarded by the shell over the host proxy endpoint.
 /// Unknown properties such as <c>url</c> or <c>headers</c> are rejected by strict JSON deserialization.</summary>
 public sealed record AppNetworkRequest(
     string Key,
@@ -375,7 +375,7 @@ public static class AppNetworkPolicy
         d.RequiresConfirmation is { Length: > 0 } rules &&
         rules.Any(r => r.Methods.Contains(method, StringComparer.Ordinal) && ConfirmPathMatches(r.Path, path));
 
-    /// <summary>R-77, R-95, R-113 (validDest).</summary>
+    /// <summary>R-77, R-95, R-114 (validDest).</summary>
     public static bool IsValidDestination(NetworkDestination? d)
     {
         if (d == null || !IsValidDestId(d.Id) || !IsValidOrigin(d.Origin)) return false;
@@ -402,7 +402,7 @@ public static class AppNetworkPolicy
         return ns.All(IsValidDestination);
     }
 
-    /// <summary>R-78, R-95, R-113 (destCoveredBy).</summary>
+    /// <summary>R-78, R-95, R-114 (destCoveredBy).</summary>
     public static bool DestCoveredBy(NetworkDestination oldD, NetworkDestination newD) =>
         string.Equals(oldD.Id, newD.Id, StringComparison.Ordinal) &&
         string.Equals(oldD.Origin, newD.Origin, StringComparison.Ordinal) &&
@@ -625,7 +625,7 @@ public static class AppNetworkPolicy
         return (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
     }
 
-    /// <summary>R-113 (validEtag). Strict RFC 9110 entity-tag validation (1..256 chars, optional W/,
+    /// <summary>R-114 (validEtag). Strict RFC 9110 entity-tag validation (1..256 chars, optional W/,
     /// double-quoted visible ASCII 0x21..0x7E excluding '"' and '\', zero CR/LF/whitespace/control chars).</summary>
     public static bool IsValidEtag(string? s)
     {
@@ -640,11 +640,11 @@ public static class AppNetworkPolicy
         return true;
     }
 
-    /// <summary>R-113 (admitIfNoneMatch). Only GET/HEAD may carry a valid RFC 9110 If-None-Match header.</summary>
+    /// <summary>R-114 (admitIfNoneMatch). Only GET/HEAD may carry a valid RFC 9110 If-None-Match header.</summary>
     public static bool AdmitIfNoneMatch(string method, string? ifNoneMatch) =>
         ifNoneMatch == null || ((method is "GET" or "HEAD") && IsValidEtag(ifNoneMatch));
 
-    /// <summary>R-80, R-113 (allowedContentType). Closed JSON and text media types plus empty 204
+    /// <summary>R-80, R-114 (allowedContentType). Closed JSON and text media types plus empty 204
     /// (and empty 304 when explicitly allowed for conditional If-None-Match requests).</summary>
     public static bool AllowedContentType(int status, long bodyBytes, string? rawMediaType, bool hadIfNoneMatch = false)
     {
@@ -673,7 +673,7 @@ public static class AppNetworkPolicy
         return result;
     }
 
-    /// <summary>R-80, R-113 (evaluateResponse). Mapping: Formal.AppNetwork.evaluateResponse and Formal.GitHubApp.evaluateConditionalResponse.</summary>
+    /// <summary>R-80, R-114 (evaluateResponse). Mapping: Formal.AppNetwork.evaluateResponse and Formal.GitHubApp.evaluateConditionalResponse.</summary>
     public static NetworkResponseVerdict EvaluateResponse(
         NetworkLimits limits,
         int status,
@@ -692,7 +692,7 @@ public static class AppNetworkPolicy
         return NetworkResponseVerdict.Deliver(status);
     }
 
-    /// <summary>R-113. Pure replay helper mirroring Formal.GitHubApp.evaluateConditionalResponse.</summary>
+    /// <summary>R-114. Pure replay helper mirroring Formal.GitHubApp.evaluateConditionalResponse.</summary>
     public static string EvaluateConditionalResponse(
         bool appActive, bool genMatch, bool hadIfNoneMatch,
         int status, long bodyBytes, string mediaType,

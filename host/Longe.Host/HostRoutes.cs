@@ -29,7 +29,8 @@ internal static class HostRoutes
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
         RemoteDaemonService? remoteDaemon = null,
         RemoteClientBridge? remoteBridge = null,
-        CalendarVibeService? calendarVibe = null)
+        CalendarVibeService? calendarVibe = null,
+        INoteSubanExecutor? noteSubanExecutor = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
         WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
@@ -191,6 +192,11 @@ internal static class HostRoutes
         MapShiyeMigration(app, center);
         MapShiyeCapture(app, center, borrowDesk);
         MapShiyeTypeset(app, center);
+        NoteSubanRoutes.Map(app, new NoteSubanService(
+            center,
+            new NoteSubanAgentSettings(cleaner.Home),
+            health,
+            noteSubanExecutor ?? new DeskNoteSubanExecutor(borrowDesk)));
         MapExternalPublish(app, center);
         MapCalendar(app, center, borrowDesk);
 

@@ -4,17 +4,17 @@ using System.Text.Json.Serialization;
 
 namespace Longe.Core;
 
-// M19 (#433, #435, #436, #437, #438, #440, #441), D-144, Host R-111..R-115, Workbench R-77, Calendar R-8.
+// M19 (#433, #435, #436, #437, #438, #440, #441), D-144, Host R-112..R-116, Workbench R-77, Calendar R-8.
 // Pure, deterministic policy implementations mirroring Formal.GitHubApp (103 replay vectors).
 
-/// <summary>R-111. Authentication flow kind for an account provider.</summary>
+/// <summary>R-112. Authentication flow kind for an account provider.</summary>
 public enum AccountAuthFlow
 {
     OidcPkce,
     GitHubDeviceCode
 }
 
-/// <summary>R-111, D-144 Q2/Q5. Closed built-in non-OIDC provider descriptor with statically pinned endpoints.
+/// <summary>R-112, D-144 Q2/Q5. Closed built-in non-OIDC provider descriptor with statically pinned endpoints.
 /// Universal OIDC same-origin discovery (R-83) is NEVER relaxed for non-built-in issuers.</summary>
 public sealed record WellKnownAccountProvider(
     string Issuer,
@@ -30,7 +30,7 @@ public sealed record WellKnownAccountProvider(
     string WebOrigin,
     string ApiOrigin);
 
-/// <summary>R-111. Closed built-in account provider registry (production entry: https://github.com only).</summary>
+/// <summary>R-112. Closed built-in account provider registry (production entry: https://github.com only).</summary>
 public static class WellKnownAccountProviders
 {
     public const string GitHubIssuer = "https://github.com";
@@ -82,7 +82,7 @@ public static class WellKnownAccountProviders
     public static WellKnownAccountProvider? TryGet(string? issuer) =>
         IsBuiltInIssuer(issuer) ? GitHub : null;
 
-    /// <summary>R-111. Constructs a developer-mode loopback test provider bound strictly to an allowlisted loopback origin.</summary>
+    /// <summary>R-112. Constructs a developer-mode loopback test provider bound strictly to an allowlisted loopback origin.</summary>
     public static WellKnownAccountProvider ForDevLoopback(string webLoopbackOrigin, string? apiLoopbackOrigin = null)
     {
         var web = webLoopbackOrigin.TrimEnd('/');
@@ -102,7 +102,7 @@ public static class WellKnownAccountProviders
             ApiOrigin: api);
     }
 
-    /// <summary>R-111. Verifies that a remote verification_uri returned by device authorization matches
+    /// <summary>R-112. Verifies that a remote verification_uri returned by device authorization matches
     /// the provider's exact pinned origin and fixed <c>/login/device</c> path (never opens phishing URLs).</summary>
     public static bool IsValidVerificationUri(WellKnownAccountProvider provider, string? rawUri)
     {
@@ -118,10 +118,10 @@ public static class WellKnownAccountProviders
     }
 }
 
-/// <summary>R-113. One read-only GraphQL query declared in a manifest <c>network</c> destination.</summary>
+/// <summary>R-114. One read-only GraphQL query declared in a manifest <c>network</c> destination.</summary>
 public sealed record ManifestGraphQlQuery(string Id, string Document);
 
-/// <summary>R-113. Classification of a parsed GraphQL document. Mapping: Formal.GitHubApp.GraphQlOpKind.</summary>
+/// <summary>R-114. Classification of a parsed GraphQL document. Mapping: Formal.GitHubApp.GraphQlOpKind.</summary>
 public enum GraphQlOpKind
 {
     SingleQuery,
@@ -131,7 +131,7 @@ public enum GraphQlOpKind
     ParseError
 }
 
-/// <summary>R-113. Zero-dependency GraphQL lexer/parser verifying that every manifest query document
+/// <summary>R-114. Zero-dependency GraphQL lexer/parser verifying that every manifest query document
 /// contains ONLY fragment definitions and EXACTLY ONE read-only query operation (no mutation, subscription,
 /// or multiple operations — immune to comments, string literals, block strings, aliases, and directives).</summary>
 public static class GraphQlPolicy
@@ -465,7 +465,7 @@ public sealed record GitHubActionCheckRequest(
 
 public enum CalendarVibeSourceKind { GhCli, GitHubAppCache, Unavailable }
 
-/// <summary>R-111..R-115, Workbench R-77, Calendar R-8. Pure deterministic functions mirrored 1:1 with
+/// <summary>R-112..R-116, Workbench R-77, Calendar R-8. Pure deterministic functions mirrored 1:1 with
 /// <c>formal/Formal/GitHubApp.lean</c> and replayed by <c>GitHubAppFormalVectorTests</c>.</summary>
 public static class GitHubAppPolicy
 {

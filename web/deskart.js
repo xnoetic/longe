@@ -90,7 +90,7 @@ export function agentMark(id) {
   return svg
 }
 
-// 默认四款随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
+// 默认五款随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
 const bundledApps = {
   'ai.longe.shiye': ['shiye', [
     ['path',{ class:'am-wash am-ink',d:'M6 3h7.8l4.2 4.2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z' }],
@@ -113,6 +113,12 @@ const bundledApps = {
     ['rect',{ class:'am-wash am-ink',x:12.5,y:13.6,width:8.7,height:6.8,rx:1.9 }],
     ['path',{ class:'am-ink',d:'M11.5 7c3.7 0 5.3 2 5.3 6.6M9.1 17h3.4' }],
     ['circle',{ class:'am-red',cx:6.6,cy:17,r:2.3 }]
+  ]],
+  'ai.longe.ledger': ['ledger', [
+    ['path',{ class:'am-wash',d:'M4.4 5.6A2.4 2.4 0 0 1 6.8 3.2h1.6v17.6H6.8a2.4 2.4 0 0 1-2.4-2.4Z' }],
+    ['rect',{ class:'am-ink',x:4.4,y:3.2,width:15.2,height:17.6,rx:2.4 }],
+    ['path',{ class:'am-ink',d:'M8.4 3.2v17.6M11 8.6h5.8M11 12.2h4.2' }],
+    ['circle',{ class:'am-red',cx:15.5,cy:16.3,r:2.2 }]
   ]],
   'ai.longe.github': ['github', [
     ['rect',{ class:'am-wash am-ink',x:3.2,y:3.2,width:17.6,height:17.6,rx:3.6 }],

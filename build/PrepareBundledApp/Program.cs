@@ -14,21 +14,22 @@ using Longe.PluginArtifacts;
 // the two signed files of each, plus the program of the one that brings one.
 //   dotnet run --project build/PrepareBundledApp
 //     compares what is signed with the sources. Ordinary builds do this and never sign.
-//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye|calendar --write [--rotate-development-fixture]
+//   dotnet run --project build/PrepareBundledApp -- workbench|skills|shiye|calendar|whiteboard|ledger --write [--rotate-development-fixture]
 //     signs one of them. Development fixtures only: the private part of the key exists only in this process, so
 //     signing again changes the publisher, and that has to be asked for.
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "github","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "github","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|github --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "ledger" or "github","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "ledger" or "github","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|ledger|github --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
 if (which is null or "whiteboard") await WhiteboardAsync();
+if (which is null or "ledger") await LedgerAsync();
 if (which is null or "github") await GitHubAsync();
 
 async Task WorkbenchAsync()
@@ -70,8 +71,9 @@ async Task SkillLibraryAsync()
         file,archive,"apps/retired-skills-identities.json",project,wanted);
 }
 
-// M15-5 (#332), D-116, R-37, R-44, R-45, M15-11 (#339 Part 2). Shiye Notes with its background worker,
-// private directory, and single-source fragment sanitizer (`web/fragment-sanitizer.js`).
+// M15-5 (#332), D-116, R-37, R-44, R-45, M15-11 (#339 Part 2), D-145. Shiye Notes with its background worker,
+// private directory, single-source fragment sanitizer (`web/fragment-sanitizer.js`), and scoped Suban typography
+// stylesheets directly from `vendor/suban/src/Suban/wwwroot/`.
 async Task ShiyeAsync()
 {
     const string file = "apps/shiye-catalog.json", archive = "apps/shiye-program.zip";
@@ -79,7 +81,10 @@ async Task ShiyeAsync()
     string[] wanted = ["Longe.AppWorker.dll","Longe.Shiye.Worker.dll"];
     await WorkerBundledAsync("shiye","apps/shiye",["shiye.css","provenance.js","shiye.js"],
         file,archive,"apps/retired-shiye-identities.json",project,wanted,
-        [("/* @fragment-sanitizer.js */","web/fragment-sanitizer.js",WrapFragmentSanitizer)]);
+        [
+            ("/* @fragment-sanitizer.js */","web/fragment-sanitizer.js",WrapFragmentSanitizer),
+            ("/* @suban.css */","vendor/suban/src/Suban/wwwroot/tokens.css",BuildShiyeSubanCss)
+        ]);
 }
 
 // D-121, R-37, R-44, R-45. Bundled Calendar app with its background worker & private directory.
@@ -104,7 +109,17 @@ async Task WhiteboardAsync()
         [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
-// M19 #439 (D-144 Q7, R-37, R-111, R-115). Bundled Porcelain GitHub app with zero-network cache worker
+// D-143. Bundled desktop Ledger (账本) app with its background worker & private directory.
+async Task LedgerAsync()
+{
+    const string file = "apps/ledger-catalog.json", archive = "apps/ledger-program.zip";
+    const string project = "runtime/app-worker/Longe.Ledger.Worker/Longe.Ledger.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.Ledger.Worker.dll"];
+    await WorkerBundledAsync("ledger","apps/ledger",["ledger.css","model.js","store.js","gauge.js","ledger.js"],
+        file,archive,"apps/retired-ledger-identities.json",project,wanted);
+}
+
+// M19 #439 (D-144 Q7, R-37, R-112, R-116). Bundled Porcelain GitHub app with zero-network cache worker
 // and strict GitHub DOM fragment sanitizer (`web/fragment-sanitizer.js`).
 async Task GitHubAsync()
 {
@@ -128,6 +143,443 @@ static string WrapFragmentSanitizer(string esmSource)
     // shiye.js reads it off globalThis. A top-level const is never a property of globalThis.
     return "globalThis.LongeFragmentSanitizer = (() => {\n" + stripped +
         "\nreturn { ALLOWED_TAGS, DROP_SUBTREE_TAGS, ALLOWED_CLASSES, ALLOWED_ATTRS_BY_TAG, FRAGMENT_WHITELIST, sanitizeFragment, sanitizeFragmentHtml };\n})();";
+}
+
+// D-145. Bundles real Suban stylesheets from vendor/suban/src/Suban/wwwroot/ scoped strictly inside .suban-reader,
+// keeping vendor/suban as the single typography source of truth while leaving apps/shiye/shiye.css 100% DESIGN.md-clean.
+static string BuildShiyeSubanCss(string tokensCss)
+{
+    const string wwwroot = "vendor/suban/src/Suban/wwwroot";
+    string ReadSuban(string name) => File.ReadAllText(Path.Combine(wwwroot, name), Encoding.UTF8);
+
+    var sb = new StringBuilder(32 * 1024);
+    sb.AppendLine("/* Scoped Suban typography layer generated from vendor/suban/src/Suban/wwwroot/ */");
+
+    var lightVars = ExtractCssCustomProps(tokensCss, ":root");
+    var darkVars = ExtractCssCustomProps(tokensCss, ":root[data-theme=\"dark\"]");
+    var hansFontVars = ExtractCssCustomProps(tokensCss, ":root, [lang=\"zh-Hans\"]");
+    var hantFontVars = ExtractCssCustomProps(tokensCss, "[lang=\"zh-Hant\"]");
+    var glossCss = ReadSuban("gloss.css");
+    var chevronVars = ExtractCssCustomProps(glossCss, ":root");
+
+    sb.AppendLine(".suban-reader {");
+    sb.AppendLine(lightVars);
+    sb.AppendLine(hansFontVars);
+    sb.AppendLine(chevronVars);
+    sb.AppendLine("  --size-scale: 1;");
+    sb.AppendLine("  --leading: 2.05;");
+    sb.AppendLine("  --measure: 32;");
+    sb.AppendLine("  --size-base: clamp(1.0625rem, 0.96rem + 0.35vw, 1.25rem);");
+    sb.AppendLine("  --size: calc(var(--size-base) * var(--size-scale));");
+    sb.AppendLine("  --edge: 1.5rem;");
+    sb.AppendLine("}");
+    sb.AppendLine(":root[data-theme=\"dark\"] .suban-reader {");
+    sb.AppendLine(darkVars);
+    sb.AppendLine("}");
+    sb.AppendLine(".suban-reader[lang=\"zh-Hant\"] {");
+    sb.AppendLine(hantFontVars);
+    sb.AppendLine("}");
+
+    foreach (var file in new[] { "read.css", "annotations.css", "poetry.css", "drama.css", "gloss.css" })
+    {
+        var raw = file == "gloss.css" ? glossCss : ReadSuban(file);
+        sb.AppendLine($"/* --- vendor/suban/{file} --- */");
+        ScopeSubanCssBlocks(StripCssComments(raw), sb);
+    }
+
+    sb.AppendLine("""
+/* --- Shiye embedded Suban paper canvas & inline-note popup --- */
+.suban-reader[data-size="1"] { --size-scale: 0.86; }
+.suban-reader[data-size="2"] { --size-scale: 0.93; }
+.suban-reader[data-size="3"] { --size-scale: 1; }
+.suban-reader[data-size="4"] { --size-scale: 1.1; }
+.suban-reader[data-size="5"] { --size-scale: 1.22; }
+.subanStage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--ground);
+  color: var(--ink);
+  padding: clamp(16px, 3vw, 34px) clamp(14px, 3vw, 36px) 56px;
+  position: relative;
+}
+.subanPaper {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: clamp(28px, 4.5vw, 56px) clamp(24px, 5vw, 60px) clamp(40px, 6vw, 72px);
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--paper-edge);
+  border-radius: 3px;
+  box-shadow: 0 14px 36px -22px var(--cast), 0 1px 3px color-mix(in oklch, var(--cast) 55%, transparent);
+  position: relative;
+  isolation: isolate;
+}
+.workBody.split .subanStage {
+  padding: 12px 14px 36px;
+  --size-base: 0.96rem;
+}
+.workBody.split .subanPaper {
+  padding: 22px 24px 36px;
+}
+.workBody.split .sb-page-head h1 {
+  font-size: 1.375rem;
+}
+.suban-reader[data-paper="grain"] .subanPaper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.028;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] .suban-reader[data-paper="grain"] .subanPaper::before { opacity: 0.04; }
+.sb-page-head {
+  margin-bottom: 2.1em;
+  padding-bottom: 1.05em;
+  border-bottom: 1px solid var(--paper-edge);
+}
+.sb-eyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 0.7rem;
+  font: 500 0.75rem/1.4 var(--sans);
+  letter-spacing: 0.06em;
+  color: var(--accent-text);
+}
+.sb-eyebrow .sep { color: var(--grid-line); }
+.sb-eyebrow .muted { color: var(--ink-2); letter-spacing: 0.02em; font-weight: 400; }
+.sb-page-head h1 {
+  margin: 0;
+  font: 600 clamp(1.6rem, 2.4vw, 2.2rem)/1.32 var(--serif);
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.sb-page-head .sb-meta {
+  margin: 0.6rem 0 0;
+  font: 400 0.875rem/1.7 var(--serif);
+  color: var(--ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.2rem;
+}
+.sb-colophon {
+  margin-top: 2.8rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--paper-edge);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 400 0.75rem/1.5 var(--sans);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.untypesetCard {
+  max-width: 440px;
+  margin: 48px auto;
+  padding: 28px 28px 24px;
+  border-radius: 12px;
+  border: 1px solid var(--paper-edge);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 10px 28px -20px var(--cast);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.untypesetCard h2 {
+  margin: 0;
+  font: 600 1.125rem/1.35 var(--sans);
+}
+.untypesetCard p {
+  margin: 0;
+  font: 400 0.8125rem/1.6 var(--sans);
+  color: var(--ink-2);
+}
+.untypesetActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.suban-reader .text .inote-pin,
+.suban-reader .text .fnref-pin,
+.suban-reader .text .fn-section-toggle {
+  min-height: 0;
+}
+.suban-reader .text .inote-pin:hover,
+.suban-reader .text .fnref-pin:hover {
+  border-color: var(--ink-zhe);
+}
+.suban-reader.inotePopup {
+  position: fixed;
+  z-index: 50;
+  width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklch, var(--ink-zhe) 35%, var(--paper-edge));
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 14px 36px -10px var(--cast);
+}
+.inotePopupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font: 600 0.75rem/1.3 var(--sans);
+  color: var(--ink-zhe);
+  letter-spacing: 0.04em;
+}
+.inotePopupClose {
+  min-height: 22px;
+  width: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+}
+.inotePopupBody {
+  font: 400 0.9375rem/1.85 var(--kaiti);
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+""");
+    return sb.ToString();
+}
+
+static string StripCssComments(string css)
+{
+    var sb = new StringBuilder(css.Length);
+    var i = 0;
+    while (i < css.Length)
+    {
+        if (i + 1 < css.Length && css[i] == '/' && css[i + 1] == '*')
+        {
+            var end = css.IndexOf("*/", i + 2, StringComparison.Ordinal);
+            if (end < 0) break;
+            i = end + 2;
+            continue;
+        }
+        sb.Append(css[i++]);
+    }
+    return sb.ToString();
+}
+
+static string ExtractCssCustomProps(string css, string targetSelector)
+{
+    var clean = StripCssComments(css);
+    var sb = new StringBuilder();
+    var targetNorm = NormalizeCssWs(targetSelector);
+    foreach (var (header, body) in ParseTopLevelCssBlocks(clean))
+    {
+        if (header.StartsWith('@')) continue;
+        if (NormalizeCssWs(header) != targetNorm) continue;
+        foreach (var rawDecl in body.Split(';'))
+        {
+            var decl = rawDecl.Trim();
+            if (decl.StartsWith("--", StringComparison.Ordinal))
+                sb.Append("  ").Append(decl).AppendLine(";");
+        }
+    }
+    return sb.ToString().TrimEnd();
+}
+
+static void ScopeSubanCssBlocks(string css, StringBuilder sb)
+{
+    foreach (var (rawHeader, body) in ParseTopLevelCssBlocks(css))
+    {
+        var header = NormalizeCssWs(rawHeader);
+        if (string.IsNullOrEmpty(header)) continue;
+        if (header.StartsWith("@keyframes", StringComparison.OrdinalIgnoreCase) ||
+            header.StartsWith("@property", StringComparison.OrdinalIgnoreCase) ||
+            header.StartsWith("@view-transition", StringComparison.OrdinalIgnoreCase))
+            continue;
+
+        if (header.StartsWith("@media", StringComparison.OrdinalIgnoreCase) ||
+            header.StartsWith("@supports", StringComparison.OrdinalIgnoreCase))
+        {
+            if (header.Contains("prefers-color-scheme", StringComparison.OrdinalIgnoreCase) ||
+                header.Contains("pointer: coarse", StringComparison.OrdinalIgnoreCase) ||
+                header.Contains("@media print", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var inner = new StringBuilder();
+            ScopeSubanCssBlocks(body, inner);
+            if (inner.Length > 0)
+            {
+                sb.Append(header).AppendLine(" {");
+                sb.Append(inner);
+                sb.AppendLine("}");
+            }
+            continue;
+        }
+        if (header.StartsWith('@')) continue;
+
+        var kept = new List<string>();
+        foreach (var part in SplitCssSelectors(header))
+        {
+            var s = NormalizeCssWs(part);
+            if (!ShouldKeepSubanSelector(s)) continue;
+            if (s == "html[data-palette=\"mono\"]")
+            {
+                kept.Add(":root .suban-reader[data-palette=\"mono\"]");
+                kept.Add(":root[data-theme=\"dark\"] .suban-reader[data-palette=\"mono\"]");
+            }
+            else if (s.StartsWith("html", StringComparison.Ordinal))
+            {
+                kept.Add(".suban-reader" + s[4..]);
+            }
+            else if (s.StartsWith(".suban-reader", StringComparison.Ordinal))
+            {
+                kept.Add(s);
+            }
+            else
+            {
+                kept.Add(".suban-reader " + s);
+            }
+        }
+        if (kept.Count == 0) continue;
+        sb.Append(string.Join(", ", kept)).Append(" { ").Append(body.Trim()).AppendLine(" }");
+    }
+}
+
+static bool ShouldKeepSubanSelector(string s)
+{
+    if (string.IsNullOrEmpty(s)) return false;
+    foreach (var bad in new[]
+    {
+        ".toc", ".site", ".chrome-", ".bar", ".turn", ".incense", ".account",
+        ".prefs-", ".layers-", ".notes-drawer", ".cm-", ".variants", ".work-",
+        ".reader", ".reading", ".page", ".skip", ".shut", ".edition", ".glide",
+        ".flow-", ".sample-text", "body", "data-touch-select", "data-reader-chrome",
+        "data-pure", ".ann-pop", ".origin", ".commentaries", ".artifact"
+    })
+    {
+        if (s.Contains(bad, StringComparison.Ordinal)) return false;
+    }
+    foreach (var good in new[]
+    {
+        ".text", ".inote", ".fnref", ".fn-section", ".fn-standalone-wrap", ".fn-def-block",
+        ".gloss", ".fold-label", ".stanza", ".drama-", ".tb-band", ".math", ".vocab-",
+        ".verse", ".note", ".comment", ".case", ".pillars", ".pillar", ".luck", ".elision",
+        "sb-punct", "data-palette=\"mono\"", "data-indent=\"indent\"", "data-note-font="
+    })
+    {
+        if (s.Contains(good, StringComparison.Ordinal)) return true;
+    }
+    return false;
+}
+
+static List<(string Header, string Body)> ParseTopLevelCssBlocks(string css)
+{
+    var list = new List<(string, string)>();
+    var i = 0;
+    var n = css.Length;
+    var start = 0;
+    char quote = '\0';
+    while (i < n)
+    {
+        var ch = css[i];
+        if (quote != '\0')
+        {
+            if (ch == quote && (i == 0 || css[i - 1] != '\\')) quote = '\0';
+            i++;
+            continue;
+        }
+        if (ch is '"' or '\'') { quote = ch; i++; continue; }
+        if (ch == ';' && css[start..i].TrimStart().StartsWith('@'))
+        {
+            i++;
+            start = i;
+            continue;
+        }
+        if (ch == '{')
+        {
+            var header = css[start..i].Trim();
+            var depth = 1;
+            var bodyStart = i + 1;
+            var j = bodyStart;
+            char q2 = '\0';
+            while (j < n && depth > 0)
+            {
+                var c2 = css[j];
+                if (q2 != '\0')
+                {
+                    if (c2 == q2 && css[j - 1] != '\\') q2 = '\0';
+                }
+                else if (c2 is '"' or '\'') q2 = c2;
+                else if (c2 == '{') depth++;
+                else if (c2 == '}') depth--;
+                j++;
+            }
+            var body = depth == 0 ? css[bodyStart..(j - 1)] : "";
+            list.Add((header, body));
+            i = j;
+            start = j;
+            continue;
+        }
+        i++;
+    }
+    return list;
+}
+
+static List<string> SplitCssSelectors(string header)
+{
+    var parts = new List<string>();
+    var start = 0;
+    var paren = 0;
+    var bracket = 0;
+    char quote = '\0';
+    for (var i = 0; i < header.Length; i++)
+    {
+        var ch = header[i];
+        if (quote != '\0')
+        {
+            if (ch == quote && (i == 0 || header[i - 1] != '\\')) quote = '\0';
+            continue;
+        }
+        if (ch is '"' or '\'') { quote = ch; continue; }
+        if (ch == '(') paren++;
+        else if (ch == ')') paren = Math.Max(0, paren - 1);
+        else if (ch == '[') bracket++;
+        else if (ch == ']') bracket = Math.Max(0, bracket - 1);
+        else if (ch == ',' && paren == 0 && bracket == 0)
+        {
+            parts.Add(header[start..i].Trim());
+            start = i + 1;
+        }
+    }
+    var tail = header[start..].Trim();
+    if (tail.Length > 0) parts.Add(tail);
+    return parts;
+}
+
+static string NormalizeCssWs(string text)
+{
+    var sb = new StringBuilder(text.Length);
+    var inWs = false;
+    foreach (var ch in text.Trim())
+    {
+        if (char.IsWhiteSpace(ch))
+        {
+            if (!inWs) { sb.Append(' '); inWs = true; }
+        }
+        else
+        {
+            sb.Append(ch);
+            inWs = false;
+        }
+    }
+    return sb.ToString();
 }
 
 static string WrapGitHubFragmentSanitizer(string esmSource)

@@ -67,7 +67,7 @@ internal sealed record DevicePollStepResult(
     CodeExchangeOutcome? Outcome = null,
     string? ErrorCode = null);
 
-/// <summary>R-83, R-84, R-85, R-86, R-111, R-112, D-118, D-119, D-144. SOLE component permitted to read/write
+/// <summary>R-83, R-84, R-85, R-86, R-112, R-113, D-118, D-119, D-144. SOLE component permitted to read/write
 /// master refresh tokens in <see cref="ChunkedAccountSecretStore"/>. The business egress proxy NEVER reads master
 /// refresh tokens. All exchanges, refreshes, and revocations serialize through a per-<c>(profile, issuer, clientId)</c>
 /// single-flight mutex and carry that triple's exact <c>client_id</c>.</summary>
@@ -89,7 +89,7 @@ internal sealed class TokenExchangeClient
     private readonly Func<string, WellKnownAccountProvider?> builtInProviderResolver;
     private readonly ConcurrentDictionary<AccountTriple, SemaphoreSlim> tripleLocks = new();
     private readonly ConcurrentDictionary<AccessCacheKey, CachedAccessToken> accessCache = new();
-    // R-112: Built-in GitHub provider shares at most ONE live in-memory ghu_ per signed-in account triple.
+    // R-113: Built-in GitHub provider shares at most ONE live in-memory ghu_ per signed-in account triple.
     private readonly ConcurrentDictionary<AccountTriple, CachedAccessToken> sharedBuiltInAccess = new();
     private readonly ConcurrentDictionary<string, (AccountDiscoveryDocument Doc, DateTimeOffset FetchedAt)> discoveryCache = new(StringComparer.Ordinal);
     private static readonly TimeSpan DiscoveryTtl = TimeSpan.FromMinutes(10);
@@ -293,7 +293,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-111, D-144 Q5. Initiates RFC 8628 device authorization against a built-in GitHub provider.
+    /// <summary>R-112, D-144 Q5. Initiates RFC 8628 device authorization against a built-in GitHub provider.
     /// Sends ONLY <c>client_id</c> and <c>scope=offline_access</c> (zero <c>client_secret</c>, never manifest scopes),
     /// rejects phishing <c>verification_uri</c>, and clamps expiry to <= 900s and interval to >= 5s.</summary>
     internal async Task<DeviceAuthorizationStartResult> StartDeviceAuthorizationAsync(
@@ -340,7 +340,7 @@ internal sealed class TokenExchangeClient
             if (string.IsNullOrWhiteSpace(deviceCode) || string.IsNullOrWhiteSpace(userCode) || string.IsNullOrWhiteSpace(verificationUri))
                 throw new HostError("ACCOUNT_LOGIN_FAILED", 502);
 
-            // R-111: Strictly pin verification_uri to the provider's exact origin and /login/device path.
+            // R-112: Strictly pin verification_uri to the provider's exact origin and /login/device path.
             if (!WellKnownAccountProviders.IsValidVerificationUri(provider, verificationUri))
                 throw new HostError("ACCOUNT_DISCOVERY_INVALID", 502);
 
@@ -360,7 +360,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-111, D-144 Q5. Executes one RFC 8628 device token poll against <c>TokenEndpoint</c>.
+    /// <summary>R-112, D-144 Q5. Executes one RFC 8628 device token poll against <c>TokenEndpoint</c>.
     /// Inspects HTTP 2xx JSON <c>error</c> fields first; fetches immutable numeric <c>id</c> + <c>@login</c> from
     /// <c>/user</c> before persisting <c>ghr_</c> into the vault or caching the single shared <c>ghu_</c>.</summary>
     internal async Task<DevicePollStepResult> PollDeviceTokenOnceAsync(
@@ -432,11 +432,11 @@ internal sealed class TokenExchangeClient
             return new DevicePollStepResult(DevicePollKind.Failed, ErrorCode: "ACCOUNT_LOGIN_FAILED");
         }
 
-        // R-111: GitHub App user-to-server tokens MUST return refresh_token and positive expires_in.
+        // R-112: GitHub App user-to-server tokens MUST return refresh_token and positive expires_in.
         if (string.IsNullOrEmpty(accessToken) || string.IsNullOrEmpty(refreshToken) || expiresIn is not > 0)
             return new DevicePollStepResult(DevicePollKind.Failed, ErrorCode: "ACCOUNT_LOGIN_FAILED");
 
-        // R-111: Fetch immutable numeric GitHub user id + @login from /user BEFORE persisting anything.
+        // R-112: Fetch immutable numeric GitHub user id + @login from /user BEFORE persisting anything.
         var (subject, displayName) = await FetchGitHubUserIdentityAsync(provider, accessToken, cancellationToken)
             .ConfigureAwait(false);
         if (!GitHubAppPolicy.IsNumericSubject(subject))
@@ -465,7 +465,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-111. Queries GitHub <c>/user/installations</c> using the account's single shared <c>ghu_</c>
+    /// <summary>R-112. Queries GitHub <c>/user/installations</c> using the account's single shared <c>ghu_</c>
     /// to support 0-installation onboarding and <c>X-GitHub-SSO</c> authorization prompts.</summary>
     internal async Task<GitHubInstallationsView> FetchGitHubInstallationsAsync(
         WellKnownAccountProvider provider,
@@ -555,7 +555,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-84, R-86, R-112, D-119. Returns a valid in-memory scoped access token for
+    /// <summary>R-84, R-86, R-113, D-119. Returns a valid in-memory scoped access token for
     /// <c>(profile, issuer, clientId, appIdentity, slotId, audience, scopes)</c>, or acquires one via
     /// single-flight refresh token exchange carrying <c>client_id</c> + RFC 8707 <c>resource=audience</c>
     /// (for built-in GitHub, shares a single <c>ghu_</c> per signed-in account triple with zero-secret rotation).</summary>
@@ -691,7 +691,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-112, D-144 Q5. Single-flight zero-secret refresh for built-in GitHub provider.
+    /// <summary>R-113, D-144 Q5. Single-flight zero-secret refresh for built-in GitHub provider.
     /// Shares ONE in-memory <c>ghu_</c> per signed-in account across business egress, slot checks, and account switch;
     /// persists rotated <c>ghr_</c> before updating memory; treats HTTP 200 <c>bad_refresh_token</c>/<c>invalid_grant</c>
     /// as InvalidGrant while preserving master credentials on network/5xx/<c>incorrect_client_credentials</c>.</summary>
@@ -723,7 +723,7 @@ internal sealed class TokenExchangeClient
             }
 
             var isLoopback = AppNetworkPolicy.IsLoopbackOrigin(provider.WebOrigin);
-            // R-112: Zero client_secret, no resource, no scope.
+            // R-113: Zero client_secret, no resource, no scope.
             var form = new List<KeyValuePair<string, string>>
             {
                 new("grant_type", "refresh_token"),
@@ -740,7 +740,7 @@ internal sealed class TokenExchangeClient
             }
             catch (AppNetworkTransportException ex)
             {
-                // Pure network / timeout / response-lost error NEVER clears the master credential (R-112).
+                // Pure network / timeout / response-lost error NEVER clears the master credential (R-113).
                 return new AccessTokenAcquireResult(null, AccountExchangeErrorKind.NetworkError, ex.Code);
             }
 
@@ -781,7 +781,7 @@ internal sealed class TokenExchangeClient
 
                 var expiresAt = clock.GetUtcNow().AddSeconds(expiresIn);
 
-                // R-112: Persist rotated ghr_ FIRST before updating in-memory ghu_.
+                // R-113: Persist rotated ghr_ FIRST before updating in-memory ghu_.
                 if (!string.IsNullOrEmpty(rotatedRefresh) && !string.Equals(rotatedRefresh, refreshToken, StringComparison.Ordinal))
                 {
                     try
@@ -811,7 +811,7 @@ internal sealed class TokenExchangeClient
         }
     }
 
-    /// <summary>R-86, R-112, D-119. Signs out one <c>(profile, issuer, clientId)</c> triple:
+    /// <summary>R-86, R-113, D-119. Signs out one <c>(profile, issuer, clientId)</c> triple:
     /// clears local master refresh token and ALL derived cached access tokens FIRST, then best-effort calls
     /// <c>revocation_endpoint</c> carrying <c>client_id</c>. Never affects other <c>clientId</c> on same issuer.</summary>
     internal async Task<AccountSignOutResult> RevokeAndClearTripleAsync(AccountTriple triple, CancellationToken cancellationToken)
