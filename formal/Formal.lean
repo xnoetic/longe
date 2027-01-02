@@ -101,3 +101,5 @@ import Formal.ExternalPublish
 import Formal.ExternalPublishVectors
 import Formal.CapabilityEconomy
 import Formal.CapabilityEconomyVectors
+import Formal.GitHubApp
+import Formal.GitHubAppVectors

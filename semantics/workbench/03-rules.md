@@ -827,3 +827,12 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；Linux 上完全访问或单次放宽的命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
 
 R-73 至 R-75 的离散授权、钳制放开与并发审批不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成确定性向量供 `Formal.Replay.Tests` 逐条回放。
+
+## R-77 GitHub 公私仓出域密级现查、按会话只读检索、受控写提议与合并提示（扩展 R-5、D-107、D-144，要形式化）
+
+1. **宿主现查仓库可见性与出域水位（D-144 Q7）**：当白瓷 GitHub 应用经 `ai.longe.workbench.ask@1`（`offer`）递交材料卡或工作台解析 `longe://github/<owner>/<repo>/...` 指针时，每张卡仅对应一个仓库，密级由宿主使用当前激活 GitHub 账户实时向 GitHub 核验仓库可见性后定级：`private == false` 且非 `internal` 定为 `Public`；`private == true` 或 `visibility == "internal"` 定为 `Confidential`（用户可在设置中对指定私有仓上调至 `Secret`）；查询失败、字段缺失或未知取值一律失败关闭定为 `Secret`。页面传来的 `sensitivity` 仅可单调上调、绝不可降级。送往模型前统一经 `DesktopEgressTrustMapper` 出域水位核查，超水位一律硬拒 `WATERMARK_EXCEEDED` 且模型请求数为 `0`。
+2. **会话级只读检索与防注入围栏**：仅非无痕会话且用户为当前会话显式授权指定已安装仓库时，Agent 可分页读取该仓 PR 元信息、讨论摘要与 Diff 块（单次输入与答复各 ≤ 64 KiB，窗口关着仅返回本地缓存并提示打开应用）；全部外部 GitHub 文本均包裹于 `<referenced_objects authoritative="false">` 非授权参考围栏中，无权赋权或跳过审批。
+3. **Agent 写提议百分百受信确认（D-144 Q1）**：无论会话处于何种访问档位（含 `full`），Agent 发起任何 GitHub 写操作（评论、行评、建/关 Issue、改标签、提交 PR 评审）一律只可调用 `propose` 生成待确认写提议，必须经宿主受信确认卡展示目标仓库、编号、当前 `@login`、动作、全文摘要与可选 `headSha` 并由用户单次批准后，才经宿主 `githubAction` 通道发出；断网 `GITHUB_WRITE_OUTCOME_UNKNOWN` 严禁自动重发。
+4. **合并提示词只预填不发送（D-144 Q3）**：来自未合并 PR 审阅面「交给 Agent」的合并提示词仅填入工作台输入区、绝不自动发送，明确要求先审 PR 再经用户同意以 `gh pr merge <n> -R <repo> --match-head-commit <headSha>` 合并且不加 `--admin`；该命令受工作台当前会话命令权限约束，不经 GitHub App 动作通道，账号不同须写明两个 `@login`。
+
+R-77 的仓库可见性定级单调性、水位拦截与 Agent 写提议必经确认不变量在 `formal/Formal/GitHubApp.lean` 中先证并导出确定性回放向量。
