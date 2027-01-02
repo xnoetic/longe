@@ -322,7 +322,8 @@ def formal():
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
-                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
+                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220),
+                                ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 2836)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
