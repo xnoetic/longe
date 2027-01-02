@@ -43,7 +43,19 @@ internal enum LeadChildState
     Error,
     Stopped,
     Missing,
-    CascadeCancelled
+    CascadeCancelled,
+    StaleUpstream
+}
+
+internal sealed class DependencyVerdictJson() : JsonStringEnumConverter<DependencyVerdict>(JsonNamingPolicy.CamelCase, false);
+
+[JsonConverter(typeof(DependencyVerdictJson))]
+internal enum DependencyVerdict
+{
+    Allow,
+    DenyMissingUpstream,
+    DenyCycle,
+    DenyUpstreamNotDone
 }
 
 internal sealed class LeadCascadeTriggerJson() : JsonStringEnumConverter<LeadCascadeTrigger>(JsonNamingPolicy.CamelCase, false);
@@ -84,7 +96,8 @@ internal enum GateVerifyVerdict
 {
     ObjectivePass,
     ObjectiveFail,
-    GateModifiedManualReview
+    GateModifiedManualReview,
+    StaleVersion
 }
 
 internal enum PushVerdict
@@ -94,6 +107,9 @@ internal enum PushVerdict
     DenyRemotePush
 }
 
+internal sealed class LegionRoleJson() : JsonStringEnumConverter<LegionRole>(JsonNamingPolicy.CamelCase, false);
+
+[JsonConverter(typeof(LegionRoleJson))]
 internal enum LegionRole
 {
     Cmd,
@@ -159,6 +175,21 @@ internal static class LeadLegionDecisions
     internal static bool IsInFlight(LeadChildState state) => state is
         LeadChildState.Starting or LeadChildState.Working or LeadChildState.NeedsYou;
 
+    // CR-31 (#232): Formal.LeadLegion.evaluateDependencyDispatch
+    internal static DependencyVerdict EvaluateDependencyDispatch(
+        bool hasDependencies, bool allUpstreamsExist, bool hasCycle, bool allUpstreamsDoneVerified)
+    {
+        if (!hasDependencies) return DependencyVerdict.Allow;
+        if (!allUpstreamsExist) return DependencyVerdict.DenyMissingUpstream;
+        if (hasCycle) return DependencyVerdict.DenyCycle;
+        if (!allUpstreamsDoneVerified) return DependencyVerdict.DenyUpstreamNotDone;
+        return DependencyVerdict.Allow;
+    }
+
+    // CR-32 (#232): Formal.LeadLegion.invalidateDownstream
+    internal static LeadChildState InvalidateDownstream(bool dependsOnReworkedUpstream, LeadChildState current) =>
+        dependsOnReworkedUpstream && current == LeadChildState.Done ? LeadChildState.StaleUpstream : current;
+
     // CR-34 (#232, #231, #71, #72): Formal.LeadLegion.cascadeChild
     internal static (LeadChildState State, bool HasPendingNeedsYou) CascadeChild(
         LeadCascadeTrigger trigger, LeadChildState state, bool hasPendingNeedsYou)
@@ -194,6 +225,19 @@ internal static class LeadLegionDecisions
         _ = modelClaimedPass;
         if (touchedGateScript || touchedTestExpectation || touchedStandingOrders)
             return GateVerifyVerdict.GateModifiedManualReview;
+        return hostExitZero ? GateVerifyVerdict.ObjectivePass : GateVerifyVerdict.ObjectiveFail;
+    }
+
+    // CR-37 (#233): Formal.LeadLegion.evaluateVersionBoundVerify
+    internal static GateVerifyVerdict EvaluateVersionBoundVerify(
+        bool touchedGateScript, bool touchedTestExpectation, bool touchedStandingOrders,
+        bool candidateShaMatches, bool upstreamVersionsMatch, bool hostExitZero, bool modelClaimedPass)
+    {
+        _ = modelClaimedPass;
+        if (touchedGateScript || touchedTestExpectation || touchedStandingOrders)
+            return GateVerifyVerdict.GateModifiedManualReview;
+        if (!candidateShaMatches || !upstreamVersionsMatch)
+            return GateVerifyVerdict.StaleVersion;
         return hostExitZero ? GateVerifyVerdict.ObjectivePass : GateVerifyVerdict.ObjectiveFail;
     }
 
@@ -258,7 +302,8 @@ internal sealed record LeadBrief(
     AccessMode RequestedAccessMode,
     bool IsWrite,
     string? WorktreePath = null,
-    string[]? LeasePaths = null)
+    string[]? LeasePaths = null,
+    string[]? DependsOnChildIds = null)
 {
     internal bool IsComplete =>
         !string.IsNullOrWhiteSpace(Goal) &&
@@ -284,7 +329,16 @@ internal sealed record LeadChildRef(
     string[]? LeasePaths = null,
     string? NeedsYouApprovalId = null,
     string? TerminalReason = null,
-    bool ProcessReaped = false);
+    bool ProcessReaped = false,
+    string? ArtifactDigest = null,
+    Dictionary<string, string>? ConsumedUpstreamDigests = null,
+    int Revision = 0);
+
+internal sealed record LeadFollowUpResult(
+    bool Accepted,
+    string Code,
+    LeadChildRef? Child = null,
+    string[]? InvalidatedChildIds = null);
 
 internal sealed record LeadGroupedSummary(
     LeadChildRef[] NeedsYou,
@@ -333,7 +387,12 @@ internal sealed record LeadJournalEvent(
     string[]? CompletedWithReceipt = null,
     string[]? CascadeCancelled = null,
     string[]? RetractedApprovalIds = null,
-    int ReapedProcessCount = 0);
+    int ReapedProcessCount = 0,
+    string? ArtifactDigest = null,
+    string[]? InvalidatedChildIds = null,
+    string? FollowUpInstruction = null,
+    string? EvidenceCommand = null,
+    int? EvidenceExitCode = null);
 
 internal static class LeadSummaryClip
 {
@@ -518,6 +577,43 @@ internal sealed class LeadCoordinatorService(
                 });
             }
 
+            // CR-31 (#232): Validate explicit upstream dependency contract & block speculative dispatch.
+            string[]? normDeps = null;
+            Dictionary<string, string>? consumedUpstreams = null;
+            if (brief.DependsOnChildIds is { Length: > 0 } rawDeps)
+            {
+                normDeps = rawDeps.Where(d => !string.IsNullOrWhiteSpace(d))
+                    .Select(d => d.Trim())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+            }
+            if (normDeps is { Length: > 0 })
+            {
+                var hasSelfCycle = normDeps.Contains(childSessionId, StringComparer.Ordinal);
+                var allExist = !hasSelfCycle && normDeps.All(children.ContainsKey);
+                var hasCycle = hasSelfCycle || (allExist && IntroducesCycleLocked(childSessionId, normDeps));
+                var allDoneVerified = allExist && !hasCycle && normDeps.All(d =>
+                    children[d] is { Status: LeadChildState.Done, EvidenceVerified: true } up &&
+                    !string.IsNullOrWhiteSpace(up.ArtifactDigest));
+
+                var depVerdict = LeadLegionDecisions.EvaluateDependencyDispatch(
+                    hasDependencies: true,
+                    allUpstreamsExist: hasSelfCycle ? true : allExist,
+                    hasCycle: hasCycle,
+                    allUpstreamsDoneVerified: allDoneVerified);
+                if (depVerdict != DependencyVerdict.Allow)
+                {
+                    return new(false, depVerdict switch
+                    {
+                        DependencyVerdict.DenyMissingUpstream => "INVALID_DEPENDENCY",
+                        DependencyVerdict.DenyCycle => "DEPENDENCY_CYCLE",
+                        DependencyVerdict.DenyUpstreamNotDone => "UPSTREAM_NOT_DONE",
+                        _ => "DENIED"
+                    });
+                }
+                consumedUpstreams = normDeps.ToDictionary(d => d, d => children[d].ArtifactDigest!, StringComparer.Ordinal);
+            }
+
             // The owner grants a total, so children share it.
             if (brief.BudgetCapRequests > preGrant.MaxBudgetRequests - promisedRequests ||
                 brief.BudgetCapTokens > preGrant.MaxBudgetTokens - promisedTokens)
@@ -542,20 +638,39 @@ internal sealed class LeadCoordinatorService(
                 childLeases[childSessionId] = [.. claimed];
             }
 
+            var storedBrief = normDeps is { Length: > 0 } ? brief with { DependsOnChildIds = normDeps } : brief;
             var child = new LeadChildRef(
                 childSessionId,
                 pointerUri,
                 LeadChildState.Starting,
                 "",
                 verdict.EffectiveMode!.Value,
-                brief,
+                storedBrief,
                 WorktreePath: normWt,
-                LeasePaths: normLeases);
+                LeasePaths: normLeases,
+                ConsumedUpstreamDigests: consumedUpstreams);
             children[childSessionId] = child;
             promisedRequests += brief.BudgetCapRequests;
             promisedTokens += brief.BudgetCapTokens;
             return new(true, "OK", child, verdict.EffectiveMode.Value);
         }
+    }
+
+    private bool IntroducesCycleLocked(string newChildId, IReadOnlyList<string> upstreamIds)
+    {
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var stack = new Stack<string>(upstreamIds);
+        while (stack.Count > 0)
+        {
+            var cur = stack.Pop();
+            if (string.Equals(cur, newChildId, StringComparison.Ordinal)) return true;
+            if (!visited.Add(cur)) continue;
+            if (children.TryGetValue(cur, out var node) && node.Brief.DependsOnChildIds is { Length: > 0 } parents)
+            {
+                foreach (var p in parents) stack.Push(p);
+            }
+        }
+        return false;
     }
 
     internal void AttachExecutionHandle(string childSessionId, Process? process = null, Action? cancelHook = null)
@@ -600,7 +715,8 @@ internal sealed class LeadCoordinatorService(
         string? commandExecuted,
         string? observation,
         int? exitCode,
-        string? lastReply = null)
+        string? lastReply = null,
+        string? artifactDigest = null)
     {
         lock (sync)
         {
@@ -619,6 +735,7 @@ internal sealed class LeadCoordinatorService(
                     Status = LeadChildState.Idle,
                     EvidenceVerified = false,
                     EvidenceMissing = true,
+                    ArtifactDigest = null,
                     LastReplySummary = LeadSummaryClip.Clip(lastReply ?? "缺少验证命令或观测结果，已打回重验/标未核实"),
                     TerminalReason = "MISSING_VERIFICATION_EVIDENCE"
                 };
@@ -626,21 +743,98 @@ internal sealed class LeadCoordinatorService(
                 return new(false, "MISSING_VERIFICATION_EVIDENCE", unverified);
             }
 
+            var trimmedCmd = commandExecuted!.Trim();
+            var trimmedObs = observation!.Trim();
+            var computedDigest = exitCode == 0
+                ? (!string.IsNullOrWhiteSpace(artifactDigest)
+                    ? artifactDigest.Trim()
+                    : Wire.Hash(Wire.Utf8.GetBytes($"lead-evidence:{childSessionId}:{existing.Revision}:{trimmedCmd}:{trimmedObs}:0")))
+                : null;
             var verified = existing with
             {
                 // Real evidence of a failing command is still a failure.
                 Status = exitCode == 0 ? LeadChildState.Done : LeadChildState.Error,
                 EvidenceVerified = true,
                 EvidenceMissing = false,
-                EvidenceCommand = commandExecuted!.Trim(),
-                EvidenceObservation = LeadSummaryClip.Clip(observation!.Trim()),
-                LastReplySummary = LeadSummaryClip.Clip(lastReply ?? observation),
+                EvidenceCommand = trimmedCmd,
+                EvidenceObservation = LeadSummaryClip.Clip(trimmedObs),
+                LastReplySummary = LeadSummaryClip.Clip(lastReply ?? trimmedObs),
                 NeedsYouApprovalId = null,
-                TerminalReason = exitCode == 0 ? "VERIFIED_EXIT_0" : $"VERIFIED_EXIT_{exitCode}"
+                TerminalReason = exitCode == 0 ? "VERIFIED_EXIT_0" : $"VERIFIED_EXIT_{exitCode}",
+                ArtifactDigest = computedDigest
             };
             children[childSessionId] = verified;
             ReleaseChildLeasesLocked(childSessionId);
             return new(true, "EVIDENCE_VERIFIED", verified);
+        }
+    }
+
+    // CR-32 (#232): Return-path follow-up & incremental invalidation.
+    // Reworking a child increments its revision, clears prior verified evidence, and transitively degrades
+    // ONLY dependent `Done` children to `StaleUpstream`, keeping unrelated `Done` siblings intact.
+    internal LeadFollowUpResult FollowUp(string childSessionId, string instruction, bool invalidateOutput = true)
+    {
+        lock (sync)
+        {
+            if (stopped) return new(false, "LEAD_STOPPED");
+            if (!children.TryGetValue(childSessionId, out var existing))
+                return new(false, "NO_SESSION");
+            if (existing.Status == LeadChildState.CascadeCancelled)
+                return new(false, "ALREADY_CASCADE_CANCELLED", existing);
+            if (string.IsNullOrWhiteSpace(instruction))
+                return new(false, "BAD_INPUT", existing);
+
+            var trimmed = instruction.Trim();
+            var updated = existing with
+            {
+                Status = LeadChildState.Working,
+                Revision = existing.Revision + 1,
+                LastReplySummary = LeadSummaryClip.Clip("追问重做：" + trimmed),
+                NeedsYouApprovalId = null,
+                TerminalReason = null,
+                EvidenceVerified = invalidateOutput ? false : existing.EvidenceVerified,
+                EvidenceMissing = false,
+                ArtifactDigest = invalidateOutput ? null : existing.ArtifactDigest
+            };
+            children[childSessionId] = updated;
+
+            var invalidated = new List<string>();
+            if (invalidateOutput)
+            {
+                var affected = new HashSet<string>(StringComparer.Ordinal) { childSessionId };
+                var queue = new Queue<string>();
+                queue.Enqueue(childSessionId);
+                while (queue.Count > 0)
+                {
+                    var upstreamId = queue.Dequeue();
+                    foreach (var kv in children.ToArray())
+                    {
+                        var depId = kv.Key;
+                        var dep = kv.Value;
+                        if (affected.Contains(depId)) continue;
+                        if (dep.Brief.DependsOnChildIds is not { Length: > 0 } deps ||
+                            !deps.Contains(upstreamId, StringComparer.Ordinal))
+                            continue;
+
+                        affected.Add(depId);
+                        queue.Enqueue(depId);
+                        var nextState = LeadLegionDecisions.InvalidateDownstream(true, dep.Status);
+                        if (nextState != dep.Status)
+                        {
+                            children[depId] = dep with
+                            {
+                                Status = nextState,
+                                EvidenceVerified = false,
+                                TerminalReason = $"UPSTREAM_REWORKED:{childSessionId}",
+                                LastReplySummary = LeadSummaryClip.Clip($"上游 {childSessionId} 已追问改动，旧结论已失效待重验")
+                            };
+                            invalidated.Add(depId);
+                        }
+                    }
+                }
+            }
+
+            return new(true, "OK", updated, [.. invalidated.Order(StringComparer.Ordinal)]);
         }
     }
 
@@ -763,7 +957,8 @@ internal sealed class LeadCoordinatorService(
                 Completed: all.Where(c => c.Status == LeadChildState.Done && c.EvidenceVerified).ToArray(),
                 InProgress: all.Where(c => c.Status is LeadChildState.Starting or LeadChildState.Working).ToArray(),
                 CascadeCancelled: all.Where(c => c.Status == LeadChildState.CascadeCancelled).ToArray(),
-                Unverified: all.Where(c => c.EvidenceMissing || c.Status is LeadChildState.Idle or LeadChildState.Stopped ||
+                Unverified: all.Where(c => c.EvidenceMissing ||
+                    c.Status is LeadChildState.Idle or LeadChildState.Stopped or LeadChildState.StaleUpstream ||
                     (c.Status == LeadChildState.Done && !c.EvidenceVerified)).ToArray());
         }
     }

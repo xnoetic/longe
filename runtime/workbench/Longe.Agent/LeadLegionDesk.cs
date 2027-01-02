@@ -65,6 +65,265 @@ public sealed partial class AgentDesk
     private readonly Dictionary<string, LeadCoordinatorService> leadCoordinators = new(StringComparer.Ordinal);
     private readonly LegionSquadService legionSquads = new(TimeProvider.System);
 
+    private static bool IsLeadSession(Conversation s) =>
+        !s.Tutorial && s.OwnEvents.Any(e => e.Item.LeadEvent is { Action: "configure" });
+
+    private void CancelLeadChildFromCascade(string childSessionId, string reason)
+    {
+        lock (sync)
+        {
+            if (active.TryGetValue(childSessionId, out var childJob))
+                Cancel(childJob, reason);
+        }
+    }
+
+    private void SyncLeadChildLiveStateLocked(LeadCoordinatorService svc, string childSessionId)
+    {
+        var cur = svc.GetChild(childSessionId);
+        if (cur == null || cur.Status == LeadChildState.CascadeCancelled) return;
+        if (active.TryGetValue(childSessionId, out var liveJob))
+        {
+            if (liveJob.Pending is { } pending)
+                svc.UpdateStatus(childSessionId, LeadChildState.NeedsYou, pending.Text, pending.Id);
+            else if (cur.Status is LeadChildState.Starting or LeadChildState.Idle or LeadChildState.NeedsYou)
+                svc.UpdateStatus(childSessionId, LeadChildState.Working);
+            return;
+        }
+        Conversation? childSession = null;
+        try { childSession = log.Read(childSessionId); }
+        catch (DeskError) { return; }
+        if (childSession == null || childSession.Busy) return;
+        var lastTurn = childSession.Events.LastOrDefault(Conversation.Ended);
+        if (lastTurn == null) return;
+        var clipped = LeadSummaryClip.Clip(lastTurn.Item.Text);
+        if (cur.Status is LeadChildState.Starting or LeadChildState.Working or LeadChildState.NeedsYou)
+        {
+            if (lastTurn.Item.Phase == JobState.Completed)
+            {
+                var checks = TurnCheck.Project(childSession);
+                var latestCheck = checks.LastOrDefault(c => c.Task == lastTurn.Item.Task);
+                var lastCmd = latestCheck?.Commands.LastOrDefault();
+                if (lastCmd != null && lastCmd.ExitCode.HasValue && !lastCmd.TimedOut && !lastCmd.Interrupted)
+                {
+                    svc.VerifyCompletionReport(childSessionId, lastCmd.Command,
+                        string.IsNullOrWhiteSpace(clipped) ? $"exit {lastCmd.ExitCode}" : clipped,
+                        lastCmd.ExitCode, clipped);
+                }
+                else if (!cur.Brief.IsWrite)
+                {
+                    svc.VerifyCompletionReport(childSessionId, "read_only_turn",
+                        string.IsNullOrWhiteSpace(clipped) ? "只读任务已完成" : clipped, 0, clipped);
+                }
+                else
+                {
+                    svc.VerifyCompletionReport(childSessionId, null, null, null, clipped);
+                }
+            }
+            else if (lastTurn.Item.Phase is JobState.Failed or JobState.Interrupted)
+            {
+                svc.UpdateStatus(childSessionId, LeadChildState.Error, clipped, terminalReason: lastTurn.Item.Code ?? "CHILD_FAILED");
+            }
+            else if (lastTurn.Item.Phase == JobState.Stopped)
+            {
+                svc.UpdateStatus(childSessionId, LeadChildState.Stopped, clipped, terminalReason: lastTurn.Item.Code ?? "CHILD_STOPPED");
+            }
+        }
+    }
+
+    private void SyncAllLeadChildrenLocked(LeadCoordinatorService svc)
+    {
+        foreach (var child in svc.ListChildren())
+            SyncLeadChildLiveStateLocked(svc, child.ChildSessionId);
+    }
+
+    private bool TryLaunchLeadChildTurnLocked(Job parentJob, string childSessionId, LeadBrief brief, AccessMode effectiveMode, string prompt)
+    {
+        IModel? childModel = string.Equals(brief.Destination, "longe", StringComparison.Ordinal)
+            ? parentJob.Model
+            : Resolve(brief.Destination);
+        if (childModel == null || active.ContainsKey(childSessionId)) return false;
+
+        var childSession = log.Create(childSessionId, project: parentJob.Session.Workspace.Length > 0 ? parentJob.Session : null);
+        if (childSession.ReadOnly || childSession.Archived || childSession.Busy) return false;
+
+        var (modeCode, modeLabel) = ProjectTools.AccessMeta(effectiveMode);
+        if (childSession.Mode != effectiveMode)
+            log.Append(childSession, new Note("access", "访问权限改为" + modeLabel, Code: modeCode));
+        if (!string.Equals(childSession.Model, childModel.Selection, StringComparison.Ordinal))
+            log.Append(childSession, new Note("route", "Lead 子线程选模", Model: childModel.Selection));
+
+        var childGrant = AccessGrant.Empty(childSession.Workspace, childModel.Selection) with { External = parentJob.Grant.External };
+        var childView = View(childSession);
+        childView.ApplyRoute(childGrant, childSession.Seq, []);
+
+        var editor = ReadEditor();
+        var childProject = ProjectFor(childSession, childModel, childGrant, false);
+        var childSnapshot = ResolveSnapshot(childModel, childGrant, false, editor, project: childProject,
+            executor: "longe", uiSession: childSession, leadMode: false);
+        var childJob = new Job(childSession, Wire.Id(), childGrant, childModel, childSnapshot, prompt, false,
+            editor.Revision, project: childProject, executor: "longe", guardSettings: binding.GuardSettings?.Invoke())
+        {
+            DesktopUi = DesktopUi,
+            LeadMode = false
+        };
+        var summary = Prepare(childJob, childView);
+        childModel.Preflight(childJob.NextTurn());
+        if (summary != null) Summarize(childSession, summary);
+        var reqId = Wire.Id();
+        var acceptedEntry = log.Append(childSession, new Note("accepted", prompt, childJob.Id, JobState.Accepted,
+            reqId, Wire.Digest(new SubmissionFingerprintPayload(binding.Identity, new Submission(childSession.Id, reqId, childSession.Seq, childSession.DraftVersion, childGrant.Revision, childModel.Selection, prompt))),
+            Model: childSession.Model, Sources: [], DraftVersion: childSession.DraftVersion,
+            Generation: binding.Generation, Capability: childSnapshot.ToStamp(), RuntimeContext: childJob.Clock));
+        childJob.AcceptedUserSeq = acceptedEntry.Seq;
+        TagCurrentTurnUserMessage(childJob);
+        active.Add(childSession.Id, childJob);
+        var worker = Task.Run(() => DriveAsync(childJob));
+        workers.Add(worker);
+        _ = worker.ContinueWith(t => { lock (sync) workers.Remove(t); }, CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return true;
+    }
+
+    // CR-30..CR-34 (#232): Live 5-tool Lead Coordinator executor (decompose / dispatch / read_child_status / follow_up / summarize).
+    private (string Output, string Summary, bool Failed) ExecuteLeadTool(Job job, ToolCall call, string stepKey)
+    {
+        _ = stepKey;
+        lock (sync)
+        {
+            var s = job.Session;
+            var svc = GetOrCreateLead(s.Id);
+            switch (call.Name)
+            {
+                case LeadTools.Decompose:
+                {
+                    var args = Contracts.Parse<LeadDecomposeArgs>(call);
+                    log.Append(s, new Note(
+                        "leadBrief",
+                        $"拆解子任务（{args.Subtasks.Length} 项）：{LeadSummaryClip.Clip(args.Goal)}",
+                        LeadEvent: new LeadJournalEvent("decompose", Summary: LeadSummaryClip.Clip(args.Goal))));
+                    var res = new LeadToolDecomposeResult(true, "OK", args.Goal, args.Subtasks);
+                    return (System.Text.Json.JsonSerializer.Serialize(res, AgentJsonContext.Strict.LeadToolDecomposeResult),
+                        $"已拆解 {args.Subtasks.Length} 项子任务", false);
+                }
+                case LeadTools.Dispatch:
+                {
+                    var args = Contracts.Parse<LeadDispatchToolArgs>(call);
+                    SyncAllLeadChildrenLocked(svc);
+                    var childId = Wire.ValidId(args.ChildSessionId) ? args.ChildSessionId! : Wire.Id();
+                    var brief = new LeadBrief(
+                        args.Goal,
+                        args.AcceptanceCriteria,
+                        args.ForbiddenPaths,
+                        args.BudgetCapRequests,
+                        args.BudgetCapTokens,
+                        args.SeamInvariants,
+                        args.Destination,
+                        args.RequestedAccessMode,
+                        args.IsWrite,
+                        args.WorktreePath,
+                        args.LeasePaths,
+                        args.DependsOnChildIds);
+                    var registered = managedWorktrees.Load()
+                        .Where(w => w.IsManagedByLonge && w.CleanedAt == null && w.ParentWorkspaceId == s.Workspace)
+                        .Select(w => WorktreeAutoCleanup.Normalize(w.WorktreePath))
+                        .ToHashSet(StringComparer.Ordinal);
+                    var dispatch = svc.Dispatch(childId, brief, callerIsLead: true, registeredWorktreePaths: registered);
+                    if (!dispatch.Accepted)
+                    {
+                        var failRes = new LeadToolDispatchResult(false, dispatch.Code);
+                        return (System.Text.Json.JsonSerializer.Serialize(failRes, AgentJsonContext.Strict.LeadToolDispatchResult),
+                            $"派发被拒：{dispatch.Code}", true);
+                    }
+                    svc.AttachExecutionHandle(childId, cancelHook: () => CancelLeadChildFromCascade(childId, "CASCADE_STOP"));
+                    var childPrompt = string.IsNullOrWhiteSpace(args.Prompt)
+                        ? $"目标：{brief.Goal}\n验收标准：{string.Join("；", brief.AcceptanceCriteria)}\n接缝不变量：{string.Join("；", brief.SeamInvariants)}"
+                        : args.Prompt.Trim();
+                    var started = false;
+                    try
+                    {
+                        started = TryLaunchLeadChildTurnLocked(job, childId, brief, dispatch.EffectiveMode!.Value, childPrompt);
+                        if (started) svc.UpdateStatus(childId, LeadChildState.Working);
+                    }
+                    catch (DeskError) { started = false; }
+                    var latestChild = svc.GetChild(childId) ?? dispatch.Child!;
+                    log.Append(s, new Note(
+                        "leadBrief",
+                        $"派发子线程 {latestChild.PointerUri}：{LeadSummaryClip.Clip(brief.Goal)}",
+                        LeadEvent: new LeadJournalEvent(
+                            "dispatch",
+                            ChildSessionId: latestChild.ChildSessionId,
+                            PointerUri: latestChild.PointerUri,
+                            Status: latestChild.Status.ToString(),
+                            EffectiveMode: dispatch.EffectiveMode,
+                            Brief: brief)));
+                    var okRes = new LeadToolDispatchResult(true, "OK", latestChild, dispatch.EffectiveMode, started);
+                    return (System.Text.Json.JsonSerializer.Serialize(okRes, AgentJsonContext.Strict.LeadToolDispatchResult),
+                        $"已派发 {latestChild.PointerUri}", false);
+                }
+                case LeadTools.ReadChildStatus:
+                {
+                    var args = Contracts.Parse<LeadReadChildStatusArgs>(call);
+                    if (!string.IsNullOrWhiteSpace(args.ChildSessionId))
+                    {
+                        SyncLeadChildLiveStateLocked(svc, args.ChildSessionId);
+                        var ch = svc.GetChild(args.ChildSessionId);
+                        var stRes = ch != null
+                            ? new LeadToolStatusResult(true, "OK", Child: ch)
+                            : new LeadToolStatusResult(false, "NO_SESSION");
+                        return (System.Text.Json.JsonSerializer.Serialize(stRes, AgentJsonContext.Strict.LeadToolStatusResult),
+                            ch != null ? $"子线程 {ch.ChildSessionId}：{ch.Status}" : "未找到子线程", ch == null);
+                    }
+                    SyncAllLeadChildrenLocked(svc);
+                    var all = svc.ListChildren();
+                    var listRes = new LeadToolStatusResult(true, "OK", Children: all);
+                    return (System.Text.Json.JsonSerializer.Serialize(listRes, AgentJsonContext.Strict.LeadToolStatusResult),
+                        $"已读取 {all.Length} 个子线程状态", false);
+                }
+                case LeadTools.FollowUp:
+                {
+                    var args = Contracts.Parse<LeadFollowUpToolArgs>(call);
+                    SyncAllLeadChildrenLocked(svc);
+                    var fu = svc.FollowUp(args.ChildSessionId, args.Instruction, args.InvalidateOutput ?? true);
+                    if (!fu.Accepted)
+                    {
+                        var failFu = new LeadToolFollowUpResult(false, fu.Code, fu.Child, fu.InvalidatedChildIds);
+                        return (System.Text.Json.JsonSerializer.Serialize(failFu, AgentJsonContext.Strict.LeadToolFollowUpResult),
+                            $"追问被拒：{fu.Code}", true);
+                    }
+                    var restarted = false;
+                    try
+                    {
+                        restarted = TryLaunchLeadChildTurnLocked(job, args.ChildSessionId, fu.Child!.Brief, fu.Child.EffectiveMode, args.Instruction.Trim());
+                    }
+                    catch (DeskError) { restarted = false; }
+                    log.Append(s, new Note(
+                        "leadBrief",
+                        $"追问子线程 {fu.Child!.PointerUri}（失效下游 {fu.InvalidatedChildIds?.Length ?? 0}）",
+                        LeadEvent: new LeadJournalEvent(
+                            "followUp",
+                            ChildSessionId: fu.Child.ChildSessionId,
+                            PointerUri: fu.Child.PointerUri,
+                            Status: fu.Child.Status.ToString(),
+                            FollowUpInstruction: LeadSummaryClip.Clip(args.Instruction),
+                            InvalidatedChildIds: fu.InvalidatedChildIds)));
+                    var okFu = new LeadToolFollowUpResult(true, "OK", fu.Child, fu.InvalidatedChildIds, restarted);
+                    return (System.Text.Json.JsonSerializer.Serialize(okFu, AgentJsonContext.Strict.LeadToolFollowUpResult),
+                        $"已追问 {fu.Child.ChildSessionId}，失效下游 {fu.InvalidatedChildIds?.Length ?? 0}", false);
+                }
+                case LeadTools.Summarize:
+                {
+                    SyncAllLeadChildrenLocked(svc);
+                    var grouped = svc.BuildGroupedSummary();
+                    var sumRes = new LeadToolSummarizeResult(true, grouped);
+                    return (System.Text.Json.JsonSerializer.Serialize(sumRes, AgentJsonContext.Strict.LeadToolSummarizeResult),
+                        $"已汇总：待介入 {grouped.NeedsYou.Length} / 进行中 {grouped.InProgress.Length} / 已完成 {grouped.Completed.Length} / 未核验 {grouped.Unverified.Length}", false);
+                }
+                default:
+                    throw new DeskError("DENIED");
+            }
+        }
+    }
+
     private LeadCoordinatorService GetOrCreateLead(string sessionId)
     {
         if (!leadCoordinators.TryGetValue(sessionId, out var svc))
@@ -88,6 +347,15 @@ public sealed partial class AgentDesk
                     else if (ev.Action == "dispatch" && ev.ChildSessionId is { Length: > 0 } cid && ev.Brief is { } brief)
                     {
                         svc.Dispatch(cid, brief, callerIsLead: true);
+                        svc.AttachExecutionHandle(cid, cancelHook: () => CancelLeadChildFromCascade(cid, "CASCADE_STOP"));
+                    }
+                    else if (ev.Action == "evidence" && ev.ChildSessionId is { Length: > 0 } evidCid)
+                    {
+                        svc.VerifyCompletionReport(evidCid, ev.EvidenceCommand, ev.Summary, ev.EvidenceExitCode, ev.Summary, ev.ArtifactDigest);
+                    }
+                    else if (ev.Action == "followUp" && ev.ChildSessionId is { Length: > 0 } fuCid)
+                    {
+                        svc.FollowUp(fuCid, ev.FollowUpInstruction ?? ev.Summary ?? "follow-up", invalidateOutput: true);
                     }
                     else if (ev.Action == "status" && ev.ChildSessionId is { Length: > 0 } sid &&
                              Enum.TryParse<LeadChildState>(ev.Status, ignoreCase: true, out var st))
@@ -110,6 +378,7 @@ public sealed partial class AgentDesk
     {
         var s = log.Read(Wire.RequireId(input.Session));
         var svc = GetOrCreateLead(s.Id);
+        SyncAllLeadChildrenLocked(svc);
         var summary = svc.BuildGroupedSummary();
         return new LeadStateView(s.Id, LeadToolCatalog.AllowedNames, svc.PreGrant, svc.IsStopped,
             summary, svc.ListChildren());
@@ -157,6 +426,8 @@ public sealed partial class AgentDesk
         var result = svc.Dispatch(input.ChildSession, input.Brief, callerIsLead: true, registeredWorktreePaths: registered);
         if (!result.Accepted)
             throw new DeskError(result.Code);
+        svc.AttachExecutionHandle(result.Child!.ChildSessionId,
+            cancelHook: () => CancelLeadChildFromCascade(result.Child.ChildSessionId, "CASCADE_STOP"));
         log.Append(s, new Note(
             "leadBrief",
             $"派发子线程 {result.Child!.PointerUri}：{LeadSummaryClip.Clip(input.Brief.Goal)}",
@@ -175,6 +446,7 @@ public sealed partial class AgentDesk
         var s = log.Read(Wire.RequireId(input.Session));
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         var svc = GetOrCreateLead(s.Id);
+        SyncAllLeadChildrenLocked(svc);
         var trigger = input.Trigger switch
         {
             "budget_exhausted" => LeadCascadeTrigger.BudgetExhausted,
@@ -367,7 +639,9 @@ public sealed partial class AgentDesk
                             Workspace: target.Workspace,
                             VerifyVerdict: (verdict?.Verdict ?? GateVerifyVerdict.ObjectiveFail).ToString(),
                             VerifyLabel: label,
-                            TouchedProtectedPaths: verdict?.TouchedProtectedPaths)));
+                            TouchedProtectedPaths: verdict?.TouchedProtectedPaths,
+                            CandidateCommitSha: verdict?.CandidateCommitSha,
+                            UpstreamInputDigests: verdict?.UpstreamInputDigests)));
                 }
                 catch (Exception ex) when (ex is DeskError or IOException or UnauthorizedAccessException) { }
             }

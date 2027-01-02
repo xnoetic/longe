@@ -55,6 +55,7 @@ public sealed class LeadLegionFormalVectorTests
         "stopped" => LeadChildState.Stopped,
         "missing" => LeadChildState.Missing,
         "cascade_cancelled" => LeadChildState.CascadeCancelled,
+        "stale_upstream" => LeadChildState.StaleUpstream,
         _ => throw new InvalidOperationException(s)
     };
 
@@ -152,6 +153,20 @@ public sealed class LeadLegionFormalVectorTests
                     : Snake(race.Kind.ToString());
                 Assert.Equal(v.GetString("expected"), actualRace);
                 break;
+            case "evaluateDependencyDispatch":
+                var dep = LeadLegionDecisions.EvaluateDependencyDispatch(
+                    v.GetBoolean("hasDependencies"),
+                    v.GetBoolean("allUpstreamsExist"),
+                    v.GetBoolean("hasCycle"),
+                    v.GetBoolean("allUpstreamsDoneVerified"));
+                Assert.Equal(v.GetString("expected"), Snake(dep.ToString()));
+                break;
+            case "invalidateDownstream":
+                var inv = LeadLegionDecisions.InvalidateDownstream(
+                    v.GetBoolean("dependsOnReworkedUpstream"),
+                    ParseChildState(v.GetString("state")));
+                Assert.Equal(v.GetString("expected"), Snake(inv.ToString()));
+                break;
             case "evaluateGateDiff":
                 var gate = LeadLegionDecisions.EvaluateGateDiff(
                     v.GetBoolean("touchedGateScript"),
@@ -160,6 +175,17 @@ public sealed class LeadLegionFormalVectorTests
                     v.GetBoolean("hostExitZero"),
                     v.GetBoolean("modelClaimedPass"));
                 Assert.Equal(v.GetString("expected"), Snake(gate.ToString()));
+                break;
+            case "evaluateVersionBoundVerify":
+                var vb = LeadLegionDecisions.EvaluateVersionBoundVerify(
+                    v.GetBoolean("touchedGateScript"),
+                    v.GetBoolean("touchedTestExpectation"),
+                    v.GetBoolean("touchedStandingOrders"),
+                    v.GetBoolean("candidateShaMatches"),
+                    v.GetBoolean("upstreamVersionsMatch"),
+                    v.GetBoolean("hostExitZero"),
+                    v.GetBoolean("modelClaimedPass"));
+                Assert.Equal(v.GetString("expected"), Snake(vb.ToString()));
                 break;
             case "evaluateRemotePush":
                 var push = LeadLegionDecisions.EvaluateRemotePush(

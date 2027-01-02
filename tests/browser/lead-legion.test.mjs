@@ -150,7 +150,7 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   await shot(page, 'lead-dark-1024')
   // With nothing in flight there is nothing to stop, and stopping must not lock the session.
   assert.equal(await desk.locator('#collabLeadStopBtn').isDisabled(), true)
-  await dlg.getByText('派发尚未接通。这里会保存权限和预算，还不会启动子线程。').waitFor()
+  await dlg.getByText('配置预授后，当前会话即切入 Lead 5 工具模式').waitFor()
   await dlg.getByRole('tab', { name: 'Lead 协调者' }).press('ArrowRight')
   await dlg.getByRole('tab', { name: 'Legion 常备小队', selected: true }).waitFor()
   await desk.locator('#closeCollabDialog').click()

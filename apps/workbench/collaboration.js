@@ -12,6 +12,7 @@ let collabVerifying=false
 const clbModeLabels={plan:'计划模式',ask:'默认权限',acceptEdits:'允许编辑',full:'完全访问'}
 const clbAdoptLabels={pending:'待采纳',adopted:'已采纳',rejected:'已退回'}
 const clbFormLabels={relay:'relay · 接力',pincer:'pincer · 钳击',race:'race · 赛马',cover:'cover · 掩护'}
+const clbChildStatusLabels={Starting:'启动中',Working:'进行中',NeedsYou:'需要你介入',Done:'已完成',Idle:'空闲',Error:'出错',Stopped:'已停止',Missing:'缺失',CascadeCancelled:'级联中止',StaleUpstream:'上游已改待重验'}
 
 function clbEl(tag,className,text){
   const el=document.createElement(tag)
@@ -80,7 +81,7 @@ function renderLeadPanel(root){
   toolsSec.append(clbEl('p','clbMeta',grant
     ?`宿主预授上限：${clbModeLabels[grant.maxChildAccessMode]||grant.maxChildAccessMode} · 允许目的地：${(grant.allowedDestinations||[]).join('、')} · 预算上限：${grant.maxBudgetRequests} 次 / ${grant.maxBudgetTokens} tokens`
     :'派发前，请先配置子线程权限和目的地。'))
-  toolsSec.append(clbEl('p','clbNote','派发尚未接通。这里会保存权限和预算，还不会启动子线程。'))
+  toolsSec.append(clbEl('p','clbNote','配置预授后，当前会话即切入 Lead 5 工具模式：仅暴露 decompose / dispatch / read_child_status / follow_up / summarize，自动校验上游依赖、追问失效下游与级联撤回待审。真实在线模型狗粮待 M9-B 实测。'))
   root.append(toolsSec)
 
   const sumSec=clbEl('section','clbSection')
@@ -121,9 +122,11 @@ function renderLeadPanel(root){
     }else{
       for(const ch of items){
         const row=clbEl('div','clbChild')
-        row.append(clbEl('span','clbPointer',`${ch.pointerUri} · ${clbModeLabels[ch.effectiveMode]||ch.effectiveMode}`))
+        const stLabel=clbChildStatusLabels[ch.status]||ch.status
+        row.append(clbEl('span','clbPointer',`${ch.pointerUri} · ${clbModeLabels[ch.effectiveMode]||ch.effectiveMode} · ${stLabel}`))
         if(ch.brief?.goal){
-          row.append(clbEl('p','clbBrief',`简报：${ch.brief.goal}｜判据：${(ch.brief.acceptanceCriteria||[]).join('；')}｜禁碰：${(ch.brief.forbiddenPaths||[]).join('、')||'无'}｜预算：${ch.brief.budgetCapRequests} 次 / ${ch.brief.budgetCapTokens} tokens｜接缝：${(ch.brief.seamInvariants||[]).join('；')}`))
+          const deps=ch.brief.dependsOnChildIds?.length?`｜依赖：${ch.brief.dependsOnChildIds.join('、')}`:''
+          row.append(clbEl('p','clbBrief',`简报：${ch.brief.goal}｜判据：${(ch.brief.acceptanceCriteria||[]).join('；')}｜禁碰：${(ch.brief.forbiddenPaths||[]).join('、')||'无'}｜预算：${ch.brief.budgetCapRequests} 次 / ${ch.brief.budgetCapTokens} tokens｜接缝：${(ch.brief.seamInvariants||[]).join('；')}${deps}`))
         }
         if(ch.lastReplySummary)row.append(clbEl('p','clbSummary',ch.lastReplySummary))
         card.append(row)
@@ -192,8 +195,8 @@ function renderLegionPanel(root){
   const formChips=clbEl('div','clbChips')
   for(const k of ['relay','pincer','race','cover'])formChips.append(clbEl('span','clbChip',clbFormLabels[k]))
   noteSec.append(formChips)
-  noteSec.append(clbEl('p','clbNote','四种阵型尚未接通执行。现在可以确认编制、在托管工作树上运行宿主验收，并记录采纳状态。'))
-  noteSec.append(clbEl('p','clbMeta','常备军令：运行冻结验收命令时拦截常见的远端 git push 写法，不等同于系统级隔离；冻结验收命令由宿主受信层以 set -o pipefail 独立执行，触碰门禁/测试预期/军令配置强制标「门禁被修改，需人工单审」。'))
+  noteSec.append(clbEl('p','clbNote','四阵型编排引擎（含局部返工失效与候选 SHA/上游版本绑定验收）已完成离线机制接入；可在托管工作树运行宿主客观验收并记录采纳状态，真实多模型 M9-B 对照待测。'))
+  noteSec.append(clbEl('p','clbMeta','常备军令：运行冻结验收命令时拦截常见的远端 git push 写法，不等同于系统级隔离；冻结验收命令由宿主受信层以 set -o pipefail 独立执行，触碰门禁/测试预期/军令配置强制标「门禁被修改，需人工单审」，候选 SHA 或上游版本漂移标「旧验收结论已失效」。'))
   root.append(noteSec)
 
   const repSec=clbEl('section','clbSection')
@@ -206,7 +209,7 @@ function renderLegionPanel(root){
     const table=clbEl('table','clbTable')
     const thead=document.createElement('thead')
     const hr=document.createElement('tr')
-    for(const col of ['行动','阵型','宿主客观验收','总成本','失败/重试','采纳状态'])hr.append(clbEl('th','',col))
+    for(const col of ['行动','阵型','宿主客观验收','总成本','失败/重试','评审误杀','采纳状态'])hr.append(clbEl('th','',col))
     thead.append(hr)
     table.append(thead)
     const tbody=document.createElement('tbody')
@@ -221,6 +224,7 @@ function renderLegionPanel(root){
       tr.append(vtd)
       tr.append(clbEl('td','num',`${r.totalRequests} 次 / ${r.totalTokens}`))
       tr.append(clbEl('td','num',`${r.retryAndFailRequests} 次 / ${r.retryAndFailTokens}`))
+      tr.append(clbEl('td','num',`${r.reviewFalseRejectionCount||0} 次`))
       tr.append(clbEl('td','',clbAdoptLabels[r.adoptionState]||r.adoptionState))
       tbody.append(tr)
     }
