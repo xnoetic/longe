@@ -12,7 +12,7 @@ Longe Host · M5 可替换的工作台模块：R-90～R-93（D-71、D-68 第二�
 
 方向前提：
   * 工作台自带记为 `0`；两款测试或第三方提供方记为 `1`、`2`（`builtin = 0`）。
-  * 终端接替硬拒绝（`TERMINAL_TAKEOVER_FORBIDDEN`）不依赖开发者模式或签名者（R-91、工作台待裁定 31）。
+  * 终端接替硬拒绝（`TERMINAL_TAKEOVER_FORBIDDEN`）不依赖签名者（R-91、工作台待裁定 31）。
   * 密钥与自带设置零暴露（`secretsExposed = false`）是本模型的接口契约不变量；真实请求载荷与存储目录隔离由宿主/工作台集成测试核对。
 -/
 namespace Formal.WorkbenchModules
@@ -48,7 +48,7 @@ def isReplaceable : ModuleKind → Bool
   | .terminal => false
 
 /-- R-91：安装预检、提交与打包在确认前统一检查；任何试图接替终端的包（无论模式或签名者）恒被拒。 -/
-def admitTakeover (m : ModuleKind) (supersedes : Bool) (_devMode : Bool) (_bundled : Bool) : AdmitOut :=
+def admitTakeover (m : ModuleKind) (supersedes : Bool) (_bundled : Bool) : AdmitOut :=
   if supersedes && !isReplaceable m then .terminalForbidden else .ok
 
 /-- 单块工作台模块的状态。 -/
@@ -165,9 +165,9 @@ def canOpenView (appLive totalLive maxPerApp maxGlobal : Nat) : Bool :=
 
 /-! ## 核心定理 -/
 
--- R-91：无论开发者模式是否打开、是否随附签名，接替终端的请求恒在确认前被拒绝。
-theorem terminal_takeover_always_refused (devMode bundled : Bool) :
-    admitTakeover .terminal true devMode bundled = .terminalForbidden := rfl
+-- R-91：无论是否随附签名，接替终端的请求恒在确认前被拒绝。
+theorem terminal_takeover_always_refused (bundled : Bool) :
+    admitTakeover .terminal true bundled = .terminalForbidden := rfl
 
 -- R-91：安装终端接替包与手动切换终端均被硬拒绝且零状态改变。
 theorem terminal_install_refused_noop (s : Slot) (p : ProviderId) (seen : Option ProviderId) :
@@ -177,8 +177,8 @@ theorem terminal_manual_switch_refused_noop (s : Slot) (p : ProviderId) :
     step .terminal s (.manualSwitch (some p)) = (.terminalForbidden, s) := rfl
 
 -- R-90 / S-86：提供终端接口但未写接替声明时允许准入，且不改变终端归属。
-theorem unmarked_terminal_admitted (devMode bundled : Bool) :
-    admitTakeover .terminal false devMode bundled = .ok := rfl
+theorem unmarked_terminal_admitted (bundled : Bool) :
+    admitTakeover .terminal false bundled = .ok := rfl
 
 -- R-90 / S-86：无接替声明的安装不改变任何模块的当前归属与同意。
 theorem unmarked_install_preserves_owner (m : ModuleKind) (s : Slot) (p : ProviderId) (seen : Option ProviderId) :

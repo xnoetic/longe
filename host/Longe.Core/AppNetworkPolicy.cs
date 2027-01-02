@@ -74,10 +74,10 @@ public sealed record NetworkDiagnosticRecord(
 /// <summary>R-6. Recent outbound request diagnostics for the debug CLI.</summary>
 public sealed record NetworkDiagnosticsView(NetworkDiagnosticRecord[] Recent);
 
-/// <summary>R-77. Per-profile developer-mode loopback origin allowlist state.</summary>
-public sealed record LoopbackAllowlistView(bool DeveloperMode, string[] Origins);
+/// <summary>R-77. Per-profile loopback origin allowlist state.</summary>
+public sealed record LoopbackAllowlistView(string[] Origins);
 
-/// <summary>R-77. Trusted UI update to the per-origin developer-mode loopback allowlist.</summary>
+/// <summary>R-77. Trusted UI update to the per-origin loopback allowlist.</summary>
 public sealed record LoopbackAllowlistChange(string Origin, bool Allowed);
 
 /// <summary>R-79, R-80. Hard caps for application proxied network requests (1 MiB verified by #329).</summary>
@@ -98,7 +98,6 @@ public sealed record NetworkRequestCheck(
     long CallerGen,
     bool IsWorker,
     bool IsTrial,
-    bool DevMode,
     Signer Signer,
     IReadOnlyCollection<string> AllowedLoopback,
     IReadOnlyList<NetworkDestination> Manifest,
@@ -247,7 +246,7 @@ public static class AppNetworkPolicy
         return false;
     }
 
-    /// <summary>R-77 (isLoopbackOrigin). Explicit loopback origin with port for developer-mode mock servers.</summary>
+    /// <summary>R-77 (isLoopbackOrigin). Explicit loopback origin with port for mock servers.</summary>
     public static bool IsLoopbackOrigin(string? s)
     {
         if (s == null) return false;
@@ -554,7 +553,7 @@ public static class AppNetworkPolicy
         if (dest == null) return NetworkAdmitVerdict.Reject("NETWORK_DESTINATION_UNDECLARED");
 
         if (IsLoopbackOrigin(dest.Origin) &&
-            !(req.DevMode && req.Signer == Signer.Local && req.AllowedLoopback.Contains(dest.Origin)))
+            !(req.Signer == Signer.Local && req.AllowedLoopback.Contains(dest.Origin)))
             return NetworkAdmitVerdict.Reject("NETWORK_ADDRESS_REFUSED");
 
         if (!IsValidPath(MaxRequestPathLength, req.RawPath) || !dest.Paths.Any(pref => PathCovers(pref, req.RawPath)))

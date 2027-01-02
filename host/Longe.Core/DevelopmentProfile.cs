@@ -112,13 +112,19 @@ public static class DevelopmentProfile
 
     public static FileStream Acquire(string home)
     {
+        ValidateMarker(home);
+        return Hold(Path.Combine(home, "host.lock"));
+    }
+
+    // R-24. Signing can run while this profile is already held by the host.
+    public static void ValidateMarker(string home)
+    {
         if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var info = new DirectoryInfo(home);
         if (!info.Exists || info.LinkTarget != null || (info.UnixFileMode & ~DirMode700) != 0 ||
             ProductionProfile.HasMarker(home, ProductionProfile.Marker) ||
             !Read(home, Marker, 32).AsSpan().SequenceEqual("longe-dev-v1\n"u8))
             throw new IOException("Unreadable or unsafe development profile.");
-        return Hold(Path.Combine(home, "host.lock"));
     }
 
     /// <summary>An exclusive lock for as long as the stream is open. Throws when someone else holds it.</summary>

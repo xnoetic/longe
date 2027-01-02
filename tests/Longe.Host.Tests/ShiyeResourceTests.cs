@@ -21,7 +21,6 @@ public sealed class ShiyeResourceTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-shiye-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(false, []));
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         shiyeDir = Path.Combine(root, "tests", "applications", "legacy-shiye");
         workbenchDir = Path.Combine(root, "apps", "workbench");
@@ -99,7 +98,7 @@ public sealed class ShiyeResourceTests : IDisposable
     }
 
     [Fact]
-    public void D64_ShiyePassesClosedHostAdmissionWithoutDeveloperModeAndHasNoWorker()
+    public void R22_ShiyePassesBundledAdmissionAndHasNoWorker()
     {
         var manifestText = File.ReadAllText(Path.Combine(shiyeDir, "longe-plugin.json"));
         var html = File.ReadAllText(Path.Combine(shiyeDir, "shiye.html"));
@@ -112,8 +111,8 @@ public sealed class ShiyeResourceTests : IDisposable
 
         using var pubKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var bundle = SignFolder(pubKey, shiyeDir);
-        // Developer mode strictly OFF (HostFacts.Closed): formal interface longe.resource.read@1 must pass!
-        var pkg = VerifiedPackage.Inspect(bundle, pubKey.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Closed);
+        // R-22. The formal interface longe.resource.read@1 requires no extra registration.
+        var pkg = VerifiedPackage.Inspect(bundle, pubKey.ExportSubjectPublicKeyInfo(), Signer.Bundled, HostFacts.Current);
         Assert.Equal("ai.longe.shiye", pkg.Application!.PackageId);
         Assert.Empty(pkg.Experimental);
         var provides = Assert.Single(pkg.Application.Provides!);
@@ -135,10 +134,6 @@ public sealed class ShiyeResourceTests : IDisposable
             new BundledPackage(spki, "受信测试", shiyeBundle),
             new BundledPackage(spki, "受信测试", wbBundle)));
         await center.StartAsync();
-        // Keep developer mode explicitly OFF!
-        if (center.DeveloperState().Enabled)
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false, true));
-        Assert.False(center.DeveloperState().Enabled);
 
         var shiyeKey = await InstallActiveAsync(center, shiyeBundle, "ai.longe.shiye");
         var wbKey = await InstallActiveAsync(center, wbBundle, "ai.longe.workbench.test");
@@ -304,8 +299,6 @@ public sealed class ShiyeResourceTests : IDisposable
             new BundledPackage(spki, "受信测试", newWbBundle),
             new BundledPackage(spki, "受信测试", legacyShiyeBundle)));
         await center.StartAsync();
-        if (center.DeveloperState().Enabled)
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false, true));
 
         var wbKey = await InstallActiveAsync(center, oldWbBundle, "ai.longe.workbench.test");
         var readerKey = await InstallActiveAsync(center, oldProviderBundle, "ai.test.reader");
@@ -599,8 +592,6 @@ public sealed class ShiyeResourceTests : IDisposable
             new BundledPackage(spki, "受信测试", dengxiaBundle),
             new BundledPackage(spki, "受信测试", wbBundle)));
         await center.StartAsync();
-        if (center.DeveloperState().Enabled)
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false, true));
 
         var dengxiaKey = await InstallActiveAsync(center, dengxiaBundle, "ai.dengxia.reader");
         var wbKey = await InstallActiveAsync(center, wbBundle, "ai.longe.workbench.dengxia.test");

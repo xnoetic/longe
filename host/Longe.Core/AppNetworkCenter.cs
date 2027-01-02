@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Longe.Core;
 
-// R-77..R-81. Application proxied network requests, developer-mode loopback allowlist,
+// R-77..R-81. Application proxied network requests, per-profile loopback allowlist,
 // per-app rate limiting, in-flight lifecycle/generation cancellation, and sanitized diagnostics.
 public sealed partial class ApplicationCenter
 {
@@ -42,37 +42,44 @@ public sealed partial class ApplicationCenter
         Volatile.Write(ref loopbackOrigins, AppNetworkLoopbackStore.Read(home));
     }
 
+    private readonly SemaphoreSlim loopbackGate = new(1,1);
+
     private string[] CurrentLoopbackOrigins() => Volatile.Read(ref loopbackOrigins);
 
-    /// <summary>R-77. Current developer-mode loopback origin allowlist.</summary>
+    /// <summary>R-77. Current per-profile loopback origin allowlist.</summary>
     public LoopbackAllowlistView LoopbackOriginsState()
     {
         if (unavailable) throw new HostError("READ_ONLY");
-        return new LoopbackAllowlistView(Facts().Mode, CurrentLoopbackOrigins());
+        return new LoopbackAllowlistView(CurrentLoopbackOrigins());
     }
 
     /// <summary>R-77. Trusted UI only. Adds or removes one exact loopback origin.
-    /// Adding requires developer mode on; removing cancels any in-flight requests to that origin.</summary>
+    /// Removing an origin cancels any in-flight requests to that origin.</summary>
     public async Task<LoopbackAllowlistView> SetLoopbackOriginAsync(LoopbackAllowlistChange input)
     {
         if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
         if (input == null || !AppNetworkPolicy.IsLoopbackOrigin(input.Origin))
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
-        await modeGate.WaitAsync().ConfigureAwait(false);
+        string[] updated;
+        List<Task> cancellations = [];
+        await loopbackGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var devOn = Facts().Mode;
-            if (input.Allowed && !devOn) throw new HostError("DENIED", 403);
             var existing = CurrentLoopbackOrigins().ToHashSet(StringComparer.Ordinal);
             if (input.Allowed) existing.Add(input.Origin);
             else existing.Remove(input.Origin);
-            var updated = AppNetworkLoopbackStore.Write(home, existing, storage);
-            Volatile.Write(ref loopbackOrigins, updated);
-            if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin);
-            return new LoopbackAllowlistView(devOn, updated);
+            updated = AppNetworkLoopbackStore.Write(home, existing, storage);
+            lock (networkGate)
+            {
+                Volatile.Write(ref loopbackOrigins, updated);
+                if (!input.Allowed) CancelNetworkFlightsByOrigin(input.Origin, cancellations);
+            }
         }
-        finally { modeGate.Release(); }
+        finally { loopbackGate.Release(); }
+        // CancelAsync marks each token before a new grant can arrive. Callbacks may reenter the host.
+        await Task.WhenAll(cancellations).ConfigureAwait(false);
+        return new LoopbackAllowlistView(updated);
     }
 
     /// <summary>R-6. Recent sanitized network diagnostics for <c>lg why request</c>.</summary>
@@ -125,28 +132,18 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    private void CancelNetworkFlightsByOrigin(string origin)
+    // R-81. Called with networkGate held, in the same update as the allowlist change.
+    private void CancelNetworkFlightsByOrigin(string origin, List<Task> cancellations)
     {
-        List<CancellationTokenSource> toCancel = [];
-        lock (networkGate)
+        foreach (var (key, list) in networkFlights.ToArray())
         {
-            foreach (var (key, list) in networkFlights.ToArray())
+            for (var i = list.Count - 1; i >= 0; i--)
             {
-                for (var i = list.Count - 1; i >= 0; i--)
-                {
-                    if (string.Equals(list[i].Origin, origin, StringComparison.Ordinal))
-                    {
-                        toCancel.Add(list[i].Cts);
-                        list.RemoveAt(i);
-                    }
-                }
-                if (list.Count == 0) networkFlights.Remove(key);
+                if (list[i].Origin != origin) continue;
+                cancellations.Add(list[i].Cts.CancelAsync());
+                list.RemoveAt(i);
             }
-        }
-        foreach (var cts in toCancel)
-        {
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
+            if (list.Count == 0) networkFlights.Remove(key);
         }
     }
 
@@ -297,7 +294,6 @@ public sealed partial class ApplicationCenter
                 input.Generation,
                 IsWorker: false,
                 IsTrial: false,
-                hostFacts.Mode,
                 lease.Signer,
                 hostFacts.LoopbackOrigins,
                 lease.Network,
@@ -392,20 +388,26 @@ public sealed partial class ApplicationCenter
             }
 
             // Reserve rate-limit slot and register in-flight request bound to exact (key, generation, lease.Stopping).
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
-            flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
             lock (networkGate)
             {
+                // R-81. A revoke either sees this flight or has already removed its origin.
+                if (AppNetworkPolicy.IsLoopbackOrigin(dest.Origin) && !CurrentLoopbackOrigins().Contains(dest.Origin))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "NETWORK_CANCELLED", "none", "origin_revoked");
+                    throw new HostError("NETWORK_CANCELLED", 409);
+                }
                 var q = networkRates[input.Key];
                 var cutoff = now - TimeSpan.FromMinutes(1);
                 while (q.Count > 0 && q.Peek() <= cutoff) q.Dequeue();
                 if (q.Count >= NetworkCaps.MaxRequestsPerMinute)
                 {
-                    linkedCts.Dispose();
                     RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
                         "NETWORK_RATE_LIMITED", "none", "rate_limit_exceeded");
                     throw new HostError("NETWORK_RATE_LIMITED", 429);
                 }
+                linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, lease.Stopping);
+                flight = new NetworkFlight(lease.Info.Generation, dest.Origin, linkedCts);
                 q.Enqueue(now);
                 if (!networkFlights.TryGetValue(input.Key, out var list))
                 {
@@ -530,7 +532,7 @@ public sealed partial class ApplicationCenter
             if (AppNetworkPolicy.IsLoopbackOrigin(origin))
             {
                 var f = Facts();
-                if (!f.Mode || lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
+                if (lease.Signer != Signer.Local || !f.LoopbackOrigins.Contains(origin))
                     return false;
             }
             return true;

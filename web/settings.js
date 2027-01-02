@@ -62,11 +62,10 @@ const SEARCH_CATALOG = [
   { id: 'terminal-completion', tab: 'terminal', title: '命令与路径补全', section: '行内自动补全', keywords: '终端 自动补全 路径 文件名' },
   { id: 'terminal-model-assist', tab: 'terminal', title: '模型智能补全', section: '行内自动补全', keywords: '终端 模型 补全 ai 建议' },
   { id: 'tab-shortcuts', tab: 'shortcuts', title: '键盘快捷键速查', section: '快捷键', keywords: '快捷键 键盘 按键 组合键 shortcut keymap' },
-  { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 随附 app package' },
+  { id: 'tab-apps', tab: 'apps', title: '应用管理与签名包', section: '应用管理', keywords: '应用 管理 安装 卸载 停用 启用 重装 导出 打包 随附 app package pack' },
   { id: 'tab-accounts', tab: 'accounts', title: '远端账户与授权', section: '账户', keywords: '账户 切换账户 添加账户 移除 登录 授权 退出 撤权 身份提供方 issuer clientId account oauth' },
   { id: 'wirings', tab: 'apps', title: '应用之间的接线', section: '应用管理', keywords: '接线 接口 提供方 使用方 撤回 更换 接替 确认 wiring' },
-  { id: 'developer-mode', tab: 'apps', title: '开发者模式', section: '应用管理', keywords: '开发者 开发者模式 打包 本机开发者 试验接口 developer pack' },
-  { id: 'developer-loopback', tab: 'apps', title: '本机假服务回环来源', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 开发者模式 network' },
+  { id: 'app-loopback', tab: 'apps', title: '本机地址', section: '应用管理', keywords: '联网 回环 loopback localhost 127.0.0.1 假服务 network' },
   { id: 'remote-access', tab: 'apps', title: '个人远端接入', section: '应用管理', keywords: '远端 远程 隧道 配对 吊销 紧急断开 relay remote' },
   { id: 'help-cover', tab: 'help', helpTopic: 'cover', title: '帮助与教程简介', section: '帮助与教程', keywords: '帮助 教程 文档 说明书 指南 help tutorial manual' },
   { id: 'help-start', tab: 'help', helpTopic: 'start', title: '第一次使用 Longe', section: '帮助与教程', keywords: '入门 新手 安装 签名包 添加应用 start' },
@@ -326,15 +325,6 @@ export function createSettingsPage(ctx) {
   const heading = node('h1', '设置')
   heading.id = 'settingsHeading'
   heading.tabIndex = -1
-  // S-19, D-81. The full-screen page covers the 横栏, so it carries the developer-mode words itself,
-  // beside its own title, at every width and in every category, and with the 横栏 shows and hides.
-  const developerBadge = node('span', '开发者模式', 'modeBadge')
-  developerBadge.id = 'settingsDeveloper'
-  const syncDeveloperBadge = () => {
-    developerBadge.hidden = !ctx.developerState().enabled
-  }
-  syncDeveloperBadge()
-
   const mobileNavBtn = node('button', null, 'spMobileNavBtn')
   mobileNavBtn.type = 'button'
   mobileNavBtn.setAttribute('aria-expanded', 'false')
@@ -357,7 +347,7 @@ export function createSettingsPage(ctx) {
     searchWidget.item.focus({ preventScroll: true })
   }
 
-  sidebarHead.append(backBtn, heading, developerBadge, mobileNavBtn, mobileSearchBtn)
+  sidebarHead.append(backBtn, heading, mobileNavBtn, mobileSearchBtn)
 
   const sidebarBody = node('div', null, 'spSidebarBody')
 
@@ -1922,6 +1912,7 @@ export function createSettingsPage(ctx) {
     )
   }
 
+  const loopbackSection = createLoopbackSection()
   function renderApps() {
     const snap = ctx.getSnapshot()
     const apps = snap?.applications || []
@@ -1935,6 +1926,12 @@ export function createSettingsPage(ctx) {
     }, 'secondary', null, 'settingsOpenLibrary')
 
     const headerActions = [openMainBtn]
+    // S-19, R-24. Use the same trusted folder picker and preview as the main window.
+    if (ctx.packable() && snap?.view !== 'diagnostics') {
+      const pack = actionBtn('打包', () => ctx.packFolder(), 'secondary', null, 'settingsPack')
+      pack.disabled = ctx.isBusy()
+      headerActions.push(pack)
+    }
     if (ctx.canInstallBundled()) {
       headerActions.push(actionBtn(snap?.home?.action === 'prepare' ? '打开工作台' : '随附应用', () => {
         ctx.openBundled()
@@ -1950,6 +1947,7 @@ export function createSettingsPage(ctx) {
 
     paintAppsNotice()
     const blocks = [head, appsNoticeEl]
+    const addresses = loopbackSection()
     const s = ctx.getStorage()
     if (s?.admissionPaused) {
       const note = node('div', null, 'spStorageNote')
@@ -1959,15 +1957,6 @@ export function createSettingsPage(ctx) {
       blocks.push(note)
       for (const b of headerActions.slice(1)) b.disabled = true
     }
-    // S-19, S-23 (R-22, R-24). The mode's mark in words and 「打包」 beside it, as in the main 应用管理.
-    if (ctx.developerState().enabled) {
-      const strip = node('div', null, 'spDevStrip')
-      const packBtn = actionBtn('打包', () => ctx.packFolder(), 'secondary')
-      if (s?.admissionPaused) packBtn.disabled = true
-      strip.append(node('span', '开发者模式', 'modeBadge'), packBtn)
-      blocks.push(strip)
-    }
-
     if (!apps.length) {
       const empty = node('div', null, 'spEmptyState')
       const ic = node('div', null, 'spEmptyIcon')
@@ -1982,8 +1971,8 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
-      contentEl.replaceChildren(...blocks)
+      blocks.push(empty, addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
+      arrange(contentEl, blocks)
       return
     }
 
@@ -2080,12 +2069,12 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), developerSection(), ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }
       : null
-    contentEl.replaceChildren(...blocks)
+    arrange(contentEl, blocks)
     if (activeSearch) {
       const input = contentEl.querySelector('#settingsAppsSearch')
       input?.focus({ preventScroll: true })
@@ -2103,65 +2092,75 @@ export function createSettingsPage(ctx) {
     return [section('接线', body, { desc: '哪款应用用哪款应用的接口。在这里确认过，才能互相调用。' })]
   }
 
-  // S-19, R-22, R-77. The owner's switch for developer mode and per-origin loopback allowlist.
-  function developerSection() {
-    const mode = ctx.developerState()
-    const paused = ctx.isBusy() || !!ctx.getStorage()?.admissionPaused
-    const toggle = node('button', null, 'uiSwitch')
-    toggle.type = 'button'
-    toggle.setAttribute('role', 'switch')
-    toggle.setAttribute('aria-checked', String(mode.enabled))
-    toggle.setAttribute('aria-label', '开发者模式')
-    toggle.append(node('span'))
-    toggle.disabled = paused
-    toggle.onclick = () => ctx.toggleDeveloper()
-    const items = [row({ id: 'developer-mode', title: '开发者模式', hint: ctx.developerHint(), control: toggle })]
-    if (mode.enabled && ctx.loopbackState && ctx.setLoopbackOrigin) {
-      const lb = ctx.loopbackState()
-      const origins = lb?.origins || []
-      const controls = node('div', null, 'spLoopbackBox')
-      const input = node('input', null, 'spLoopbackInput mono')
-      input.type = 'text'
-      input.placeholder = 'http://127.0.0.1:17399'
-      input.setAttribute('aria-label', '本机回环来源')
-      input.disabled = paused
-      const addBtn = actionBtn('允许', async () => {
-        const val = input.value.trim()
-        if (!val) return
-        try {
-          await ctx.setLoopbackOrigin(val, true)
-          input.value = ''
-        } catch (err) {
-          appsNotice = err?.message || '来源格式有误，需为 http(s)://127.0.0.1:端口 或 localhost:端口。'
-          appsNoticeBad = true
-          paintAppsNotice()
-        }
-      }, 'secondary')
-      addBtn.disabled = paused
-      const form = node('div', null, 'spLoopbackForm')
-      form.append(input, addBtn)
-      controls.append(form)
-      if (origins.length) {
-        const list = node('ul', null, 'relations')
-        for (const origin of origins) {
-          const li = node('li', null, 'relation')
-          li.append(node('span', origin, 'mono'))
-          const rm = actionBtn('移除', () => ctx.setLoopbackOrigin(origin, false).catch(() => {}), 'secondary')
-          rm.disabled = paused
-          li.append(rm)
-          list.append(li)
-        }
-        controls.append(list)
-      }
-      items.push(row({
-        id: 'developer-loopback',
-        title: '本机假服务回环来源',
-        hint: '仅本机开发密钥签名的包可访问这里逐个允许的回环地址；不经系统代理，正式发布包一律拒绝。',
-        control: controls,
-        wrap: true
-      }))
+  // R-77, R-81. These addresses are per-profile and apply only to locally packed apps.
+  function createLoopbackSection() {
+    let pending = false, shown = null
+    const controls = node('div', null, 'spLoopbackBox')
+    const input = node('input', null, 'spLoopbackInput mono')
+    input.type = 'text'
+    input.placeholder = 'http://127.0.0.1:80'
+    input.setAttribute('aria-label', '本机地址')
+    const problem = node('p', null, 'warning')
+    problem.setAttribute('role', 'alert')
+    problem.hidden = true
+    function syncDisabled() {
+      const disabled = pending || ctx.isBusy() || !ctx.packable() || !!ctx.getStorage()?.admissionPaused
+      for (const control of controls.querySelectorAll('input,button')) control.disabled = disabled
     }
-    return section('', card(...items))
+    async function update(origin, allowed) {
+      if (pending || addBtn.disabled) return
+      if (!origin) {
+        input.focus()
+        return
+      }
+      problem.hidden = true
+      pending = true
+      syncDisabled()
+      try {
+        await ctx.setLoopbackOrigin(origin, allowed)
+        if (allowed) input.value = ''
+      } catch (err) {
+        problem.textContent = err?.code === 'BAD_INPUT'
+          ? '请填写完整的本机地址和端口，例如 ' + input.placeholder + '。最多允许 32 个地址。'
+          : err?.message || '未能更改本机地址，请核对地址和端口后重试。'
+        problem.hidden = false
+      } finally {
+        pending = false
+        syncDisabled()
+        if (document.activeElement === document.body) input.focus({ preventScroll: true })
+      }
+    }
+    const addBtn = actionBtn('允许', () => update(input.value.trim(), true), 'secondary')
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addBtn.click() }
+    }
+    const form = node('div', null, 'spLoopbackForm')
+    form.append(input, addBtn)
+    controls.append(form, problem)
+    const panel = section('', card(row({
+      id: 'app-loopback', title: '本机地址',
+      hint: '只有本机打包的应用能访问这里逐个允许的地址。移除后，正在发往该地址的请求会取消。',
+      control: controls, wrap: true
+    })))
+    // A-122. Refresh the list around the edit, including while the Host is answering.
+    const list = node('ul', null, 'relations')
+    return () => {
+      const origins = ctx.loopbackState().origins
+      if (shown !== origins) {
+        shown = origins
+        list.replaceChildren(...origins.map(origin => {
+          const li = node('li', null, 'relation')
+          const remove = actionBtn('移除', () => update(origin, false), 'secondary')
+          remove.setAttribute('aria-label', '移除 ' + origin)
+          li.append(node('span', origin, 'mono'), remove)
+          return li
+        }))
+        if (origins.length) controls.append(list)
+        else list.remove()
+      }
+      syncDisabled()
+      return panel
+    }
   }
 
   // R-83..R-86, D-118, D-119. Trusted 「账户」 page grouped by (issuer, clientId).
@@ -3878,7 +3877,6 @@ export function createSettingsPage(ctx) {
     },
     sync({ reason = '', resumed = false } = {}) {
       updateNavBadges()
-      syncDeveloperBadge()
       if (!isOpen) return
       if (reason === 'storage') {
         if (resumed) storageMessage = RESUMED

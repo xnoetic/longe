@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 264 |
-| 已配 `// route:` 契约注解 | 264 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 263 |
+| 已配 `// route:` 契约注解 | 263 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -77,10 +77,6 @@
 | `POST` | `/api/daemon/pair/{id}/confirm` | Remote Daemon (D-141) | `covered` |
 | `GET` | `/api/daemon/preserved-commands` | Remote Daemon (D-141) | `covered` |
 | `POST` | `/api/daemon/preserved-commands/{id}/stop` | Remote Daemon (D-141) | `covered` |
-| `GET` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
-| `POST` | `/api/developer` | Developer Mode (R-22..R-24) | `covered` |
-| `POST` | `/api/developer/folder` | Developer Mode (R-22..R-24) | `covered` |
-| `POST` | `/api/developer/pack` | Developer Mode (R-22..R-24) | `covered` |
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
 | `POST` | `/api/github/action/cancel` | Host & Apps | `covered` |
@@ -113,6 +109,9 @@
 | `POST` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
 | `POST` | `/api/network/request` | App Network (R-77..R-81) | `covered` |
 | `GET` | `/api/open/{key}` | Host & Apps | `covered` |
+| `GET` | `/api/pack` | Local packaging (R-22..R-24) | `covered` |
+| `POST` | `/api/pack` | Local packaging (R-22..R-24) | `covered` |
+| `POST` | `/api/pack/folder` | Local packaging (R-22..R-24) | `covered` |
 | `POST` | `/api/picker` | Host & Apps | `covered` |
 | `GET` | `/api/preferences` | Preferences & Rail | `covered` |
 | `POST` | `/api/preferences` | Preferences & Rail | `covered` |

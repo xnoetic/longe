@@ -87,7 +87,6 @@ structure RequestCheck where
   callerGen : Nat
   isWorker : Bool
   isTrial : Bool
-  devMode : Bool
   signer : Signer
   allowedLoopback : List String
   manifest : List NetworkDest
@@ -110,7 +109,7 @@ def admitRequest (limits : NetLimits) (req : RequestCheck) : AdmitVerdict :=
   else match req.manifest.find? (fun d => d.id == req.destId) with
     | none => .reject .destinationUndeclared
     | some dest =>
-      if isLoopbackOrigin dest.origin && !(req.devMode && req.signer == .localKey && req.allowedLoopback.contains dest.origin) then
+      if isLoopbackOrigin dest.origin && !(req.signer == .localKey && req.allowedLoopback.contains dest.origin) then
         .reject .addressRefused
       else if !(validPath 2048 req.rawPath && dest.paths.any (fun pref => pathCovers pref req.rawPath)) then
         .reject .pathRefused
@@ -272,9 +271,11 @@ theorem trial_never_admitted (limits : NetLimits) (req : RequestCheck) (d : Netw
     (ht : req.isTrial = true) : admitRequest limits req ≠ .allow d := by
   simp [admitRequest, ht]
 
--- R-79：放行的请求必指向清单里确切声明的目的地（来源必在清单白名单内）。
-theorem admitted_origin_in_manifest (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
-    (h : admitRequest limits req = .allow d) : d ∈ req.manifest ∧ d.id = req.destId := by
+-- 一次核对请求匹配哪条清单声明，并保留本机地址的逐项授权条件。
+theorem admitted_destination (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
+    (h : admitRequest limits req = .allow d) :
+    (d ∈ req.manifest ∧ d.id = req.destId) ∧
+    (isLoopbackOrigin d.origin = true → req.signer = .localKey ∧ d.origin ∈ req.allowedLoopback) := by
   unfold admitRequest at h
   cases hw : (req.isWorker || req.isTrial)
   · cases ha : (req.appState != .active || req.callerGen != req.appGen)
@@ -288,7 +289,8 @@ theorem admitted_origin_in_manifest (limits : NetLimits) (req : RequestCheck) (d
           simpa using this
         split at h
         · simp at h
-        · split at h
+        · rename_i hguard
+          split at h
           · simp at h
           · split at h
             · simp at h
@@ -298,9 +300,23 @@ theorem admitted_origin_in_manifest (limits : NetLimits) (req : RequestCheck) (d
                 · simp at h
                 · split at h
                   · simp at h
-                  · cases h; exact ⟨hmem, hid⟩
+                  · cases h
+                    refine ⟨⟨hmem, hid⟩, ?_⟩
+                    intro hlb
+                    simpa [hlb] using hguard
     · simp [hw, ha] at h
   · simp [hw] at h
+
+-- R-79：放行的请求必指向清单里确切声明的目的地（来源必在清单白名单内）。
+theorem admitted_origin_in_manifest (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
+    (h : admitRequest limits req = .allow d) : d ∈ req.manifest ∧ d.id = req.destId :=
+  (admitted_destination limits req d h).1
+
+-- R-77、R-79、D-131。每次发出请求前复核本机地址，安装时获准不能代替当前允许。
+theorem admitted_loopback_requires_local_allowlist (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
+    (h : admitRequest limits req = .allow d) (hlb : isLoopbackOrigin d.origin = true) :
+    req.signer = .localKey ∧ d.origin ∈ req.allowedLoopback :=
+  (admitted_destination limits req d h).2 hlb
 
 -- R-79：不在清单白名单里的目的地永远发不出去。
 theorem undeclared_dest_never_admitted (limits : NetLimits) (req : RequestCheck) (d : NetworkDest)
@@ -371,7 +387,7 @@ theorem over_request_limit_never_admitted (limits : NetLimits) (req : RequestChe
             · simp
             · split
               · simp
-              · simp [hover]
+              · simp
     · simp
   · simp
 
@@ -395,7 +411,7 @@ theorem rate_limited_never_admitted (limits : NetLimits) (req : RequestCheck) (d
               · simp
               · split
                 · simp
-                · simp [hr]
+                · simp
     · simp
   · simp
 
@@ -421,7 +437,7 @@ theorem confirmation_required_never_admitted (limits : NetLimits) (req : Request
           · simp
           · split
             · simp
-            · simp [hc]
+            · simp
     · simp
   · simp
 

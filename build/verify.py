@@ -307,13 +307,13 @@ def formal():
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).
-    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 727),
-                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 92),
+    for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 587),
+                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 93),
                                 ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 57),
                                 ("external-publish-vectors.json", "ExternalPublishFormalVectorTests", 65),
                                 ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
-                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 459),
-                                ("developer-mode-vectors.json", "DeveloperModeFormalVectorTests", 158),
+                                ("dependencies-vectors.json", "DependenciesFormalVectorTests", 309),
+                                ("local-package-vectors.json", "LocalPackageFormalVectorTests", 10),
                                 ("local-agent-vectors.json", "LocalAgentFormalVectorTests", 376),
                                 ("memory-delivery-vectors.json", "MemoryDeliveryFormalVectorTests", 64),
                                 ("wiring-vectors.json", "WiringFormalVectorTests", 285),
@@ -325,7 +325,7 @@ def formal():
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
-                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
+                                ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -587,7 +587,7 @@ def browser():
         print(re.sub(r"[a-fA-F0-9]{48,}", "[redacted]", log)[:5500], flush=True)
         raise
     main_suite_seconds = round(time.monotonic() - main_suite_start, 2)
-    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","developer.json","browser.xml",
+    run(["python3","-B","build/check-results.py","entry.json","recovery.json","consumer.json","prepared.json","layout.json","local-pack.json","browser.xml",
          "workbench.json","workbench-cycles.json","workbench-stream.json","workbench-void.json",
          "workbench-competition.json","workbench-revocation.json","workbench-classic.json"])
     # S-6 / A-32, A-34. The help detail checks start their own Host. Run them alone, after the
@@ -811,8 +811,8 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","app-network.xml"])
-    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 1:
-        raise ValueError("Missing M15 #330 app-network browser checks")
+    if len(list(ET.parse(output("app-network.xml")).iter("testcase"))) < 2:
+        raise ValueError("Missing app network or multi-window address checks")
     # Host F-19 / S-76..S-81 / R-82..R-86 (M15 #331, D-118, D-119). Remote account slots, Kestrel loopback login, trusted 账户 page.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-accounts.xml"),"tests/browser/app-accounts.test.mjs"],
@@ -882,10 +882,10 @@ def browser():
                  "void-offer-1120","void-offer-390","void-detail-1120","void-detail-390",
                  "consumer-running-1120","consumer-running-390","consumer-stopped-1120","consumer-stopped-390",
                  "window-detached-tutorial","window-detached-session","window-detached-session-dark",
-                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-developer",
+                 "window-detached-review","window-detached-tools","window-detached-revoked","window-detached-local-pack",
                  # D-101. The desk open, folded and at the narrowest width, taking apart, and handing over.
                  "desk-open-1440","desk-line-1440","desk-line-light-320","desk-line-dark-320","desk-apart-1440","desk-apart-390",
-                 "desk-shelf-closed","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
+                 "desk-shelf-ready","desk-codex-answer","desk-handoff","desk-steward","desk-hint",
                  # M6 #136. Shiye Notes pure-page UI and trusted single-book grant dialog, light and dark.
                  "shiye-app-light","shiye-app-dark","shiye-grant-light","shiye-grant-dark",
                  # M6 #229. Shiye @note: picker, PROVIDER_STOPPED prompt and isolated listing, light and dark.
@@ -901,14 +901,14 @@ def browser():
                  "manuscript-editor-light","manuscript-editor-dark",
                  # M5 #135. Replaceable workbench models module view (zero-secret fixture), light and dark at 1120 and 390.
                  *(f"m5-models-replaced{tone}-{width}" for tone in ("","-dark") for width in (1120,390)),
-                 # M4, S-19..S-24. Developer mode, packing, dependencies and refusals, light and dark.
-                 "developer-dialog-1120","developer-empty-390","developer-preview-1120","developer-refused-1120",
-                 "developer-dependencies-1120","developer-dependencies-390","developer-depended-1120","developer-close-1120",
-                 "developer-repair-1120","developer-repair-390","developer-repair-detail-1120","developer-repair-stop-1120",
-                 "developer-repair-dark-1120","developer-repair-stop-dark-1120","developer-unmet-dark-1120",
-                 "developer-settings-1120","developer-settings-dark-1120","developer-out-of-range-1120","developer-data-version-390",
-                 # D-81. The full-screen settings page carries the mark beside its own title.
-                 "developer-settings-title-1120","developer-settings-title-390",
+                 # D-131, S-19..S-24. Local packing, dependencies and refusals, light and dark.
+                 "local-pack-cancel-1120","local-pack-empty-390","local-pack-preview-1120","local-pack-refused-1120",
+                 "local-pack-dependencies-1120","local-pack-dependencies-390","local-pack-depended-1120","local-pack-disabled-1120",
+                 "local-pack-repair-1120","local-pack-repair-390","local-pack-repair-detail-1120","local-pack-repair-stop-1120",
+                 "local-pack-repair-dark-1120","local-pack-repair-stop-dark-1120","local-pack-unmet-dark-1120",
+                 "local-pack-settings-1120","local-pack-settings-dark-1120","local-pack-out-of-range-1120","local-pack-data-version-390",
+                 # A-49. The normal settings title remains legible at either width.
+                 "local-pack-settings-title-1120","local-pack-settings-title-390",
                  "wiring-tasks-1120","wiring-tasks-390","wiring-tasks-window",
                  "agent-usage-empty",
                  # M4, S-28 to S-38. What the owner reads and decides about wiring, at both widths, light and dark.

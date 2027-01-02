@@ -43,7 +43,7 @@ public sealed partial class VerifiedPackage
     public const int MaxPayload = 1024 * 1024;
     public const int MaxArchive = 512 * 1024;
     private const int MaxManifestBytes = 16 * 1024;
-    public const string LocalPublisher = "本机开发者";
+    public const string LocalPublisher = "本机打包";
     public const string TrustFile = "author.spki";
     public ApplicationManifest? Application { get; }
     public string KeyFingerprint { get; }
@@ -67,7 +67,7 @@ public sealed partial class VerifiedPackage
 
     /// <summary>R-11 for the bundled catalogue: signed by the key it ships with, nothing relaxed.</summary>
     public static VerifiedPackage Inspect(SignedBundle? bundle, byte[] trustedKey) =>
-        Inspect(bundle,trustedKey,Signer.Bundled,HostFacts.Closed);
+        Inspect(bundle,trustedKey,Signer.Bundled,HostFacts.Current);
 
     // R-11. This format admits neither native assemblies nor host scripts. A worker (R-37) is only named here. Browser markup is returned
     // only through an owner-authorized open call and runs in an opaque, sandboxed frame. The envelope and
@@ -99,7 +99,7 @@ public sealed partial class VerifiedPackage
             bytes = [];
         }
         var who = signed ? signer : Signer.Unknown;
-        if (!Admission.Trusted(host,who))
+        if (!Admission.Trusted(who))
             throw Refusal(host,Admission.Inspect(host,Unparsed(true,who)),null);
 
         var fingerprint = Hash(trustedKey);
@@ -112,7 +112,7 @@ public sealed partial class VerifiedPackage
     }
 
     // R-24. Packing decides on the folder before anything is signed: the same decision, with the
-    // local development key as signer. `fingerprint` is that key's, or null before its first use.
+    // local signing key as signer. `fingerprint` is that key's, or null before its first use.
     internal static (ApplicationManifest App, Contract Contract) CheckFolder(LocalContentSnapshot folder,
         string? fingerprint, HostFacts host, bool owner)
     {
@@ -464,7 +464,7 @@ public sealed partial class VerifiedPackage
         Func<HostFacts>? facts = null)
     {
         var trusted = key.ToArray();
-        var current = facts ?? (() => HostFacts.Closed);
+        var current = facts ?? (() => HostFacts.Current);
         VerifiedPackage? Check(SignedBundle? bundle, HostFacts host)
         {
             if (bundle == null) return null;
@@ -478,7 +478,6 @@ public sealed partial class VerifiedPackage
         return new PackageSource(identity,LocalPublisher,Hash(trusted),bundle => Check(bundle,current()))
         {
             Facts = current,
-            Look = bundle => Check(bundle,current() with { Mode = true }),
             Diagnose = bundle =>
             {
                 if (bundle == null) return "BAD_PACKAGE";

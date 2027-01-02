@@ -8,9 +8,9 @@ import Formal.VectorKit
 * `select`：本机支持的契约版本登记表上取范围内的那一项，含以后不再支持某个版本的登记表；
 * `caps`：契约版本的封闭能力集合；
 * `interface`：接口名的写法和 `longe.` 前缀（R-29）；
-* `inspect`：完整的单包判定，依次覆盖每一项拒绝、它们之间的次序、开发者模式的放宽，以及带工作进程的包（R-37）；
+* `inspect`：完整的单包判定，依次覆盖每一项拒绝、它们之间的次序、签名者与试验接口的组合，以及带工作进程的包（R-37）；
 * `update`：升级、恢复不改数据版本（R-15）；
-* `pack`：打包的发起者、开关和同一判定（R-24）。
+* `pack`：打包的发起者与同一判定（R-24）。
 -/
 namespace Formal.Admission
 
@@ -156,7 +156,7 @@ def factsJson (h : HostFacts) (p : Facts) : List (String × String) :=
    ("capabilities", strs p.capabilities), ("experimental", strs p.experimental),
    ("provides", strs p.provides), ("consumes", strs p.consumes), ("supersedes", strs p.supersedes),
    ("worker", boolJson p.worker), ("network", destsJson p.network), ("accounts", accountsJson p.accounts),
-   ("mode", boolJson h.mode), ("registered", strs h.registered), ("contracts", contractsJson h.contracts),
+   ("registered", strs h.registered), ("contracts", contractsJson h.contracts),
    ("interfaces", strs h.interfaces), ("loopbackOrigins", strs h.loopbackOrigins)]
 
 def baseline : Facts :=
@@ -216,41 +216,40 @@ def workerVariants : List (String × Facts) :=
     ("experimental", { baseline with experimental := ["longe.preview"] }),
     ("experimental-unregistered", { baseline with experimental := ["longe.other"] }) ]
 
-/-- 签名者、开发者模式和试验接口的组合。 -/
-def trustContexts : List (String × Signer × Bool × List String × List String) :=
+/-- R-22、D-131。逐项核对已登记与未登记的试验接口，覆盖混合声明。 -/
+def trustContexts : List (String × Signer × List String × List String) :=
   [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s =>
-    [false, true].flatMap fun m =>
-      [("none", [], []), ("unregistered", ["longe.preview"], []),
-       ("registered", ["longe.preview"], ["longe.preview"])].map fun (xname, xs, reg) =>
-        (s!"{signerName s}-{if m then "on" else "off"}-{xname}", s, m, xs, reg)
+    [("none", [], []), ("unregistered", ["longe.preview"], []),
+     ("registered", ["longe.preview"], ["longe.preview"]),
+     ("mixed", ["longe.preview", "longe.other"], ["longe.preview"])].map fun (xname, xs, reg) =>
+      (s!"{signerName s}-{xname}", s, xs, reg)
 
 def inspectVectors : List String :=
-  let main := trustContexts.flatMap fun (tname, s, m, xs, reg) =>
+  let main := trustContexts.flatMap fun (tname, s, xs, reg) =>
     contentVariants.map fun (cname, p) =>
-      let h : HostFacts := { mode := m, registered := reg, contracts := registry }
+      let h : HostFacts := { registered := reg, contracts := registry }
       let q : Facts := { p with signer := s, experimental := xs }
       vec "inspect" s!"{tname}-{cname}" (factsJson h q) (strJson (verdictText (inspect h q)))
-  let envelope := [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s =>
-    [false, true].map fun m =>
-      let h : HostFacts := { mode := m, registered := [], contracts := registry }
-      let q : Facts := { baseline with envelope := false, signer := s, declarations := [.assembly] }
-      vec "inspect" s!"envelope-{signerName s}-{if m then "on" else "off"}" (factsJson h q)
-        (strJson (verdictText (inspect h q)))
+  let envelope := [Signer.bundled, Signer.localKey, Signer.unknown].map fun s =>
+    let h : HostFacts := { registered := [], contracts := registry }
+    let q : Facts := { baseline with envelope := false, signer := s, declarations := [.assembly] }
+    vec "inspect" s!"envelope-{signerName s}" (factsJson h q) (strJson (verdictText (inspect h q)))
   let dropped := [("ok-1", baseline), ("ok-2", v2)].map fun (cname, p) =>
-    let h : HostFacts := { mode := false, registered := [], contracts := withoutFirst }
+    let h : HostFacts := { registered := [], contracts := withoutFirst }
     vec "inspect" s!"without-1-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
-  -- R-29。开发者模式不放宽接口声明：两种开关答复相同。
-  let interfaces := [false, true].flatMap fun m => interfaceVariants.map fun (cname, known, p) =>
-    let h : HostFacts := { mode := m, registered := [], contracts := registry, interfaces := known }
-    vec "inspect" s!"interface-{if m then "on" else "off"}-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
-  -- R-37。带工作进程的包：每种签名者、两种开关，连同别的问题同时出现时先答复哪一项。
-  let workers := [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s => [false, true].flatMap fun m =>
+  -- R-29。本机打包与随附应用按同一规则校验接口声明。
+  let interfaces := [Signer.bundled, Signer.localKey].flatMap fun s => interfaceVariants.map fun (cname, known, p) =>
+    let h : HostFacts := { registered := [], contracts := registry, interfaces := known }
+    let p := { p with signer := s }
+    vec "inspect" s!"interface-{signerName s}-{cname}" (factsJson h p) (strJson (verdictText (inspect h p)))
+  -- R-37。带工作进程的包：每种签名者，连同别的问题同时出现时先答复哪一项。
+  let workers := [Signer.bundled, Signer.localKey, Signer.unknown].flatMap fun s =>
     workerVariants.map fun (cname, p) =>
-      let h : HostFacts := { mode := m, registered := ["longe.preview"], contracts := registry }
+      let h : HostFacts := { registered := ["longe.preview"], contracts := registry }
       let q : Facts := { p with signer := s, worker := true }
-      vec "inspect" s!"worker-{signerName s}-{if m then "on" else "off"}-{cname}" (factsJson h q)
+      vec "inspect" s!"worker-{signerName s}-{cname}" (factsJson h q)
         (strJson (verdictText (inspect h q)))
-  -- R-77 & R-95。清单 `network` 字段：规范 HTTPS、非法写法、通配/IP/用户信息/非默认端口、开发者模式回环例外，以及 `requiresConfirmation` / `confirmNotice`。
+  -- R-77 & R-95。清单 `network` 字段：规范 HTTPS、非法写法、通配/IP/用户信息/非默认端口、本机打包的回环例外，以及 `requiresConfirmation` / `confirmNotice`。
   let goodDest : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["GET", "POST"] }
   let loopDest : NetworkDest := { id := "mock", origin := "http://127.0.0.1:17399", paths := ["/open/v1/"], methods := ["GET"] }
   let loopTlsDest : NetworkDest := { id := "mock-tls", origin := "https://localhost:18443", paths := ["/open/v1/"], methods := ["GET"] }
@@ -262,33 +261,34 @@ def inspectVectors : List String :=
          ⟨"/open/v1/works/*/groups", ["PUT"]⟩,
          ⟨"/open/v1/works/*/withdraw", ["POST"]⟩],
       confirmNotice := ["内容是自己写的或有权发布。", "不含针对具体个人的断语和诊疗建议。"] }
-  let netCases : List (String × Signer × Bool × List String × List NetworkDest) :=
-    [ ("https-bundled", .bundled, false, [], [goodDest]),
-      ("https-local-on", .localKey, true, [], [goodDest]),
-      ("https-local-off", .localKey, false, [], [goodDest]),
-      ("wildcard-origin", .localKey, true, [], [{ id := "bad", origin := "https://*.dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
-      ("ip-literal", .localKey, true, [], [{ id := "bad", origin := "https://1.1.1.1", paths := ["/open/v1/"], methods := ["GET"] }]),
-      ("userinfo", .localKey, true, [], [{ id := "bad", origin := "https://user:pass@dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
-      ("custom-port", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai:8443", paths := ["/open/v1/"], methods := ["GET"] }]),
-      ("http-nonloopback", .localKey, true, [], [{ id := "bad", origin := "http://dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
-      ("path-traversal", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/../admin"], methods := ["GET"] }]),
-      ("path-encoded-slash", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/%2fadmin"], methods := ["GET"] }]),
-      ("path-backslash", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1\\admin"], methods := ["GET"] }]),
-      ("bad-method", .localKey, true, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["CONNECT"] }]),
-      ("dup-id", .localKey, true, [], [goodDest, { id := "dengxia", origin := "https://other.example", paths := ["/api/"], methods := ["GET"] }]),
-      ("loopback-bundled-on-allowed", .bundled, true, ["http://127.0.0.1:17399"], [loopDest]),
-      ("loopback-local-unallowed", .localKey, true, [], [loopDest]),
-      ("loopback-local-other-port", .localKey, true, ["http://127.0.0.1:17398"], [loopDest]),
-      ("loopback-local-allowed", .localKey, true, ["http://127.0.0.1:17399"], [loopDest]),
-      ("loopback-tls-allowed", .localKey, true, ["https://localhost:18443"], [loopTlsDest]),
-      ("loopback-local-off", .localKey, false, ["http://127.0.0.1:17399"], [loopDest]),
-      ("confirm-valid", .bundled, false, [], [confirmDest]),
-      ("confirm-path-outside", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v2/works", ["POST"]⟩] }]),
-      ("confirm-method-outside", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works", ["DELETE"]⟩] }]),
-      ("confirm-partial-star", .localKey, true, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works/a*b", ["POST"]⟩] }]),
-      ("confirm-empty-notice-item", .localKey, true, [], [{ confirmDest with confirmNotice := [""] }]) ]
-  let networkInspect := netCases.map fun (cname, s, m, allowedLb, net) =>
-    let h : HostFacts := { mode := m, registered := [], contracts := registry, loopbackOrigins := allowedLb }
+  let netCases : List (String × Signer × List String × List NetworkDest) :=
+    [ ("https-bundled", .bundled, [], [goodDest]),
+      ("https-local", .localKey, [], [goodDest]),
+      ("https-unknown", .unknown, [], [goodDest]),
+      ("wildcard-origin", .localKey, [], [{ id := "bad", origin := "https://*.dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("ip-literal", .localKey, [], [{ id := "bad", origin := "https://1.1.1.1", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("userinfo", .localKey, [], [{ id := "bad", origin := "https://user:pass@dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("custom-port", .localKey, [], [{ id := "bad", origin := "https://dengxia.ai:8443", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("http-nonloopback", .localKey, [], [{ id := "bad", origin := "http://dengxia.ai", paths := ["/open/v1/"], methods := ["GET"] }]),
+      ("path-traversal", .localKey, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/../admin"], methods := ["GET"] }]),
+      ("path-encoded-slash", .localKey, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/%2fadmin"], methods := ["GET"] }]),
+      ("path-backslash", .localKey, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1\\admin"], methods := ["GET"] }]),
+      ("bad-method", .localKey, [], [{ id := "bad", origin := "https://dengxia.ai", paths := ["/open/v1/"], methods := ["CONNECT"] }]),
+      ("dup-id", .localKey, [], [goodDest, { id := "dengxia", origin := "https://other.example", paths := ["/api/"], methods := ["GET"] }]),
+      ("loopback-bundled-allowed", .bundled, ["http://127.0.0.1:17399"], [loopDest]),
+      ("loopback-local-unallowed", .localKey, [], [loopDest]),
+      ("loopback-local-other-port", .localKey, ["http://127.0.0.1:17398"], [loopDest]),
+      ("loopback-local-allowed", .localKey, ["http://127.0.0.1:17399"], [loopDest]),
+      ("loopback-tls-allowed", .localKey, ["https://localhost:18443"], [loopTlsDest]),
+      ("loopback-local-partial", .localKey, [loopDest.origin], [loopDest, loopTlsDest]),
+      ("loopback-local-both", .localKey, [loopDest.origin, loopTlsDest.origin], [loopDest, loopTlsDest]),
+      ("confirm-valid", .bundled, [], [confirmDest]),
+      ("confirm-path-outside", .localKey, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v2/works", ["POST"]⟩] }]),
+      ("confirm-method-outside", .localKey, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works", ["DELETE"]⟩] }]),
+      ("confirm-partial-star", .localKey, [], [{ confirmDest with requiresConfirmation := [⟨"/open/v1/works/a*b", ["POST"]⟩] }]),
+      ("confirm-empty-notice-item", .localKey, [], [{ confirmDest with confirmNotice := [""] }]) ]
+  let networkInspect := netCases.map fun (cname, s, allowedLb, net) =>
+    let h : HostFacts := { registered := [], contracts := registry, loopbackOrigins := allowedLb }
     let q : Facts := { baseline with signer := s, network := net }
     vec "inspect" s!"network-{cname}" (factsJson h q) (strJson (verdictText (inspect h q)))
   -- R-82。清单 `accounts` 字段：有效槽位、缺失 clientId、带空白 clientId、audience 错配、越出 destination 子集与回环 issuer 例外。
@@ -298,25 +298,27 @@ def inspectVectors : List String :=
   let loopAcc : AccountSlot :=
     ⟨"main", "http://127.0.0.1:17401", "client-app", "mock", "http://127.0.0.1:17399",
      ["books:read"], ["/open/v1/"], ["GET"]⟩
-  let accCases : List (String × Signer × Bool × List String × List NetworkDest × List AccountSlot) :=
-    [ ("https-valid", .bundled, false, [], [goodDest], [goodAcc]),
-      ("single-site-issuer-eq-dest", .localKey, true, [], [goodDest],
+  let accCases : List (String × Signer × List String × List NetworkDest × List AccountSlot) :=
+    [ ("https-valid", .bundled, [], [goodDest], [goodAcc]),
+      ("single-site-issuer-eq-dest", .localKey, [], [goodDest],
         [{ goodAcc with issuer := "https://dengxia.ai" }]),
-      ("empty-clientId", .localKey, true, [], [goodDest], [{ goodAcc with clientId := "" }]),
-      ("space-clientId", .localKey, true, [], [goodDest], [{ goodAcc with clientId := "bad client" }]),
-      ("unknown-dest", .localKey, true, [], [goodDest], [{ goodAcc with destination := "missing" }]),
-      ("audience-mismatch", .localKey, true, [], [goodDest], [{ goodAcc with audience := "https://other.example" }]),
-      ("path-not-subset", .localKey, true, [], [goodDest], [{ goodAcc with paths := ["/open/v2/"] }]),
-      ("method-not-subset", .localKey, true, [], [goodDest], [{ goodAcc with methods := ["DELETE"] }]),
-      ("empty-scopes", .localKey, true, [], [goodDest], [{ goodAcc with scopes := [] }]),
-      ("dup-slot-id", .localKey, true, [], [goodDest], [goodAcc, goodAcc]),
-      ("loopback-issuer-bundled-refused", .bundled, true, ["http://127.0.0.1:17399", "http://127.0.0.1:17401"],
-        [loopDest], [loopAcc]),
-      ("loopback-issuer-unlisted-refused", .localKey, true, ["http://127.0.0.1:17399"], [loopDest], [loopAcc]),
-      ("loopback-issuer-allowed", .localKey, true, ["http://127.0.0.1:17399", "http://127.0.0.1:17401"],
+      ("empty-clientId", .localKey, [], [goodDest], [{ goodAcc with clientId := "" }]),
+      ("space-clientId", .localKey, [], [goodDest], [{ goodAcc with clientId := "bad client" }]),
+      ("unknown-dest", .localKey, [], [goodDest], [{ goodAcc with destination := "missing" }]),
+      ("audience-mismatch", .localKey, [], [goodDest], [{ goodAcc with audience := "https://other.example" }]),
+      ("path-not-subset", .localKey, [], [goodDest], [{ goodAcc with paths := ["/open/v2/"] }]),
+      ("method-not-subset", .localKey, [], [goodDest], [{ goodAcc with methods := ["DELETE"] }]),
+      ("empty-scopes", .localKey, [], [goodDest], [{ goodAcc with scopes := [] }]),
+      ("dup-slot-id", .localKey, [], [goodDest], [goodAcc, goodAcc]),
+      ("loopback-issuer-bundled-refused", .bundled, [loopAcc.issuer],
+        [goodDest], [{ goodAcc with issuer := loopAcc.issuer }]),
+      ("loopback-issuer-only-allowed", .localKey, [loopAcc.issuer],
+        [goodDest], [{ goodAcc with issuer := loopAcc.issuer }]),
+      ("loopback-issuer-unlisted-refused", .localKey, ["http://127.0.0.1:17399"], [loopDest], [loopAcc]),
+      ("loopback-issuer-allowed", .localKey, ["http://127.0.0.1:17399", "http://127.0.0.1:17401"],
         [loopDest], [loopAcc]) ]
-  let accountInspect := accCases.map fun (cname, s, m, allowedLb, net, accs) =>
-    let h : HostFacts := { mode := m, registered := [], contracts := registry, loopbackOrigins := allowedLb }
+  let accountInspect := accCases.map fun (cname, s, allowedLb, net, accs) =>
+    let h : HostFacts := { registered := [], contracts := registry, loopbackOrigins := allowedLb }
     let q : Facts := { baseline with signer := s, network := net, accounts := accs }
     vec "inspect" s!"account-{cname}" (factsJson h q) (strJson (verdictText (inspect h q)))
   main ++ envelope ++ dropped ++ interfaces ++ workers ++ networkInspect ++ accountInspect
@@ -337,7 +339,7 @@ def updateVectors : List String :=
       ("shared-1-to-2", sharedData, ⟨⟨1, 0, 0⟩, 1⟩, v2),
       ("shared-2-to-1", sharedData, ⟨⟨2, 0, 0⟩, 1⟩, baseline) ]
   cases.map fun (name, cs, cur, p) =>
-    let h : HostFacts := { mode := false, registered := [], contracts := cs }
+    let h : HostFacts := { registered := [], contracts := cs }
     vec "update" name (("current", strJson (contractText cur)) :: factsJson h p)
       (strJson (updateText (update h cur p)))
 
@@ -350,7 +352,7 @@ def reinstallVectors : List String :=
   retained.flatMap fun (rname, r) =>
     [false, true].flatMap fun saved =>
       packages.map fun (pname, p) =>
-        let h : HostFacts := { mode := false, registered := [], contracts := registry }
+        let h : HostFacts := { registered := [], contracts := registry }
         vec "reinstall" s!"{rname}-{if saved then "saved" else "empty"}-{pname}"
           (("retained", match r with | some d => toString d | none => "null") ::
             ("saved", if saved then "true" else "false") :: factsJson h p)
@@ -379,14 +381,13 @@ def folders : List (String × Facts) :=
 
 def packVectors : List String :=
   [Actor.owner, Actor.agent, Actor.executor, Actor.appPage].flatMap fun who =>
-    [false, true].flatMap fun m =>
-      folders.map fun (fname, f) =>
-        let h : HostFacts := { mode := m, registered := ["longe.preview"], contracts := registry }
-        -- 文件夹里还没有签名；`signer` 记作 unknown，由打包换成本机开发密钥。
-        let input : Facts := { f with signer := .unknown, envelope := false }
-        let fields := (factsJson h input).filter fun kv => kv.1 != "envelope" && kv.1 != "signer"
-        vec "pack" s!"{actorName who}-{if m then "on" else "off"}-{fname}"
-          (("who", strJson (actorName who)) :: fields) (strJson (packText (pack h who input)))
+    folders.map fun (fname, f) =>
+      let h : HostFacts := { registered := ["longe.preview"], contracts := registry }
+      -- 文件夹里还没有签名；`signer` 记作 unknown，由打包换成本机打包密钥。
+      let input : Facts := { f with signer := .unknown, envelope := false }
+      let fields := (factsJson h input).filter fun kv => kv.1 != "envelope" && kv.1 != "signer"
+      vec "pack" s!"{actorName who}-{fname}"
+        (("who", strJson (actorName who)) :: fields) (strJson (packText (pack h who input)))
 
 def updateNetworkVectors : List String :=
   let baseDest : NetworkDest := { id := "dengxia", origin := "https://dengxia.ai", paths := ["/open/v1/books/"], methods := ["GET"] }
@@ -423,7 +424,7 @@ def updateNetworkVectors : List String :=
       ("confirm-added-no-reconfirm", [unguardedDest], [guardedDest], false),
       ("confirm-tightened-no-reconfirm", [guardedDest], [tighterGuardDest], false) ]
   cases.map fun (name, curNet, candNet, reconfirmed) =>
-    let h : HostFacts := { mode := false, registered := [], contracts := registry }
+    let h : HostFacts := { registered := [], contracts := registry }
     let cur : Contract := ⟨⟨1, 0, 0⟩, 1⟩
     let p : Facts := { baseline with network := candNet }
     vec "updateNetwork" name
@@ -463,7 +464,7 @@ def updateAccountsVectors : List String :=
       ("added-method-unconfirmed", [baseAcc], [addedMethod], false),
       ("added-method-confirmed", [baseAcc], [addedMethod], true) ]
   cases.map fun (name, curAccs, candAccs, accReconf) =>
-    let h : HostFacts := { mode := false, registered := [], contracts := registry }
+    let h : HostFacts := { registered := [], contracts := registry }
     let cur : Contract := ⟨⟨1, 0, 0⟩, 1⟩
     let p : Facts := { baseline with network := [baseDest], accounts := candAccs }
     vec "updateAccounts" name
