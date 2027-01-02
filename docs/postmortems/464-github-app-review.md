@@ -24,6 +24,8 @@ GraphQL 分类器分别数三种括号，交错的括号能让后面的 `mutatio
 
 完整门禁还发现，这些测试把 GitHub 工作进程直接载入了宿主测试进程，`A-88` 的隔离断言因此失败；单跑相关用例看不出来。路由对照表也漏了九条新路由。
 
+页面清空账户内容的代码写好了，却监听着 `longe:account-changed`，而宿主发出的是 `longe:account`，所以从未触发。原用例退登后只查了磁盘，没有看页面。
+
 ## 修法
 
 - 对 GitHub API，页面的 `GET`、`HEAD` 之外只留 `/graphql` 加已登记的 `queryId`，其余拒 `NETWORK_CONFIRMATION_REQUIRED`。
@@ -41,4 +43,4 @@ GraphQL 分类器分别数三种括号，交错的括号能让后面的 `mutatio
 - `tests/Longe.Host.Tests/GitHubAppAndActionsTests.cs` 的 `WriteChannelTellsARefusalFromAnUnknownOutcomeAndLeavesNothingAfterSignOut` 逐一覆盖上面的答复、取消、退登和损坏的记录文件。
 - `tests/Longe.Host.Tests/GitHubEcosystemTests.cs` 的 `CalendarVibe_ReadsWhatTheGitHubPageStores_PerAccountAndInTheAskedZone` 用页面的真实格式核对日历；`GitHubMaterialWatermarkGate_And_Q3OnDemandGhMergeCheck` 核对接线时的密级。
 - `tests/Longe.Host.Tests/GitHubWorkerFixture.cs` 在独立进程里启动工作进程，按宿主的协议问答，不再引用它的程序集。
-- `tests/browser/github.test.mjs` 在真实窗口里点开指针、取消确认框，并检查交给工作台的内容。
+- `tests/browser/github.test.mjs` 在真实窗口里点开指针、取消确认框，并检查交给工作台的内容；退登后断言收件箱和草稿已离开页面。

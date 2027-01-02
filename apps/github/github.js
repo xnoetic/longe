@@ -1158,10 +1158,8 @@
     Longe.ready()
   }
 
-  window.addEventListener('longe:account-changed', () => { void boot() })
-  window.addEventListener('longe:theme', ev => {
-    document.documentElement.dataset.theme = ev.detail || 'light'
-  })
+  // Host R-83. Sent when an account signs in, out or is switched.
+  window.addEventListener('longe:account', () => { void boot() })
 
   void boot()
 })()

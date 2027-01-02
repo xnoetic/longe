@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 
 const report = join(root, 'artifacts/verification')
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -602,7 +603,7 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
   await page.locator('#deskband .deskTile').filter({ hasText: 'GitHub' }).locator('.deskOpen').click()
   const ghFrame = page.frameLocator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
   await ghFrame.locator('#accountBadge.active').waitFor({ timeout: 20000 })
-  await ghFrame.locator('#refreshBtn').click()
+  await press(page, ghFrame.locator('#refreshBtn'))
   await ghFrame.locator('#inboxList .ghListItem').first().waitFor({ timeout: 20000 })
 
   // Workbench R-77. The shell's pointer opens that very item in the page it came with.
@@ -633,6 +634,16 @@ test('M19 #443: deterministic loopback fake GitHub + real Longe.Host E2E passes 
     clientId: ghGroup.clientId
   })
   assert.equal(signOutRes.status, 200, `sign-out failed: ${signOutRes.text}`)
+
+  // Host R-83, R-115. Another window signed out. The open page is told, and keeps nothing of that account.
+  await page.evaluate(() => {
+    const other = new BroadcastChannel('longe:app-changes')
+    other.postMessage('accounts')
+    other.close()
+  })
+  await ghFrame.locator('#signedOutGate:not([hidden])').waitFor({ timeout: 10000 })
+  assert.equal(await ghFrame.locator('#inboxList .ghListItem').count(), 0, 'The inbox of a signed-out account must leave the page')
+  assert.equal(await ghFrame.locator('#revDraftInput').inputValue(), '', 'The draft of a signed-out account must leave the page')
 
   const remainingPartitions = existsSync(partitionsDir) ? readdirSync(partitionsDir) : []
   assert.equal(remainingPartitions.length, 0, 'Counter 7: GitHub account partition must be physically erased after sign-out')
