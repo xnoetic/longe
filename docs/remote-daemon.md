@@ -268,18 +268,18 @@ sequenceDiagram
 
 ### 5.4 参照 Cindy：权限怎样做得顺手
 
-Cindy 把主人自己的桌面、手机和远程控制视为平等入口，[只遵循任务自身的档位](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md>)；访客才另加限制。手机可以切档、批准计划和处理待审项。本节取其顺手之处。但 Cindy 靠账号识别设备，Longe 靠配对密钥识别，主机上的命令又可能碰到这些密钥，所以边界不能照搬。
+Cindy 把主人自己的桌面、手机和远程控制视为平等入口，[只遵循任务自身的档位](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md)；访客才另加限制。手机可以切档、批准计划和处理待审项。本节取其顺手之处。但 Cindy 靠账号识别设备，Longe 靠配对密钥识别，主机上的命令又可能碰到这些密钥，所以边界不能照搬。
 
 | Cindy 的做法 | M18 怎样处理 |
 | --- | --- |
-| 授权判断[收口到一个控制器](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md>)，入口不得各加确认 | **采用**。`RemoteDaemonPolicy.Authorize` 是唯一判断处，路由、界面和 CLI 不另写权限判断 |
-| 远端可[切换权限档位、处理待审项](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/device-link/src/allowlist.ts>) | **采用并设上限**。远端可批计划、单次联网；切到「允许编辑」由设备上限控制；`full` 只能在本机选 |
-| 切到完全访问[须先确认](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/maker-shared/src/permissionMode.ts>) | **采用并加严**。远端升到「允许编辑」也要确认，且由主机校验 |
-| 改到完全访问时[放行待审项](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/maker-core/src/agents/pi/index.ts>) | **采用**，即 Q8。补上「只认新动作」和 `seq` 核对 |
-| 有设备连入时[本机提示，并可当场撤销](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/apps/desktop/help-knowledge/remote.md>) | **采用**。新设备完成配对、设备连入时，本机界面提示设备名与上限，附「吊销」；无头主机在 `longe daemon devices` 与诊断中可查。提示不阻塞连接 |
-| 撤销时[断开连接并清理该设备的状态](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/apps/desktop/src/main/device-link/index.ts>) | **采用并扩大**，连同它发起的任务一起收尾，见 5.2 第 8 条。Cindy 可恢复设备，Longe 的吊销不可恢复，须重新配对 |
-| [自动审查档](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md>)：低中风险自动继续，高风险先退回重想，多次后再问人 | **暂不采用**。D-40 已定等 AI 审批器实现后再加。届时作为独立一档，审查不可用时退回问人，不把模型判断当作安全边界 |
-| 同账号设备自动出现；可开[远程终端](<https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/device-link/src/remoteTerminal.ts>) | **不采用**。Longe 没有云账号，仍须配对；终端不受逐次确认和沙箱约束 |
+| 授权判断[收口到一个控制器](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md)，入口不得各加确认 | **采用**。`RemoteDaemonPolicy.Authorize` 是唯一判断处，路由、界面和 CLI 不另写权限判断 |
+| 远端可[切换权限档位、处理待审项](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/device-link/src/allowlist.ts) | **采用并设上限**。远端可批计划、单次联网；切到「允许编辑」由设备上限控制；`full` 只能在本机选 |
+| 切到完全访问[须先确认](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/maker-shared/src/permissionMode.ts) | **采用并加严**。远端升到「允许编辑」也要确认，且由主机校验 |
+| 改到完全访问时[放行待审项](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/maker-core/src/agents/pi/index.ts) | **采用**，即 Q8。补上「只认新动作」和 `seq` 核对 |
+| 有设备连入时[本机提示，并可当场撤销](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/apps/desktop/help-knowledge/remote.md) | **采用**。新设备完成配对、设备连入时，本机界面提示设备名与上限，附「吊销」；无头主机在 `longe daemon devices` 与诊断中可查。提示不阻塞连接 |
+| 撤销时[断开连接并清理该设备的状态](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/apps/desktop/src/main/device-link/index.ts) | **采用并扩大**，连同它发起的任务一起收尾，见 5.2 第 8 条。Cindy 可恢复设备，Longe 的吊销不可恢复，须重新配对 |
+| [自动审查档](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/docs/dev-rules/execution-policy-controller.md)：低中风险自动继续，高风险先退回重想，多次后再问人 | **暂不采用**。D-40 已定等 AI 审批器实现后再加。届时作为独立一档，审查不可用时退回问人，不把模型判断当作安全边界 |
+| 同账号设备自动出现；可开[远程终端](https://github.com/makecindy/cindy/blob/a39754e0e6c2ccad79e4be2fa5798487b5f3cef5/packages/device-link/src/remoteTerminal.ts) | **不采用**。Longe 没有云账号，仍须配对；终端不受逐次确认和沙箱约束 |
 
 ---
 
