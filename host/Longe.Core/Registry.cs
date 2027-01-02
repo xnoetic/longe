@@ -14,11 +14,13 @@ public sealed record Draft(int Schema, string Identity, string Text, long Revisi
 
 public sealed record Intent(Receipt Operation, string SourceState, string SourceHash, string DraftHash,
     // R-18, R-21. While unresolved the candidate may become the enabled package: what it requires,
-    // one "packageId@publisher >=a <b" per line, and whether it relies on developer mode.
+    // one "packageId@publisher >=a <b" per line.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? Requires = null,
+    // D-131. Accept an outstanding intent written by older hosts. Never use this field in a decision.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool Dev = false);
+    [property: System.Text.Json.Serialization.JsonPropertyName("dev")]
+    bool LegacyDev = false);
 
 public sealed record Registry(
     int Schema, string Identity, string State, long Revision, long Generation, SignedBundle? Active,

@@ -223,7 +223,6 @@ internal static partial class FixtureGenerator
         var spkiPath = Path.Combine(profileDir, VerifiedPackage.TrustFile);
         File.WriteAllBytes(spkiPath, spki);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(spkiPath, FileMode600);
-        DevelopmentProfile.Store(profileDir, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
 
         var apps = Math.Max(2, appCount);
         var appInfos = new List<(string Identity, string Key, string Iface, string Digest)>(apps);

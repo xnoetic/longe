@@ -12,9 +12,9 @@
 
 ## F-2 按单本授权给 Agent 做只读摘要
 
-### S-2 正式接口无需开发者模式
+### S-2 用正式接口通过准入
 
-在开发者模式关闭时校验由受信发布者签名的拾页包（`provides: longe.resource.read@1`，`experimental` 为空）。包通过准入并可正常启用；`longe.resource.read@1` 为正式接口，不依赖开发者模式。
+校验由受信发布者签名的拾页包。清单把正式接口 `longe.resource.read@1` 列在 `provides`，`experimental` 为空。包通过准入，拾页可正常启用。
 
 ### S-3 默认不读取、单本获批摘要
 

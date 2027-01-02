@@ -26,7 +26,6 @@ public sealed class ShiyeManuscriptTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-manuscript-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(false, []));
     }
 
     public void Dispose()
