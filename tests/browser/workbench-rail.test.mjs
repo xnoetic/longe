@@ -353,7 +353,7 @@ test('D-124 / resize and switch split panes without covering the composer or los
   const split=page.locator('#toggleSide[aria-haspopup=menu]')
   const openSide=async()=>{
     await split.click()
-    await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
+    await page.getByRole('menuitem',{name:'技能',exact:true}).click()
     await page.locator('#sideHead').waitFor()
   }
   // D-124. Let a later choice win even while a document is still opening in the Host.
@@ -377,7 +377,7 @@ test('D-124 / resize and switch split panes without covering the composer or los
   }
   await delayOpen(async()=>{
     await split.click()
-    await page.getByRole('menuitem',{name:'技能库',exact:true}).click()
+    await page.getByRole('menuitem',{name:'技能',exact:true}).click()
   },()=>page.locator('#openProjectPanel').click())
   assert.ok(await page.locator('#projectPanel').isVisible(),'opening a document late displaced the project panel')
   assert.equal(await page.locator('#sideHead').isVisible(),false)
@@ -415,7 +415,7 @@ test('D-124 / resize and switch split panes without covering the composer or los
   // A late response from 更换 must yield to the user's subsequent tab selection.
   await delayOpen(async()=>{
     await page.locator('#pickSide').click()
-    await page.getByRole('menuitem',{name:'拾页笔记',exact:true}).click()
+    await page.getByRole('menuitem',{name:'笔记',exact:true}).click()
   },()=>page.locator('#opened .inSide .placeName').click())
   await resize(1560)
   assert.ok(await page.locator('#projectPanel').isVisible())
