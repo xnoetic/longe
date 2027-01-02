@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 source build/toolchain.sh
 python3 -B build/check-board.py --check-target
 node tools/package/workbench.mjs --check
+node tools/package/baici.mjs --check
 node --test --test-reporter=junit --test-reporter-destination="$report/lg.xml" tests/lg.test.mjs || {
   head -c 4000 "$report/lg.xml" >&2
   exit 1

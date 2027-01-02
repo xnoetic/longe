@@ -155,11 +155,12 @@ function buildTrace(events,s){
       if(!row){add(entry,'error','调用归属待核对',turn);continue}
       attach(row,entry)
       if(k==='toolStarted'){row.start=entry.time;row.phaseCode='RUNNING';row.phase=row.name==='run_liupei_harness'?'运行六辔编排':
-        row.name==='analyze_dependencies'?'运行内核':row.name==='typeset_manuscript'?'正在试排':isProjectTool(row.name)?'进行中':'正在读取'}
+        row.name==='analyze_dependencies'?'运行内核':row.name==='typeset_manuscript'?'正在试排':
+        row.name==='ui_guide'?'查阅画法':row.name==='draw_ui'?'绘制界面':isProjectTool(row.name)?'进行中':'正在读取'}
       else{
         row.failed=e.code==='TOOL_FAILED'||Boolean(e.typeset?.blockingCode)
         row.phaseCode=k==='toolResult'?(row.failed?'TOOL_FAILED':'COMPLETED'):e.code==='TOOL_NOT_STARTED'?'TOOL_NOT_STARTED':'MODEL_OUTCOME_UNKNOWN'
-        row.phase=k==='toolResult'?(isProjectTool(row.name)||row.name==='typeset_manuscript'?e.text:'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
+        row.phase=k==='toolResult'?(isProjectTool(row.name)||row.name==='typeset_manuscript'||row.name==='ui_guide'||row.name==='draw_ui'||row.failed?(e.text||(row.failed?'未完成':'已完成')):'已完成'):e.code==='TOOL_NOT_STARTED'?'尚未执行':'结果未知'
         row.end=entry.time
         if(e.typeset)row.typeset=e.typeset
         row.result={status:row.phase,message:e.text||e.code,source:e.sources?.[0],...(e.finding?{finding:e.finding}:{}),...(e.typeset?{typeset:e.typeset}:{})}

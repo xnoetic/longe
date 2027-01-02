@@ -1,0 +1,10 @@
+{
+  "revision": "992aaaf6b4542a2bcf3d6b24891e268548a151b3",
+  "files": {
+    "apps/workbench/baici.generated.js": "6b63fde3158a88b1fcfb7633651cf9f30dbe7108622cd838270955187acc26a0",
+    "runtime/workbench/Longe.Agent/GeneratedUi/catalog.json": "02c8d716cbbc1a655e4b01dc2fc1abbdaf794eddcc7229252cd000f5164ea5a5",
+    "runtime/workbench/Longe.Agent/GeneratedUi/guide.md": "4fc11abd7878166c6bf021595fddb44856d52e45d41530a1cbb40348addc4d00",
+    "runtime/workbench/Longe.Agent/GeneratedUi/samples.json": "4bdef23417c70d88227a8f7814652ea77a1efde3c1fb0f7219bd8fe1588fa120",
+    "runtime/workbench/Longe.Agent/GeneratedUi/LICENSE": "3b4e66896897bf36c79fe8f1936e172c6837abf8141f24b2965fcd62ad532bad"
+  }
+}
