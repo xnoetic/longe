@@ -997,7 +997,7 @@ html.teamDark,#layout.dark,#layout.dark ~ :is(#deskStyles,#pagesMenu,#settingsPa
   .termPrint>canvas,#layout #horizon,#layout>canvas,.valleyMist { display:none }
 }
 
-/* D-34, D-141. The dial opens over the whole window with no scrim, so the scenery it
+/* D-34, D-143. The dial opens over the whole window with no scrim, so the scenery it
    changes stays in view. The dialog itself is the page around the disc. */
 #seasonDial {
   position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;

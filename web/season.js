@@ -1,6 +1,6 @@
 import { paintLandscape } from './landscape.js'
 
-// D-29, D-141. Use local calendar days, not UTC timestamps or the exact astronomical
+// D-29, D-143. Use local calendar days, not UTC timestamps or the exact astronomical
 // instant. Retain #58's 21st-century estimates outside the checked dates.
 // 2024–2036 checked against https://www.hko.gov.hk/en/gts/time/conversion.htm
 const names='小寒 大寒 立春 雨水 惊蛰 春分 清明 谷雨 立夏 小满 芒种 夏至 小暑 大暑 立秋 处暑 白露 秋分 寒露 霜降 立冬 小雪 大雪 冬至'.split(' ')
@@ -118,7 +118,7 @@ function arcCCW(r,deg1,deg2) {
   return `M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 0 ${x2.toFixed(2)} ${y2.toFixed(2)}`
 }
 
-// D-34, D-141. The ring reads clockwise in calendar order. Each term starts with
+// D-34, D-143. The ring reads clockwise in calendar order. Each term starts with
 // a long tick, followed clockwise by two pentad ticks (+5°/+10°) and delicate daily
 // graduations. Keep exactly 24 <g> elements directly inside #termRing.
 function drawRing(ring) {
@@ -153,7 +153,7 @@ function drawRing(ring) {
 export function createSeason(root) {
   const plate=root.querySelector('#season')
   const mist=plate.querySelector('.valleyMist')
-  // R-46, D-141. The season stays in the top left corner and always shows today.
+  // R-46, D-143. The season stays in the top left corner and always shows today.
   const corner=root.querySelector('#termTop')
   const dial=root.querySelector('#seasonDial')
   const wheel=dial.querySelector('#termWheel'),ring=dial.querySelector('#termRing')
@@ -287,7 +287,7 @@ export function createSeason(root) {
     dialProgress.append('第 ',a,` 天 · 距${today.nextName} `,b,' 天')
   }
 
-  // D-141. Scheme B curved sundial timeline with slender gnomon cursor inside #termFan.
+  // D-143. Scheme B curved sundial timeline with slender gnomon cursor inside #termFan.
   function renderArc(span,isTodayTerm,animateSweep=false) {
     if (!dialArc) return
     dialArc.textContent=''
@@ -336,7 +336,7 @@ export function createSeason(root) {
       const [ox,oy]=arcPoint(ARC_R+3.5,exactAngle)
       const [nx,ny]=arcPoint(ARC_R,exactAngle)
       const [ix,iy]=arcPoint(ARC_R-11,exactAngle)
-      // Extra-slender sundial gnomon needle & fine vermilion jewel cursor (D-141).
+      // Extra-slender sundial gnomon needle & fine vermilion jewel cursor (D-143).
       const gnomon=svgEl(dialArc,'line',{x1:ox.toFixed(2),y1:oy.toFixed(2),x2:ix.toFixed(2),y2:iy.toFixed(2),class:'arcGnomon'})
       const halo=svgEl(dialArc,'circle',{cx:nx.toFixed(2),cy:ny.toFixed(2),r:5.8,class:'arcBeadHalo'})
       const bead=svgEl(dialArc,'circle',{cx:nx.toFixed(2),cy:ny.toFixed(2),r:2.8,class:'arcBeadCore'})
@@ -371,7 +371,7 @@ export function createSeason(root) {
   // so the ring keeps its direction when the year turns.
   let position=0,chosen,grip
   const todayAt=()=>today.index+today.progress
-  // D-141. Every term rests on its opening tick, except today's, which rests on the
+  // D-143. Every term rests on its opening tick, except today's, which rests on the
   // day itself. The disc previews the nearest resting place, so letting go of a drag
   // always lands on the term already shown.
   function nearest(to) {

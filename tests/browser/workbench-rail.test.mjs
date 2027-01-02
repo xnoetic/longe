@@ -18,7 +18,7 @@ import {
 } from './workbench-harness.mjs'
 import { solarTerm } from '../../web/season.js'
 
-// D-29, D-141 / S-1. The calendar uses local dates. No network or system clock edits.
+// D-29, D-143 / S-1. The calendar uses local dates. No network or system clock edits.
 // The reference days are from https://www.hko.gov.hk/en/gts/time/calendar/text/files/T2026e.txt
 test('D-29 / local term boundaries, including spring rain and the previous winter solstice',()=>{
   const starts=[5,20,4,18,5,20,5,20,5,21,5,21,7,23,7,23,7,23,8,23,7,22,7,22]
@@ -30,7 +30,7 @@ test('D-29 / local term boundaries, including spring rain and the previous winte
   assert.equal(solarTerm(new Date(2027,0,1)).dates,'2026.12.22 – 2027.01.04')
   assert.equal(solarTerm(new Date(2026,1,18)).name,'雨水')
   assert.equal(solarTerm(new Date(2024,1,29)).name,'雨水')
-  // D-141. Between-terms progress, day counts, next term and 72-pentad metadata.
+  // D-143. Between-terms progress, day counts, next term and 72-pentad metadata.
   const startDay=solarTerm(new Date(2026,11,22))
   assert.equal(startDay.offset,0)
   assert.equal(startDay.dayOfTerm,1)
@@ -209,7 +209,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   const spot=(degrees,reach=.42)=>[disc.x+disc.width*reach*Math.sin(degrees*Math.PI/180),
     disc.y-disc.width*reach*Math.cos(degrees*Math.PI/180)]
   await trigger.click()
-  // D-141. The disc glides in from the corner. Its rim is not at its resting place in the first frames.
+  // D-143. The disc glides in from the corner. Its rim is not at its resting place in the first frames.
   await wheel.evaluate(el=>Promise.allSettled(el.getAnimations().map(a=>a.finished)))
   await page.mouse.move(...spot(60))
   await page.mouse.down()
@@ -247,7 +247,7 @@ test('D-29 / the seasons yield to work and navigation keeps the same signed docu
   assert.equal(await date(2026,4,5),'清明')
   await dial.waitFor({state:'hidden'})
   assert.equal(await trigger.textContent(),'清明')
-  // D-141. Mid-term date shows between-terms micro progress on #termTop and curved sundial timeline on the dial.
+  // D-143. Mid-term date shows between-terms micro progress on #termTop and curved sundial timeline on the dial.
   assert.equal(await date(2027,1,2),'冬至')
   assert.equal(await trigger.evaluate(el=>el.style.getPropertyValue('--term-progress')),'78.6%')
   assert.match(await trigger.getAttribute('title'),/距小寒 3 天/)
