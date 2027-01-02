@@ -29,6 +29,8 @@ internal sealed record M9MeetingCase(int Item1, int Item2, int Item3, bool Item4
 internal sealed record M9Observations(string SessionId, ReproFinding[] Observations);
 internal sealed record M9MeetingResult(bool Reproduced, string WrongDigest, bool WrongRejected, string CandidateSha,
     bool FixedPassed, bool Recovered);
+internal sealed record M9ShadowReceiptPayload(long Seq, string EntryId, string TaskId, decimal QuotedShadowCost,
+    decimal EstimatedSavings, decimal ActualSpend, decimal RealRevenue, string PreviousDigest);
 internal sealed class LeaseStateJson() : JsonStringEnumConverter<LeaseState>(JsonNamingPolicy.CamelCase, false);
 internal sealed class FindingCategoryJson() : JsonStringEnumConverter<FindingCategory>(JsonNamingPolicy.CamelCase, false);
 
@@ -786,6 +788,25 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ExternalAgUiSendInput))]
 [JsonSerializable(typeof(ExternalAgUiStopInput))]
 [JsonSerializable(typeof(ExternalAgUiListReply))]
+// #70. Capability economy, bidirectional error-rate comparison, emergence sandbox & shadow economy ledger.
+[JsonSerializable(typeof(HeteroRecordVerdict))]
+[JsonSerializable(typeof(EmergenceVerdict))]
+[JsonSerializable(typeof(ShadowEconomyVerdict))]
+[JsonSerializable(typeof(M9ShadowReceiptPayload))]
+[JsonSerializable(typeof(CapabilityAuthoritativeSnapshot))]
+[JsonSerializable(typeof(ShadowCostEntry))]
+[JsonSerializable(typeof(ArmCostSummary))]
+[JsonSerializable(typeof(HeterogeneousBenchmarkCase))]
+[JsonSerializable(typeof(HeterogeneousArmSpec))]
+[JsonSerializable(typeof(HeterogeneousCaseOutcome))]
+[JsonSerializable(typeof(HeterogeneousComparisonReport))]
+[JsonSerializable(typeof(EmergenceRoleAssignment))]
+[JsonSerializable(typeof(EmergenceDivisionSpec))]
+[JsonSerializable(typeof(EmergenceSandboxReport))]
+[JsonSerializable(typeof(ShadowBudgetCap))]
+[JsonSerializable(typeof(ShadowEconomyEntry))]
+[JsonSerializable(typeof(ShadowEconomyReceipt))]
+[JsonSerializable(typeof(ShadowEconomySummary))]
 // #232 / #233. Lead 5-tool contracts, dependency/rework invalidation & Legion version-bound lanes.
 [JsonSerializable(typeof(DependencyVerdict))]
 [JsonSerializable(typeof(LeadFollowUpResult))]
