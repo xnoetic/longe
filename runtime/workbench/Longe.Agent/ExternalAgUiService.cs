@@ -368,10 +368,10 @@ public sealed class ExternalAgUiConsumer(
                         continue;
                     // R-70 (#405): Only trusted Longe sources on completed runs with pinned valid Baici cards mount;
                     // untrusted third-party services, deltas, wrong catalogs, or incomplete runs fall back to plain text!
-                    var v = AgUiBaiciContract.ValidateCard(
+                    var v = AgUiBaiciContract.ValidateActivityContent(
                         sourceTrusted: endpoint.TrustedLongeSource,
                         isCompletedTurn: result.IsProtocolSuccess,
-                        cardJson: act.ContentJson,
+                        contentJson: act.ContentJson,
                         isDelta: act.IsDelta);
                     if (v.Valid)
                         validBaici.Add(act.ContentJson);

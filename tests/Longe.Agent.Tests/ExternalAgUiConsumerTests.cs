@@ -526,4 +526,66 @@ public sealed class ExternalAgUiConsumerTests
         Assert.Single(trustedRes.ValidatedBaiciCards!);
         Assert.Empty(trustedRes.RejectedBaiciReasons!);
     }
+
+    [Fact]
+    public async Task BaiciActivity_WorkerEnvelopeFormat_ValidatesForTrustedLongeSource_AndRejectsUntrustedOrBadFallback()
+    {
+        object MakeEnvelope(string fallbackText) => new
+        {
+            catalogId = AgUiBaiciContract.UpstreamCatalogId,
+            catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
+            surface = new
+            {
+                version = "1.0",
+                createSurface = new
+                {
+                    surfaceId = "compare",
+                    catalogId = AgUiBaiciContract.UpstreamCatalogId,
+                    components = new object[]
+                    {
+                        new { id = "root", component = "Column", children = new[] { "t", "btn" } },
+                        new { id = "t", component = "Text", text = "B 每月 89 元" },
+                        new { id = "btn", component = "Button", label = "选 B", action = new { @event = new { name = "pick", userMessage = "我选套餐 B" } } }
+                    }
+                }
+            },
+            fallbackText
+        };
+
+        await using var server = LoopbackAgUiServer.Start((ctx, input) =>
+        {
+            using var doc = JsonDocument.Parse(input);
+            var threadId = doc.RootElement.GetProperty("threadId").GetString();
+            var runId = doc.RootElement.GetProperty("runId").GetString();
+            var fallback = runId == "r-no-fb" ? "" : "Worker 独立文字回退：B 每月 89 元。";
+            return LoopbackAgUiServer.WriteSseAsync(ctx,
+                new { type = "RUN_STARTED", threadId, runId },
+                new { type = "TEXT_MESSAGE_START", messageId = "m1", role = "assistant" },
+                new { type = "TEXT_MESSAGE_CONTENT", messageId = "m1", delta = "Worker 独立文字回退：B 每月 89 元。" },
+                new { type = "TEXT_MESSAGE_END", messageId = "m1" },
+                new { type = "ACTIVITY_SNAPSHOT", messageId = "act_baici_1", activityType = AgUiBaiciContract.ActivityType, content = MakeEnvelope(fallback) },
+                new { type = "RUN_FINISHED", threadId, runId, outcome = new { type = "success" } });
+        });
+
+        var consumer = new ExternalAgUiConsumer();
+        var url = $"{server.BaseUrl}/ag-ui";
+        const string sel = "对比套餐";
+        var digest = ExternalAgUiConsumer.DigestSelectedText(sel);
+
+        consumer.RegisterEndpoint(new ExternalAgUiEndpoint(
+            "worker-trusted", "受信 Longe Worker", url, new ExternalAgUiCapabilityManifest(), TrustedLongeSource: true), true);
+        var ok = await consumer.SendAsync(new ExternalAgUiSendRequest(
+            "ses-env", "worker-trusted", "r-env-ok", sel,
+            new ExternalAgUiHandoffConfirmation(true, true, "worker-trusted", url, digest)));
+        Assert.Equal("completed", ok.Outcome);
+        Assert.Single(ok.ValidatedBaiciCards!);
+        Assert.Empty(ok.RejectedBaiciReasons!);
+
+        var badFb = await consumer.SendAsync(new ExternalAgUiSendRequest(
+            "ses-env", "worker-trusted", "r-no-fb", sel,
+            new ExternalAgUiHandoffConfirmation(true, true, "worker-trusted", url, digest)));
+        Assert.Equal("completed", badFb.Outcome);
+        Assert.Empty(badFb.ValidatedBaiciCards!);
+        Assert.Contains("BAICI_MISSING_FALLBACK_TEXT", badFb.RejectedBaiciReasons!);
+    }
 }

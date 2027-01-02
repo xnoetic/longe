@@ -150,4 +150,85 @@ public sealed class AgUiBaiciContractTests
         var leaked = AgUiBaiciContract.FindLeakedFormFields(naiveSharedStatePayload, fields);
         Assert.Equal(6, leaked.Count);
     }
+
+    [Fact]
+    public void ValidateCard_RejectsProtoKeysAndBindingPaths_MatchingPR394()
+    {
+        var protoKey = """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "proto",
+            "catalogId": "https://longe.io/ui/baici/1.0",
+            "dataModel": { "__proto__": { "polluted": true }, "label": "ok" },
+            "components": [
+              { "id": "root", "component": "Text", "text": { "@path": "/label" } }
+            ]
+          }
+        }
+        """;
+        var r1 = AgUiBaiciContract.ValidateCard(true, true, protoKey);
+        Assert.False(r1.Valid);
+        Assert.Equal("BAICI_INVALID_SURFACE", r1.RejectionCode);
+
+        var protoPath = """
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "proto-path",
+            "catalogId": "https://longe.io/ui/baici/1.0",
+            "dataModel": { "safe": "ok" },
+            "components": [
+              { "id": "root", "component": "Text", "text": { "@path": "/__proto__/toString" } }
+            ]
+          }
+        }
+        """;
+        var r2 = AgUiBaiciContract.ValidateCard(true, true, protoPath);
+        Assert.False(r2.Valid);
+        Assert.Equal("BAICI_INVALID_SURFACE", r2.RejectionCode);
+    }
+
+    [Fact]
+    public void ValidateActivityContent_AcceptsWorkerEnvelope_AndRejectsMismatchedCommitCatalogOrMissingFallback()
+    {
+        var envelope = $$"""
+        {
+          "catalogId": "{{AgUiBaiciContract.UpstreamCatalogId}}",
+          "catalogCommit": "{{AgUiBaiciContract.PinnedCatalogCommit}}",
+          "surface": {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "compare",
+              "catalogId": "{{AgUiBaiciContract.UpstreamCatalogId}}",
+              "components": [
+                { "id": "root", "component": "Column", "children": ["t", "go"] },
+                { "id": "t", "component": "Text", "text": "B 每月 89 元" },
+                { "id": "go", "component": "Button", "label": "选 B", "action": { "event": { "name": "pick", "userMessage": "我选套餐 B" } } }
+              ]
+            }
+          },
+          "fallbackText": "套餐对比文字回退：B 每月 89 元。"
+        }
+        """;
+
+        var ok = AgUiBaiciContract.ValidateActivityContent(true, true, envelope);
+        Assert.True(ok.Valid);
+        Assert.Equal("compare", ok.SurfaceId);
+
+        Assert.Equal("BAICI_UNTRUSTED_SOURCE",
+            AgUiBaiciContract.ValidateActivityContent(false, true, envelope).RejectionCode);
+        Assert.Equal("BAICI_DELTA_FORBIDDEN",
+            AgUiBaiciContract.ValidateActivityContent(true, true, envelope, isDelta: true).RejectionCode);
+        Assert.Equal("BAICI_UNPINNED_COMMIT",
+            AgUiBaiciContract.ValidateActivityContent(true, true, envelope.Replace(AgUiBaiciContract.PinnedCatalogCommit, "deadbeef")).RejectionCode);
+        Assert.Equal("BAICI_MISSING_FALLBACK_TEXT",
+            AgUiBaiciContract.ValidateActivityContent(true, true, envelope.Replace("套餐对比文字回退：B 每月 89 元。", "   ")).RejectionCode);
+
+        var mismatchedCatalog = envelope.Replace(
+            $"\"catalogId\": \"{AgUiBaiciContract.UpstreamCatalogId}\",\n  \"catalogCommit\"",
+            $"\"catalogId\": \"{AgUiBaiciContract.CanonicalCatalogId}\",\n  \"catalogCommit\"");
+        Assert.Equal("BAICI_CATALOG_MISMATCH",
+            AgUiBaiciContract.ValidateActivityContent(true, true, mismatchedCatalog).RejectionCode);
+    }
 }
