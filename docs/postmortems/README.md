@@ -21,6 +21,8 @@
 
 ### 日历
 
+- [386-calendar-interactions.md](386-calendar-interactions.md) — 冲突后的记忆操作误覆盖日志，延迟回包清掉新输入，周历焦点和提醒日期不一致（PR #386）
+
 - [382-calendar-draft-loss.md](382-calendar-draft-loss.md) — 记闪念或版本过期后的刷新覆盖了未保存的日志草稿（PR #382）
 
 ### 思维白板

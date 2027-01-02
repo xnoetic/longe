@@ -9,239 +9,207 @@
 </style>
 </head>
 <body>
-<div class="calApp">
-  <header class="sceneBanner" id="sceneBanner" aria-label="岁时画幅">
-    <canvas id="sceneCanvas" width="1600" height="280" aria-hidden="true"></canvas>
-    <div class="sceneMeta">
-      <div class="sceneDateRow">
-        <h1 class="sceneDate" id="sceneDate"></h1>
-        <span class="sceneSeal" id="sceneSeal"></span>
-      </div>
-      <div class="sceneSub">
-        <span id="sceneLunar"></span>
-        <span id="sceneTerm"></span>
-      </div>
-      <p class="sceneNote" id="sceneNote"></p>
+<div class="calApp" id="calApp">
+  <header class="bar">
+    <div class="seg" id="viewTabs" role="tablist" aria-label="日历视图">
+      <button type="button" id="tabCalendar" role="tab" aria-selected="true" aria-controls="viewCalendar">日历</button>
+      <button type="button" id="tabReminders" role="tab" aria-selected="false" aria-controls="viewReminders" tabindex="-1">提醒<span class="count" id="remTabBadge" hidden></span></button>
+      <button type="button" id="tabYear" role="tab" aria-selected="false" aria-controls="viewYear" tabindex="-1">岁时足迹</button>
     </div>
-    <div class="sceneControls">
-      <span id="statusLine" class="statusLine" role="status" aria-live="polite"></span>
-      <div class="segTabs" role="tablist" aria-label="日历视图">
-        <button type="button" id="tabCalendar" role="tab" aria-selected="true">日历</button>
-        <button type="button" id="tabReminders" role="tab" aria-selected="false">提醒<span id="remTabBadge"></span></button>
-        <button type="button" id="tabYear" role="tab" aria-selected="false">岁时足迹</button>
+    <p id="statusLine" class="statusLine" role="status" aria-live="polite"></p>
+    <div class="tools">
+      <button type="button" id="exportIcsBtn" class="tool" aria-label="导出 .ics 日历文件" data-tip="导出 .ics 日历文件" hidden><svg class="i" data-i="export"></svg></button>
+      <div class="search" id="searchBar" role="search" data-tip="搜索">
+        <svg class="i" data-i="search"></svg>
+        <input id="searchInput" type="text" maxlength="100" placeholder="搜索日志、闪念、标签、提醒" aria-label="搜索日志、闪念、标签或提醒" autocomplete="off" spellcheck="false">
+        <button type="button" id="searchCloseBtn" class="mini" aria-label="清空搜索" hidden><svg class="i" data-i="close"></svg></button>
       </div>
-      <button type="button" id="todayBtn">回到今天</button>
-      <button type="button" id="toggleSearchBtn">搜索</button>
-      <button type="button" id="exportIcsBtn">导出 .ics</button>
     </div>
   </header>
 
-  <section id="searchBar" class="searchBar" aria-label="站内搜索" hidden>
-    <div class="inlineForm">
-      <input id="searchInput" class="grow" type="text" placeholder="搜索日志、闪念、标签或提醒…" aria-label="搜索关键词">
-      <button type="button" id="searchRunBtn" class="primary">搜索</button>
-      <button type="button" id="searchCloseBtn" class="quiet">关闭</button>
-    </div>
-    <div id="searchResults" class="searchResults" aria-live="polite"></div>
-  </section>
-
-  <main class="calMain">
-    <!-- View 1: Calendar + Day Workspace -->
-    <section id="viewCalendar" class="calView" aria-label="月历与每日日志">
-      <aside class="monthCol" aria-label="月历导航">
-        <div class="monthHead">
-          <strong class="monthTitle" id="monthTitle"></strong>
-          <div class="monthNav">
-            <button type="button" id="prevYearBtn" title="上一年" aria-label="上一年">«</button>
-            <button type="button" id="prevMonthBtn" title="上一月" aria-label="上一月">‹</button>
-            <button type="button" id="nextMonthBtn" title="下一月" aria-label="下一月">›</button>
-            <button type="button" id="nextYearBtn" title="下一年" aria-label="下一年">»</button>
+  <main class="views">
+    <!-- 日历：月盘、当天日志、当天的提醒与闪念 -->
+    <section id="viewCalendar" class="calView" role="tabpanel" aria-labelledby="tabCalendar">
+      <aside class="monthCol" aria-label="月历">
+        <section class="plate" id="monthPlate" data-span="month">
+          <div class="plateHead">
+            <h2 class="monthTitle" aria-live="polite"><button type="button" id="monthBtn"><span id="monthTitle"></span><svg class="i caret" data-i="down"></svg></button></h2>
+            <button type="button" id="todayBtn" class="textBtn" hidden>今天</button>
+            <button type="button" id="prevMonthBtn" class="mini" aria-label="上一月" data-tip="上一月"><svg class="i" data-i="prev"></svg></button>
+            <button type="button" id="nextMonthBtn" class="mini" aria-label="下一月" data-tip="下一月"><svg class="i" data-i="next"></svg></button>
           </div>
-        </div>
-        <div class="weekdays" aria-hidden="true">
-          <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="wknd">六</span><span class="wknd">日</span>
-        </div>
-        <div class="daysGrid" id="daysGrid" role="grid" aria-label="月历日期"></div>
-
-        <section id="inboxCard" class="inboxCard" aria-label="Agent 待收提醒" hidden>
-          <div class="inboxHead">
-            <strong id="inboxTitle">待收提醒</strong>
-            <span class="pill agent" id="inboxCount">0</span>
+          <div class="weekdays" aria-hidden="true">
+            <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>
           </div>
-          <div id="inboxList" class="inboxList"></div>
+          <div class="monthClip">
+            <div class="daysGrid" id="daysGrid" role="group" aria-label="选择日期，方向键移动"></div>
+          </div>
+          <button type="button" id="spanBtn" class="spanBtn" aria-expanded="false"><span>展开整月</span><svg class="i caret" data-i="down"></svg></button>
         </section>
-
-        <div class="miniStats" aria-label="日志统计">
-          <div class="miniStat"><b id="statDays">0</b><span>已写天数</span></div>
-          <div class="miniStat"><b id="statMoments">0</b><span>闪念条数</span></div>
-          <div class="miniStat"><b id="statMemories">0</b><span>已入记忆</span></div>
-        </div>
+        <button type="button" id="inboxStrip" class="inboxStrip" hidden><b id="inboxCount"></b><span id="inboxFirst"></span><svg class="i" data-i="next"></svg></button>
+        <div class="weekList" id="weekList" role="group" aria-label="这一周"></div>
       </aside>
 
-      <section class="dayCol" aria-label="当日日志与提醒">
-        <div class="dayToolbar">
-          <input id="dayTitleInput" class="dayTitleInput" type="text" maxlength="120" placeholder="给这一天起个标题…" aria-label="当日标题">
-          <div class="dayActions">
-            <button type="button" id="pushMemoryBtn" class="accentBtn" title="将选中文字或当日摘要存入 Longe 长期记忆">记入记忆</button>
-            <button type="button" id="distillAgentBtn" title="将近期日志带入工作台草稿，请 Agent 提炼进「建议记住」">请 Agent 提炼</button>
-            <button type="button" id="discardDraftBtn" hidden>放弃草稿</button>
-            <button type="button" id="saveDayBtn" class="primary" disabled>保存</button>
+      <section class="slab sheet" aria-label="当天日志">
+        <header class="dayHead" id="sceneBanner">
+          <canvas id="sceneGhost" aria-hidden="true"></canvas>
+          <canvas id="sceneCanvas" aria-hidden="true"></canvas>
+          <div class="inscription" id="inscription">
+            <h1 class="vh" id="sceneDate"></h1>
+            <div class="when">
+              <span class="bigDay" id="bigDay" aria-hidden="true"></span>
+              <span class="whenSide" aria-hidden="true"><b id="bigWeekday"></b><span id="bigMonth"></span></span>
+              <span class="seal" id="sceneSeal"></span>
+            </div>
+            <p class="fact" id="sceneLunar"></p>
+            <p class="fact term" id="sceneTerm"></p>
+            <p class="fact note" id="sceneNote"></p>
           </div>
+        </header>
+
+        <div class="titleRow">
+          <input id="dayTitleInput" class="dayTitle" type="text" maxlength="120" placeholder="给这一天起个标题" aria-label="当天标题" autocomplete="off">
+          <span id="memLinksBar" class="memLinks"></span>
+          <button type="button" id="sensitivityBtn" class="lock" aria-pressed="false"></button>
         </div>
-        <div id="draftConflictBanner" class="panel" role="status" hidden></div>
+        <div id="draftConflictBanner" class="draftConflict" role="status" hidden></div>
 
         <div class="metaStrip">
-          <div class="moodGroup" id="moodGroup" role="group" aria-label="今日状态"></div>
-          <button type="button" id="sensitivityBtn" class="lockBtn" aria-pressed="false" title="切换当日密级：公开允许已配模型按需回查，仅本机禁止外部云模型读取"></button>
-          <div class="tagWrap" id="tagWrap">
-            <div id="tagList" class="tagWrap"></div>
-            <input id="tagInput" class="tagInput" type="text" maxlength="24" placeholder="+ 标签" aria-label="添加标签">
+          <button type="button" id="moodBtn" class="chooser mood" aria-label="这一天的状态"><i class="bead log"></i><span data-label></span></button>
+          <div class="tags" id="tagWrap">
+            <span id="tagList" class="tagList"></span>
+            <input id="tagInput" class="tagInput" type="text" maxlength="24" placeholder="添加标签" aria-label="添加标签，回车确认" autocomplete="off">
           </div>
         </div>
 
-        <!-- Today's Reminders -->
-        <section class="panel" aria-label="当日提醒">
-          <div class="panelHead">
-            <h2>当日提醒</h2>
-            <span class="sub" id="dayRemSub"></span>
+        <div class="writing">
+          <textarea id="journalBody" class="journal" placeholder="写下这一天" aria-label="日志正文"></textarea>
+          <div class="sheetEnd">
+            <div id="saveNote" class="saveNote" role="alert" hidden>
+              <svg class="i" data-i="warn"></svg>
+              <span id="saveNoteText"></span>
+            </div>
+            <footer class="sheetFoot">
+              <p class="saved num"><span id="journalSavedMeta"></span><span id="journalChars">0 字</span></p>
+              <div class="footActs">
+                <button type="button" id="moreBtn" class="tool" aria-label="草稿、提炼与记忆" data-tip="草稿、提炼与记忆"><svg class="i" data-i="more"></svg></button>
+                <button type="button" id="discardDraftBtn" class="btn quiet" hidden>放弃草稿</button>
+                <button type="button" id="saveDayBtn" class="btn primary" aria-keyshortcuts="Meta+S Control+S" disabled>保存</button>
+              </div>
+            </footer>
           </div>
-          <div id="dayRemList" class="remList"></div>
-          <div id="quickRemForm" class="inlineForm">
-            <input id="quickRemTitle" class="grow" type="text" maxlength="160" placeholder="添加一条提醒（如：15:00 提交 2027 计划）…" aria-label="提醒标题">
-            <input id="quickRemTime" type="time" aria-label="提醒时刻" title="留空为全天提醒">
-            <select id="quickRemRecur" aria-label="重复规则">
-              <option value="none">单次</option>
-              <option value="daily">每天</option>
-              <option value="weekly">每周</option>
-              <option value="monthly">每月</option>
-              <option value="yearly">每年</option>
-              <option value="lunar_yearly">农历每年</option>
-            </select>
-            <button type="button" id="quickRemAddBtn">添加</button>
-          </div>
-        </section>
+        </div>
+      </section>
 
-        <!-- Quick Moments -->
-        <section class="panel" aria-label="当日闪念">
-          <div class="panelHead">
-            <h2>闪念流</h2>
-            <span class="sub">随手记一句，自动盖时间戳</span>
-          </div>
-          <div id="momentForm" class="inlineForm">
-            <input id="momentInput" class="grow" type="text" maxlength="4000" placeholder="此刻想到什么，回车即落纸…" aria-label="记一条闪念">
-            <button type="button" id="momentAddBtn">记下</button>
-          </div>
-          <div id="momentList" class="momentList"></div>
-        </section>
-
-        <!-- Daily Journal Long-form Body -->
-        <section class="panel" aria-label="当日日志正文">
-          <div class="panelHead">
-            <h2>今日日志</h2>
-            <div class="dayActions">
-              <span class="sub num" id="journalChars">0 字</span>
-              <button type="button" id="draftFromFootprintBtn" class="quiet" title="把今天已办提醒和 Longe 普通会话标题本地拼成草稿，不调用模型">生成今日草稿</button>
+      <aside class="rail" aria-label="当天的提醒、闪念与足迹"><div class="railScroll">
+        <section class="sec" aria-labelledby="dayRemHead">
+          <h2 id="dayRemHead">提醒</h2>
+          <div id="dayRemList"></div>
+          <div id="quickRemForm" class="composer">
+            <svg class="i" data-i="plus"></svg>
+            <input id="quickRemTitle" type="text" maxlength="160" placeholder="添加提醒" aria-label="提醒内容" autocomplete="off">
+            <div class="composerRow">
+              <span class="timeField">
+                <button type="button" id="quickRemTimeBtn" class="mini" aria-label="选择时刻" data-tip="选择时刻"><svg class="i" data-i="clock"></svg></button>
+                <input id="quickRemTime" type="text" maxlength="12" placeholder="全天" aria-label="提醒时刻，例如 15:00，留空为全天" autocomplete="off">
+              </span>
+              <button type="button" id="quickRemRecur" class="chooser" value="none" aria-label="重复规则"><svg class="i" data-i="repeat"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+              <button type="button" id="quickRemAddBtn" class="btn">添加</button>
             </div>
           </div>
-          <textarea id="journalBody" class="journalArea" placeholder="写下今天发生的事、思考与复盘…（支持选中任意一段后点右上角「记入记忆」）" aria-label="今日日志正文"></textarea>
-          <div class="journalFoot">
-            <div id="memLinksBar" class="memLinksBar"></div>
-            <span id="journalSavedMeta"></span>
+        </section>
+
+        <section class="sec" aria-labelledby="momentHead">
+          <h2 id="momentHead">闪念</h2>
+          <div id="momentList"></div>
+          <div id="momentForm" class="composer oneLine">
+            <svg class="i" data-i="plus"></svg>
+            <input id="momentInput" type="text" maxlength="4000" placeholder="记一条闪念" aria-label="记一条闪念" autocomplete="off">
+            <div class="composerRow">
+              <button type="button" id="momentAddBtn" class="btn">记下</button>
+            </div>
           </div>
         </section>
 
-        <!-- Same Day in Other Years -->
-        <section id="sameDayPanel" class="panel" aria-label="那年今日" hidden>
-          <div class="panelHead">
-            <h2>那年今日</h2>
-            <span class="sub">往年同月日的日志</span>
-          </div>
-          <div id="sameDayList" class="footList"></div>
+        <section id="sameDayPanel" class="sec" aria-labelledby="sameDayHead" hidden>
+          <h2 id="sameDayHead">那年今日</h2>
+          <div id="sameDayList"></div>
         </section>
 
-        <!-- Longe Footprint -->
-        <section class="panel" aria-label="今日 Longe 足迹">
-          <div class="panelHead">
-            <h2>今日 Longe 足迹</h2>
-            <button type="button" id="refreshFootprintBtn" class="quiet">刷新</button>
-          </div>
-          <div id="footprintList" class="footList"></div>
+        <section id="footprintPanel" class="sec" aria-labelledby="footprintHead" hidden>
+          <h2 id="footprintHead">Longe 足迹</h2>
+          <div id="footprintList"></div>
         </section>
+      </div></aside>
+    </section>
+
+    <!-- 提醒 -->
+    <section id="viewReminders" class="calView hub" role="tabpanel" aria-labelledby="tabReminders" hidden>
+      <div class="hubSide">
+        <section aria-labelledby="newRemHead">
+          <h2 id="newRemHead">新建提醒</h2>
+          <div id="fullRemForm" class="composer form">
+            <svg class="i" data-i="plus"></svg>
+            <input id="fullRemTitle" type="text" maxlength="160" placeholder="要记得做什么" aria-label="提醒内容" autocomplete="off">
+            <button type="button" id="fullRemDate" class="chooser" aria-label="提醒日期"><svg class="i" data-i="calendar"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+            <div class="composerRow">
+              <span class="timeField">
+                <button type="button" id="fullRemTimeBtn" class="mini" aria-label="选择时刻" data-tip="选择时刻"><svg class="i" data-i="clock"></svg></button>
+                <input id="fullRemTime" type="text" maxlength="12" placeholder="全天" aria-label="提醒时刻，例如 15:00，留空为全天" autocomplete="off">
+              </span>
+              <button type="button" id="fullRemRecur" class="chooser" value="none" aria-label="重复规则"><svg class="i" data-i="repeat"></svg><span data-label></span><svg class="i caret" data-i="down"></svg></button>
+              <button type="button" id="fullRemAddBtn" class="btn">添加</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="allInboxPanel" aria-labelledby="allInboxHead" hidden>
+          <h2 id="allInboxHead">待收提醒</h2>
+          <div id="allInboxList"></div>
+        </section>
+      </div>
+
+      <section class="slab agenda" aria-label="全部提醒">
+        <div class="agendaScroll">
+          <div id="activeRemList"></div>
+          <div id="doneRemList"></div>
+        </div>
       </section>
     </section>
 
-    <!-- View 2: Reminders Hub -->
-    <section id="viewReminders" class="calView" aria-label="全部提醒管理" hidden>
-      <div class="widePane">
-        <section class="panel" id="allInboxPanel" hidden>
-          <div class="panelHead">
-            <h2>Agent 待收提醒收件箱</h2>
-            <span class="sub">确认收下后才进入正式日程</span>
+    <!-- 岁时足迹：一年的日志与二十四节气图鉴 -->
+    <section id="viewYear" class="calView year" role="tabpanel" aria-labelledby="tabYear" hidden>
+      <section class="slab heat" aria-labelledby="yearHeatmapTitle">
+        <div class="heatHead">
+          <div class="yearNav">
+            <h2 id="yearHeatmapTitle" aria-live="polite"></h2>
+            <button type="button" id="hmPrevYearBtn" class="mini" aria-label="上一年" data-tip="上一年"><svg class="i" data-i="prev"></svg></button>
+            <button type="button" id="hmNextYearBtn" class="mini" aria-label="下一年" data-tip="下一年"><svg class="i" data-i="next"></svg></button>
+            <span id="yearDays" class="yearDays num"></span>
           </div>
-          <div id="allInboxList" class="inboxList"></div>
-        </section>
+          <div class="stats">
+            <span id="statsHead">历年累计</span>
+            <dl aria-labelledby="statsHead">
+              <div><dt>写过</dt><dd><b id="statDays">0</b> 天</dd></div>
+              <div><dt>闪念</dt><dd><b id="statMoments">0</b> 条</dd></div>
+              <div><dt>已入记忆</dt><dd><b id="statMemories">0</b> 条</dd></div>
+            </dl>
+          </div>
+        </div>
+        <div class="heatBox">
+          <div class="heatScroll">
+            <div class="heatMonths" id="heatMonths" aria-hidden="true"></div>
+            <div class="heatDays" aria-hidden="true"><span>一</span><span>三</span><span>五</span><span>日</span></div>
+            <div id="heatmapGrid" class="heatGrid" role="group" aria-label="这一年的每一天，方向键移动"></div>
+          </div>
+        </div>
+        <p class="heatKey" aria-hidden="true"><span>写得少</span><i></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i><span>写得多</span><i class="lv3 hasMem"></i><span>已入记忆</span></p>
+      </section>
 
-        <section class="panel">
-          <div class="panelHead">
-            <h2>新建提醒</h2>
-            <span class="sub">支持公历重复与农历每年重复</span>
-          </div>
-          <div id="fullRemForm" class="inlineForm">
-            <input id="fullRemTitle" class="grow" type="text" maxlength="160" placeholder="提醒内容…" aria-label="提醒内容">
-            <input id="fullRemDate" type="date" aria-label="提醒日期">
-            <input id="fullRemTime" type="time" aria-label="提醒时刻">
-            <select id="fullRemRecur" aria-label="重复规则">
-              <option value="none">单次</option>
-              <option value="daily">每天</option>
-              <option value="weekly">每周</option>
-              <option value="monthly">每月</option>
-              <option value="yearly">每年</option>
-              <option value="lunar_yearly">农历每年</option>
-            </select>
-            <button type="button" id="fullRemAddBtn" class="primary">添加提醒</button>
-          </div>
-        </section>
-
-        <section class="panel">
-          <div class="panelHead">
-            <h2>进行中的提醒</h2>
-            <span class="sub num" id="activeRemCount"></span>
-          </div>
-          <div id="activeRemList" class="remList"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panelHead">
-            <h2>已完成</h2>
-            <span class="sub num" id="doneRemCount"></span>
-          </div>
-          <div id="doneRemList" class="remList"></div>
-        </section>
-      </div>
-    </section>
-
-    <!-- View 3: Year Heatmap & 24 Solar Terms Gallery -->
-    <section id="viewYear" class="calView" aria-label="年度足迹与二十四节气" hidden>
-      <div class="widePane">
-        <section class="panel">
-          <div class="panelHead">
-            <h2 id="yearHeatmapTitle">年度日志足迹</h2>
-            <div class="monthNav">
-              <button type="button" id="hmPrevYearBtn">‹ 上一年</button>
-              <button type="button" id="hmNextYearBtn">下一年 ›</button>
-            </div>
-          </div>
-          <div id="heatmapGrid" class="heatmapGrid"></div>
-        </section>
-
-        <section class="panel">
-          <div class="panelHead">
-            <h2 id="termsGalleryTitle">二十四节气岁时图鉴</h2>
-            <span class="sub">点击任意节气跳至该日并观赏对应画幅</span>
-          </div>
-          <div id="termsGallery" class="termsGallery"></div>
-        </section>
-      </div>
+      <section class="terms" aria-labelledby="termsGalleryTitle">
+        <h2 id="termsGalleryTitle">二十四节气</h2>
+        <div id="termsGallery" class="termsGallery"></div>
+      </section>
     </section>
   </main>
 </div>
@@ -249,6 +217,7 @@
 'use strict'
 /* @almanac.js */
 /* @scenes.js */
+/* @controls.js */
 /* @calendar.js */
 </script>
 </body>
