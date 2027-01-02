@@ -122,4 +122,17 @@ public sealed class ProjectToolsNearPathTests : IDisposable
         Assert.Equal("失败：文件不存在：src/target.cs。请先用 find_files 按文件名模式定位。",text);
         Assert.Contains("zz/deep/target.cs",Read(Tools(),"src/target.cs"));
     }
+
+    // R-22. The budget also holds inside one folder: a huge one is not read into memory first.
+    [Fact]
+    public void S107_OneHugeFolderIsNotReadWhole()
+    {
+        var many=Path.Combine(Project,"src");
+        for (int i=0;i<20_000;i++) File.Create(Path.Combine(many,$"f{i}.txt")).Dispose();
+        var tools=Tools(scan:100);
+        Read(tools,"src/target.cs");
+        var before=GC.GetAllocatedBytesForCurrentThread();
+        Read(tools,"src/target.cs");
+        Assert.True(GC.GetAllocatedBytesForCurrentThread()-before<1_000_000);
+    }
 }

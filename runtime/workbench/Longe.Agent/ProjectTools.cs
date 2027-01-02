@@ -385,12 +385,21 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
         int visited=0;
         while (queue.TryDequeue(out var folder))
         {
-            FileSystemInfo[] entries;
-            try { entries=new DirectoryInfo(folder).GetFileSystemInfos(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            // One huge folder must not outrun the budget, so it is read entry by entry, never as a whole.
+            var entries=new List<FileSystemInfo>();
+            var spent=false;
+            try
+            {
+                foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+                {
+                    if (spent=++visited>NearScan || clock.Elapsed>NearTime) break;
+                    entries.Add(entry);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             foreach (var entry in entries.OrderBy(e=>e.Name,StringComparer.Ordinal))
             {
-                if (++visited>NearScan || clock.Elapsed>NearTime) return Best(found);
+                if (clock.Elapsed>NearTime) return Best(found);
                 if (entry.LinkTarget!=null || Guarded(entry.FullName)) continue;
                 var isFolder=entry is DirectoryInfo;
                 if (isFolder)
@@ -402,6 +411,7 @@ internal sealed partial class ProjectTools(string root,string workspace,AccessMo
                 var rel=Path.GetRelativePath(top,entry.FullName);
                 if (Tier(want,rel) is int tier and >=0) found.Add((tier,rel));
             }
+            if (spent) break;
         }
         return Best(found);
     }
