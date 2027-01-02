@@ -660,7 +660,7 @@ def browser():
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
         output(image + ".png")
-    # semantics/host F-28 (D-138, R-105, S-112..S-113). 3-open prompt, read-only exclusion,
+    # semantics/host F-28 (D-140, R-111, S-117..S-118). 3-open prompt, read-only exclusion,
     # mechanical packaging with stripped buttons, install confirmation and restart persistence.
     run(["node","--test","--test-concurrency=1","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "surface-to-app.xml"),"tests/browser/surface-to-app.test.mjs"],

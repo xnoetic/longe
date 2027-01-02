@@ -1,6 +1,6 @@
 namespace Longe.Core;
 
-// R-105, D-138. Mirrors formal/Formal/SurfaceApp.lean verbatim.
+// R-111, D-140. Mirrors formal/Formal/SurfaceApp.lean verbatim.
 public static class SurfaceAppPolicy
 {
     public const int PromptThreshold = 3;

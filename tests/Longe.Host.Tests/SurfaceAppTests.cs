@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// R-105, D-138, S-112..S-113, A-196..A-198.
+// R-111, D-140, S-117..S-118, A-204..A-206.
 public sealed class SurfaceAppTests : IDisposable
 {
     private readonly string home = Path.Combine(Path.GetTempPath(), "longe-surface-app-" + Guid.NewGuid().ToString("N"));

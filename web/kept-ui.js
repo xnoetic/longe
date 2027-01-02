@@ -1,4 +1,4 @@
-// R-104, R-105. Only the host asks where to put the current values or packs a kept surface.
+// R-104, R-111. Only the host asks where to put the current values or packs a kept surface.
 // A caller cannot pick a board, mint a component, supply code, pack, install, or list kept surfaces.
 export function createSurfaceCopies({api,node,button,modal,close,notice,report,theme,delivered,review,openApp}) {
   const dialog=document.getElementById('modal')
@@ -150,7 +150,7 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
         hint.className='surfaceCaution';errorIn(hint,error)
       }
     }
-    // R-105. Show the 3-open reminder only for interactive surfaces that are neither dismissed nor installed.
+    // R-111. Show the 3-open reminder only for interactive surfaces that are neither dismissed nor installed.
     let promptBar=null
     if(item.installedAppKey){
       const bar=node('div',null,'surfaceInstalled')

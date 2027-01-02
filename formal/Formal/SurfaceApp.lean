@@ -3,17 +3,17 @@ import Formal.VectorKit
 
 namespace Formal.SurfaceApp
 
--- R-105. Prompting is purely a function of whether the kept surface has editable controls,
+-- R-111. Prompting is purely a function of whether the kept surface has editable controls,
 -- how many times it has been opened from the desk, whether the owner dismissed the prompt,
 -- and whether an application packaged from it is already installed.
 def shouldPrompt (interactive : Bool) (opens : Nat) (dismissed installed : Bool) : Bool :=
   interactive && decide (opens >= 3) && !dismissed && !installed
 
--- R-105. Packaging only prepares and signs a local bundle; it never installs directly.
+-- R-111. Packaging only prepares and signs a local bundle; it never installs directly.
 def canPack (trustedUi validSurface interactive writable packAvailable : Bool) : Bool :=
   trustedUi && validSurface && interactive && writable && packAvailable
 
--- R-105. Installing requires both a valid pack decision and explicit owner confirmation.
+-- R-111. Installing requires both a valid pack decision and explicit owner confirmation.
 def canInstall (trustedUi validSurface interactive writable packAvailable confirmed : Bool) : Bool :=
   canPack trustedUi validSurface interactive writable packAvailable && confirmed
 

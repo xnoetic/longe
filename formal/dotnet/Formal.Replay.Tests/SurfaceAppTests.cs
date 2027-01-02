@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Formal.Replay.Tests;
 
-// R-105 / S-112..S-113. Exhaustive replay of 3-open prompt & mechanical packaging gates.
+// R-111 / S-117..S-118. Exhaustive replay of 3-open prompt & mechanical packaging gates.
 public sealed class SurfaceAppTests
 {
     private const string FileName = "surface-app-vectors.json";

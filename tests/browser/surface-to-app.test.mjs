@@ -1,4 +1,4 @@
-// D-138, R-105, S-112, S-113, A-196..A-198. Real Host, real Chromium, real trial & install.
+// D-140, R-111, S-117, S-118, A-204..A-206. Real Host, real Chromium, real trial & install.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { app, entry, openApp, loopbackModel, say, shot, setTheme, checkGeometry } from './workbench-harness.mjs'
@@ -64,7 +64,7 @@ async function openKeptItem(page,title){
   return {modal,frame}
 }
 
-test('D-138 / S-112 S-113: 3-open prompt, read-only exclusion, mechanical pack, strip buttons, install and persist across restart',async t=>{
+test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, strip buttons, install and persist across restart',async t=>{
   const {launch,down,outside,errors}=await entry(t)
   const page=await launch(),desk=await openApp(page),model=await loopbackModel(t)
   await desk.locator('#model[aria-label^="选择模型"]:enabled').waitFor()
@@ -91,7 +91,7 @@ test('D-138 / S-112 S-113: 3-open prompt, read-only exclusion, mechanical pack, 
   const planSec=await ask('帮我比对方案并列待办。',planTool,'勾选待办并选择方案。')
   await keepSurface(page,planSec,'方案与待办')
 
-  // S-113 / A-198: read-only chart opened 3 times NEVER prompts and offers no packaging action.
+  // S-118 / A-206: read-only chart opened 3 times NEVER prompts and offers no packaging action.
   for(let i=1;i<=3;i++){
     const {modal}=await openKeptItem(page,'上月花销图')
     assert.equal(await modal.locator('.surfacePrompt').count(),0,'read-only chart must never prompt on open '+i)
@@ -100,7 +100,7 @@ test('D-138 / S-112 S-113: 3-open prompt, read-only exclusion, mechanical pack, 
     await modal.waitFor({state:'detached'})
   }
 
-  // S-112 / A-196: interactive loan surface opens 1 & 2 -> no prompt; open 3 -> prompt -> click 不用 -> open 4 -> no prompt.
+  // S-117 / A-204: interactive loan surface opens 1 & 2 -> no prompt; open 3 -> prompt -> click 不用 -> open 4 -> no prompt.
   for(let i=1;i<=2;i++){
     const {modal}=await openKeptItem(page,'月供小工具')
     assert.equal(await modal.locator('.surfacePrompt').count(),0,'must not prompt before 3rd open')
@@ -125,7 +125,7 @@ test('D-138 / S-112 S-113: 3-open prompt, read-only exclusion, mechanical pack, 
     await modal.waitFor({state:'detached'})
   }
 
-  // S-112 / A-197: plan tool opens 3 times -> prompt -> 做成应用 -> confirm lists stripped button -> cancel installs nothing -> confirm installs -> edit & survive restart.
+  // S-117 / A-205: plan tool opens 3 times -> prompt -> 做成应用 -> confirm lists stripped button -> cancel installs nothing -> confirm installs -> edit & survive restart.
   for(let i=1;i<=2;i++){
     const {modal}=await openKeptItem(page,'方案与待办')
     assert.equal(await modal.locator('.surfacePrompt').count(),0)

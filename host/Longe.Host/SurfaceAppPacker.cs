@@ -10,7 +10,7 @@ using Longe.PluginArtifacts;
 
 namespace Longe.Host;
 
-// R-105, D-138. Mechanically assemble a self-contained offline Longe bundle from a validated
+// R-111, D-140. Mechanically assemble a self-contained offline Longe bundle from a validated
 // kept desk surface and the pinned MIT Baici renderer. Zero model code generation.
 internal static class SurfaceAppPacker
 {

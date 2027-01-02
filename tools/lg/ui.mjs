@@ -27,7 +27,7 @@ export function uiSeed(){
       userMessage:{'@call':'formatString',args:{value:'我选套餐 $'+'{choice}'}}}}}
   ])
   const invalid=sample('invalid','周一上午还剩两个名额。',{},[{id:'root',component:'Column',children:['missing']}])
-  // D-138 / S-113. Read-only summary chart (no editable controls) never prompts to pack as an app.
+  // D-140 / S-118. Read-only summary chart (no editable controls) never prompts to pack as an app.
   const readonly=sample('readonly','上月花销统计。',{total:4280,rows:[{cat:'餐饮',cost:1800},{cat:'交通',cost:680}]},[
     {id:'root',component:'Column',children:['total','bars']},
     {id:'total',component:'Stat',label:'上月支出',value:path('/total'),unit:'元'},

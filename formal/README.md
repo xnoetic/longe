@@ -126,6 +126,6 @@
 
 [SurfaceCopy.lean](Formal/SurfaceCopy.lean) 对照 [SurfaceCopyPolicy](../host/Longe.Core/SurfaceCopyPolicy.cs)。32 条输入组合覆盖来源有效、用户确认、可写、送到白板和已选目标，具体的回答身份、控件变更、并发修订和写入结果另由集成测试核对。
 
-## 交互界面做成应用（R-105）
+## 交互界面做成应用（R-111）
 
 [SurfaceApp.lean](Formal/SurfaceApp.lean) 对照 [SurfaceAppPolicy](../host/Longe.Core/SurfaceAppPolicy.cs)。104 条穷举向量覆盖用满 3 次提醒判定（40 条，只读界面、不足 3 次、已忽略或已安装永不提醒）以及机械打包与安装确认判定（64 条，非受信、无效、只读、存储暂停、打包不可用永不打包，未确认永不安装）；实际按钮剔除、签名包构造、试运行与数据持久化另由宿主单测和浏览器集成测试核对。

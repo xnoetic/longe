@@ -26,7 +26,7 @@ public sealed partial class AgentDesk
 
 internal static partial class GeneratedUiValidator
 {
-    // R-105, D-138. True iff a validated surface contains at least one reachable editable control
+    // R-111, D-140. True iff a validated surface contains at least one reachable editable control
     // (slider, field, choice, switch, select or checklist). Read-only charts/tables/stats return false.
     internal static bool HasEditableControls(string ui)
     {
@@ -42,7 +42,7 @@ internal static partial class GeneratedUiValidator
         { return false; }
     }
 
-    // R-105, D-138. Deterministically remove conversation Button components and prune empty containers
+    // R-111, D-140. Deterministically remove conversation Button components and prune empty containers
     // or unreachable orphans so the stripped surface remains valid for standalone offline packaging.
     internal static (string StrippedUi, string[] RemovedButtons) StripConversationButtons(string ui)
     {

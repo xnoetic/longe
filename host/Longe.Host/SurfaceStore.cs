@@ -12,7 +12,7 @@ internal sealed record KeptSurface(
 }
 internal sealed record KeptSurfaces(int Schema, KeptSurface[] Items);
 
-// R-104, R-105, A-193..A-198. The app model, credentials and source session are not part of a desk copy.
+// R-104, R-111, A-193..A-195, A-204..A-206. The app model, credentials and source session are not part of a desk copy.
 // The Host holds the exclusive profile lease; this gate orders windows within that one writer.
 internal sealed class SurfaceStore(string home, StorageHealth health)
 {
@@ -89,7 +89,7 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
         lock (gate) return Load().FirstOrDefault(x => x.Id == id) ?? throw new HostError("STALE");
     }
 
-    // R-105. Only explicit opening from the desk list increments OpenCount. Revision stays unchanged
+    // R-111. Only explicit opening from the desk list increments OpenCount. Revision stays unchanged
     // so an open editor in another window is not invalidated merely by reading the same kept item.
     internal KeptSurface OpenRecord(string? id)
     {

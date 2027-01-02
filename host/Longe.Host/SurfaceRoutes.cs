@@ -20,7 +20,7 @@ internal sealed record SurfaceTargets(SurfaceBoard[] Boards);
 internal sealed record SurfaceDelivery(string BoardId, int Base, string RequestId, string Title, string Payload);
 internal sealed record SurfaceDelivered(string BoardId, int Revision, string CardId);
 
-// R-104, R-105. Only the local owner UI has this route. Application pages and the Agent receive
+// R-104, R-111. Only the local owner UI has this route. Application pages and the Agent receive
 // neither a direct worker endpoint nor a general write or packaging permission.
 internal static class SurfaceRoutes
 {
