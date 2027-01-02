@@ -472,7 +472,7 @@ public sealed partial class AgentDesk
     // D-49, D-87. A chosen skill does not matter here: the message gets the tools of the conversation's mode.
     // A bound project whose folder is missing, moved or explicitly revoked fails fast with FOLDER instead
     // of silently downgrading the agent to tool-less read-only chat.
-    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,bool probesOnly=false,AccessMode? modeOverride=null,bool gate=false)
+    private ProjectTools? ProjectFor(Conversation s,IModel model,AccessGrant grant,bool excluded,AccessMode? modeOverride=null,bool gate=false)
     {
         if (!projectTools || excluded || s.Tutorial || !model.Profile.Dialogue || !model.Profile.SupportsTools ||
             s.Workspace.Length==0) return null;
@@ -488,8 +488,6 @@ public sealed partial class AgentDesk
             Reopen(s.Workspace);
             if (!TryGetPresentWorkspace(s.Workspace,false,out root))
             {
-                // A bound folder that is away right now is reported, not silently left out of the task.
-                if (probesOnly && !workspaces.ContainsKey((s.Workspace,false))) return null;
                 throw new DeskError("FOLDER");
             }
             effectiveWorkspace=s.Workspace;
@@ -499,8 +497,8 @@ public sealed partial class AgentDesk
                 ..binding.Providers==null ? Array.Empty<string>() : [binding.Providers.Folder]],
             grant.Materials.Select(m=>ProjectTools.Real(m.File.Path)).ToArray(),binding.Space)
         {
-            Profile=probesOnly ? ToolProfile.LiupeiProbes : ToolProfile.Normal,
-            Gate=gate && !probesOnly
+            Profile=ToolProfile.Normal,
+            Gate=gate
         };
         try { tools.Check(); }
         catch (DeskError)
@@ -613,7 +611,7 @@ public sealed partial class AgentDesk
     // D-84, #152. Controlled read-only slice lookup for a materialized command output artifact.
     private ToolOutcome ReadCommandArtifact(Job job,ProjectTools project,ToolCall call)
     {
-        if (project.ProbesOnly || ProjectTools.Evaluate(project.Mode,ProjectTools.ReadToolOutput,project.ProbesOnly)==ToolPolicy.Deny)
+        if (project.ColdReview || ProjectTools.Evaluate(project.Mode,ProjectTools.ReadToolOutput,project.ColdReview)==ToolPolicy.Deny)
             return new("失败：当前模式不允许读取命令输出产物。","当前模式不允许",Failed:true);
         var args=Contracts.Parse<ProjectTools.ReadToolOutputArgs>(call);
         try

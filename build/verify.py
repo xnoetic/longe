@@ -299,11 +299,11 @@ def formal():
     storage_runs = [r.attrib["testName"] for r in cases if "StorageFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(storage_inputs) != 462 or len(storage_runs) != len(storage_inputs) or len(set(storage_runs)) != len(storage_inputs):
         raise ValueError("Incomplete or duplicate storage replay")
-    # D-47 batch 1A. The reins, gates, covenant, promotion, reserve, badge and 察传察今 decisions.
+    # D-58, D-94, D-98 (step 3 cleanup). Retained shared triage & promotion gate for enterprise Worker.
     reins = (ROOT / "formal/vectors/liupei-reins-vectors.json").read_bytes()
     reins_cases = json.loads(reins)["vectors"]
     reins_replays = [r.attrib["testName"] for r in cases if "LiupeiReinsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(reins_cases) != 1422 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
+    if len(reins_cases) != 85 or len(reins_replays) != len(reins_cases) or len(set(reins_replays)) != len(reins_cases):
         raise ValueError("Incomplete or duplicate liupei reins replay")
     m4 = {}
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).

@@ -808,15 +808,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // #63. Resolve an immutable capability snapshot bound to this generation, adapter and tool catalog.
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
         MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
-        bool loading=false,bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
+        bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
         bool calendarReminderTool=false,bool calendarJournalTool=false,Conversation? uiSession=null,bool leadMode=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
-        // R-34 §2. The loading loop's catalogue is fixed for the task; every round offers a subset.
         var generatedUi=!leadMode && uiSession!=null && GeneratedUiTools.Offered(DesktopUi,model,uiSession,executor,write,method,project);
-        var tools=loading ? Contracts.LiupeiTools(project!=null,grant.Materials.Length>0) :
-            Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,generatedUi,leadMode);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,generatedUi,leadMode);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -1112,11 +1110,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
         grant.Check();
         if (input.Write) grant.Target!.Check();
-        // R-34 (D-46). 六辔 Agent without a sealed table loads the task in plain language. That needs a
-        // model that calls tools; the offline practice model keeps the guidance of D-40.
-        var loading=executor=="liupei" && !hasExtraGraph && !input.Write && model.Profile.Dialogue &&
-            model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
-            !grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text));
+        // R-34 (D-98). Seven-topic refusal and deterministic harness run on desktop only when an
+        // attached dependency/harness table is present. Bound projects run the v3/v4 Gate loop with
+        // normal project tools; unbound plain conversations answer normally without the old loading loop.
+        var hasAttachedTable=executor=="liupei" && (hasExtraGraph ||
+            grant.Materials.Any(m=>!m.Source.Instruction && LiupeiHarness.HasBlock(grant.Read(m.Source.Id).Text)));
         var submitRemoteStamp=currentRemoteCaller is { } submitRemote
             ? ComputeClampedStamp(s,submitRemote,s.Seq+1)
             : null;
@@ -1125,17 +1123,18 @@ public sealed partial class AgentDesk : IAsyncDisposable
             : null;
         // R-44, R-22 (D-98, #418). Bound to a project, 六辔 Agent works with the same project tools as
         // Longe Agent, and the verdict table decides whether the work is done. The loop runs as Longe Agent.
-        var gateProject=loading && LocalAgents.Seat(s.Model)==null ? ProjectFor(s,model,grant,false,modeOverride:submitModeOverride,gate:true) : null;
+        var canGate=executor=="liupei" && !hasAttachedTable && !input.Write && model.Profile.Dialogue &&
+            model.Profile.SupportsTools && snapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable &&
+            LocalAgents.Seat(s.Model)==null;
+        var gateProject=canGate ? ProjectFor(s,model,grant,false,modeOverride:submitModeOverride,gate:true) : null;
         var gate=gateProject!=null;
-        if (gate) loading=false;
         var loopExecutor=gate ? "longe" : executor;
-        // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
         var leadMode=executor=="longe" && IsLeadSession(s);
-        var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
+        var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? null :
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || loading || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+        if (project!=null || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
         RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
@@ -1150,7 +1149,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 0,s.Effort,MaxDraftImageDimension(files),estimate);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,loading,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
@@ -1170,17 +1169,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,loopExecutor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
         {
             Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, LeadMode=leadMode,
+            AttachedTable=hasAttachedTable,
             TurnHadExternalOrToolOutput=HasExternalOrToolContext(s,files) || referencesBlock.Entries.Any(e=>e.Status==ReferenceOutcomeStatus.Card)
         };
         if (gate) StartGate(job);
         if (pinnedInstructions!=null) lockedInstructions[s.Id]=pinnedInstructions;
         else lockedInstructions.Remove(s.Id);
-        if (loading)
-        {
-            // R-34. One case per task: a new message is a new 立问.
-            job.Case=new LiupeiCase { ProjectBound=project!=null,HasMaterials=grant.Materials.Length>0,Question=input.Text };
-            (job.Next,job.Reins,_)=job.Case.Compute();
-        }
         // R-2. A refused admission leaves no durable trace: the summary is written only
         // after the adapter's preflight, immediately before the acceptance itself.
         var summary=Prepare(job,view);

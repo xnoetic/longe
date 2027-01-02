@@ -80,10 +80,6 @@ internal sealed record PlanApprovalGrantIdPayload(
     string Id, string Step, string Text, string Revision, DateTimeOffset Until);
 internal sealed record ActionGrantIdPayload(
     string Id, string Key, ProjectAction Action, string Revision, DateTimeOffset Until);
-internal sealed record CovenantGrantIdPayload(
-    string Id, string Step, LiupeiCovenantView Card, string Revision, DateTimeOffset Until);
-internal sealed record LiupeiRelationDigestPayload(
-    string From, string To, string Effect, string Claim, string? Check, LiupeiStageExpect? Expect, string[] Quotes);
 internal sealed record GoPartitionPayload(string Identity, string Folder, string Api);
 internal sealed record GoConversationIdPayload(string Identity, string Store, string Session, string Provider);
 internal sealed record ProviderPlacePayload(string Identity, string Folder, string Provider);
@@ -198,7 +194,7 @@ internal sealed record CriteriaCountsView(int Total, int Command, int ColdReview
 internal sealed record ReviewUsageHint(int Count, long Input, long Output);
 internal sealed record ReviewView(
     string Kind, string Decision, string Text, DateTimeOffset Until, string Model,
-    LiupeiCovenantView? Card = null, SourceStamp[]? Sources = null,
+    SourceStamp[]? Sources = null,
     string? Tool = null, string? Target = null, bool? Create = null,
     string? Before = null, string? After = null, string? Command = null, int? Seconds = null,
     string? Workdir = null, string? Shell = null, bool? Background = null, string? EscalationReason = null,
@@ -533,7 +529,6 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(WebReviewView))]
 [JsonSerializable(typeof(WebResultPayload))]
 [JsonSerializable(typeof(WebFailurePayload))]
-[JsonSerializable(typeof(LiupeiStageArgs))]
 // Persisted records & internal wire types
 [JsonSerializable(typeof(AgentDesk.Editor))]
 [JsonSerializable(typeof(AgentDesk.EditorState))]
@@ -640,8 +635,6 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(ProjectPlanGrantIdPayload))]
 [JsonSerializable(typeof(PlanApprovalGrantIdPayload))]
 [JsonSerializable(typeof(ActionGrantIdPayload))]
-[JsonSerializable(typeof(CovenantGrantIdPayload))]
-[JsonSerializable(typeof(LiupeiRelationDigestPayload))]
 [JsonSerializable(typeof(GoPartitionPayload))]
 [JsonSerializable(typeof(GoConversationIdPayload))]
 [JsonSerializable(typeof(ProviderPlacePayload))]

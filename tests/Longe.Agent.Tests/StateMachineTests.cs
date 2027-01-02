@@ -8,7 +8,7 @@ namespace Longe.Agent.Tests;
 
 /// <summary>
 /// Targeted regression tests for explicit state machines across Conversation, AnthropicMessagesWire,
-/// ChatCompletionsWire, GoLedger, GoClient, LiupeiCase, and UsageService.
+/// ChatCompletionsWire, GoLedger, GoClient, and UsageService.
 /// </summary>
 public sealed class StateMachineTests : IDisposable
 {
@@ -189,59 +189,6 @@ public sealed class StateMachineTests : IDisposable
         t.Call("credential", new { action = "arm", session = t.Id, plan = "go", balanceOff = true, confirmed = true, cap = .5m,
             model = GoClient.First, stage = "normal", rechecked = true }, true);
         Assert.Equal(GoClient.First, t.Call("connection", new { }, true).GetProperty("armed").GetString());
-    }
-
-    [Fact]
-    public void LiupeiCase_WithdrawPreservesNonFactsConfirmedBumpsVersionAndStaleConvergedDelivers()
-    {
-        const string file = "docs/rules.md";
-        var lines = new[] { new LiupeiProbeLine(file, 1, "rule alpha"), new LiupeiProbeLine(file, 2, "rule beta") };
-        var probe = new LiupeiProbe("p1", ProjectTools.ReadFile, file, null, null, lines,
-            new Dictionary<string, string> { [file] = "d1" }, lines.Length, true);
-
-        // 1. Confirmed bumps Version for relations and explanations.
-        var c = new LiupeiCase { ProjectBound = true };
-        c.Stage(new(
-            Factors: [new("f1", "因素一"), new("f2", "因素二")],
-            Explanations: [new("e1", "解释一"), new("e2", "解释二")],
-            Relations: [new("r1", "f1", LiupeiCase.Goal, "hinders", "因素一妨碍目标")]));
-        var v0 = c.Version;
-        c.Confirmed("r1", true);
-        Assert.True(c.Version > v0);
-        var v1 = c.Version;
-        c.Confirmed("e1", true);
-        Assert.True(c.Version > v1);
-
-        // 2. A changed file never turns a refuted relation back into a hypothesis.
-        var c2 = new LiupeiCase { ProjectBound = true };
-        c2.Record(probe);
-        var staged = c2.Stage(new(
-            Factors: [new("f1", "因素一")],
-            Quotes: [new("q1", "p1", "rule alpha")],
-            Relations: [new("r1", "f1", LiupeiCase.Goal, "hinders", "主张", Quotes: ["q1"])],
-            ColdRead: [new("r1", ["q1"])]));
-        var job = Assert.Single(staged.ColdReads);
-        c2.ColdReadAnswered(job, LiupeiColdAnswer.Fails);
-        Assert.Equal("refuted", c2.Relations.Single(r => r.Id == "r1").Status);
-        c2.CheckToday(_ => "d2");
-        var afterWithdraw = c2.Relations.Single(r => r.Id == "r1");
-        Assert.Equal("refuted", afterWithdraw.Status);
-        Assert.True(afterWithdraw.ColdReadUsed);
-
-        // 3. Stale files + exhausted exploration budget (Converged) returns Deliver instead of deadlocking on Reread.
-        var c3 = new LiupeiCase { ProjectBound = true };
-        c3.Stage(new(
-            Factors: [new("f1", "因素一")],
-            Covenant: new("核对规则", file, ["只读"], ["给出结论"], ["不改文件"], 3, null)));
-        c3.Accept();
-        // With budget=3, reserve=2 -> exploration budget is 1 probe.
-        Assert.True(c3.ClaimProbe());
-        c3.Record(probe);
-        Assert.False(c3.ExploreAllowed);
-        c3.CheckToday(_ => "d2");
-        var (next, _, _) = c3.Compute();
-        Assert.Equal(LiupeiMove.Deliver, next.Move);
-        Assert.Equal([file], next.Files!);
     }
 
     private sealed class StaticVault : IDeviceSecret

@@ -425,11 +425,6 @@ public sealed partial class AgentDesk
         var wait=job.Pending!;
         if (wait.Questions!=null) throw new DeskError("STALE");
         var usageHint=UsageHint(job.Session);
-        // R-41 §1. The covenant card: accept or return with advice. Accepting grants no write.
-        if (wait.Card is { } card)
-            return new ReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
-                Card:card,Sources:job.Grant.Materials.Select(m=>m.Source).ToArray(),Provenance:wait.Provenance,
-                Workspace:job.Session.Workspace,Project:job.Session.Project,UsageHint:usageHint);
         if (wait.Web is { } net)
             return new WebReviewView(wait.Kind,wait.Id,wait.Text,wait.Until,job.Snapshot.Label,
                 [],net.Request.Tool,net.Request.Value,net.Service,true,net.Scope==WebDecision.AskOnce,wait.Provenance);
@@ -548,10 +543,8 @@ public sealed partial class AgentDesk
         if (input.Decision!=wait.Id || wait.Questions!=null) throw new DeskError("STALE");
         // R-22, R-27 (#156). Four decision kinds (action / plan / document / projectPlan) are mutually incompatible.
         if (input.ExpectedKind!=null && input.ExpectedKind!=wait.Kind) throw new DeskError("DENIED");
-        // Only a plan, projectPlan or a covenant card can be revised, and a revision is not an acceptance.
+        // Only a plan or projectPlan can be revised, and a revision is not an acceptance.
         if (input.Revise!=null && (wait.Proposal!=null || wait.Action!=null || wait.Web!=null || input.Approve)) throw new DeskError("BAD_INPUT");
-        // R-41 §1. A covenant card is either accepted or returned with advice; there is no bare refusal.
-        if (wait.Card!=null && !input.Approve && input.Revise==null) throw new DeskError("BAD_INPUT");
         // D-45, D-89. Quick mode-switch + approve for project tool action, explicit target mode (ask / acceptEdits)
         // for projectPlan, OR non-widening approval for projectPlanAmend.
         if (wait.Kind==ProjectPlan.AmendDecisionKind && wait.ProjectPlan!=null)
@@ -626,7 +619,7 @@ public sealed partial class AgentDesk
             execModel=Resolve(s) ?? throw new DeskError("MODEL");
             var editor=ReadEditor();
             job.Grant.Check();
-            var execProject=ProjectFor(s,execModel,job.Grant,excluded:false,probesOnly:false,modeOverride:nextMode)
+            var execProject=ProjectFor(s,execModel,job.Grant,excluded:false,modeOverride:nextMode)
                 ?? throw new DeskError("FOLDER");
             var execWeb=WebFor(s,execModel,"longe",null);
             var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,uiSession:s);
@@ -677,8 +670,7 @@ public sealed partial class AgentDesk
         {
             Check(job,false);
             var expectedToolId=wait.Proposal!=null ? Contracts.Propose : wait.Web?.Request.Tool ?? wait.Action?.Tool ??
-                (wait.Card!=null ? Contracts.Covenant :
-                 wait.Kind==ProjectPlan.AmendDecisionKind ? ProjectPlan.AmendTool :
+                (wait.Kind==ProjectPlan.AmendDecisionKind ? ProjectPlan.AmendTool :
                  wait.ProjectPlan!=null ? ProjectPlan.Tool : "plan_approval");
             var expectedToolVersion=wait.Proposal!=null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
             var expectedSchemaDigest=wait.Proposal!=null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
@@ -696,8 +688,7 @@ public sealed partial class AgentDesk
                 if (wait.Kind==ProjectPlan.DecisionKind) CancelColdReview(s.Id);
                 var revNext=HarnessDecisions.StepGrant(wait.State,GrantAction.Revoke,true);
                 if (revNext.Kind!=GrantOutcomeKind.Next) throw new DeskError("STALE");
-                var kind=wait.Card!=null ? "covenantReturned" :
-                    wait.Kind==ProjectPlan.AmendDecisionKind ? "reviseProjectPlanAmend" :
+                var kind=wait.Kind==ProjectPlan.AmendDecisionKind ? "reviseProjectPlanAmend" :
                     wait.ProjectPlan!=null ? "reviseProjectPlan" : "revisePlan";
                 Move(job,JobSignal.Resume,kind,advice,provenance:provenance);
                 wait.CommitGrantState(revNext.State!.Value);
@@ -779,16 +770,6 @@ public sealed partial class AgentDesk
                         s.Grants.GetValueOrDefault(wait.Id)?.Provenance,
                         execReqId,execJob.Id,nextCode);
                 }
-            }
-            else if (wait.Card!=null)
-            {
-                Check(job);
-                if (!wait.TryComputeApproveAndConsume(out var consumedState)) throw new DeskError("STALE");
-                Move(job,JobSignal.Resume,"covenantAccepted","已接受约定卡。这不批准任何写入。",
-                    provenance:provenance with { Consumed=true });
-                wait.CommitGrantState(consumedState);
-                committed=true;
-                wait.Answer.TrySetResult(new(Course.Accepted));
             }
             else if (wait.Web is { } net)
             {

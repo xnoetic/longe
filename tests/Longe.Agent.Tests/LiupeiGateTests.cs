@@ -1058,4 +1058,120 @@ public sealed class LiupeiGateTests
         localP.WaitForExit();
         Assert.Equal(localHead,remoteHead);
     }
+
+    [Fact]
+    public async Task Step3_OldV2SessionJournalWithCovenantAndOptions_ReopensCleanlyWithoutCorruption()
+    {
+        var root=Path.Combine(Path.GetTempPath(),"longe-v2-compat-"+Wire.Id());
+        var store=Path.Combine(root,"journal");
+        var sid=Wire.Id();
+        try
+        {
+            using (var log=new Journal(store,"signed@owner",TimeProvider.System))
+            {
+                var s=log.Create(sid,tutorial:false);
+                log.Append(s,new Note("agent","liupei",Code:"liupei"));
+                var task=Wire.Id();
+                var req=Wire.Id();
+                var opts=new LiupeiOptions(new LiupeiToggles(DualTieBreak:false),"seed-v2");
+                log.Append(s,new Note("accepted","请用旧版六辔核对规则",task,JobState.Accepted,req,"fp-v2",
+                    Model:"practice",Executor:"liupei",Method:LiupeiHarness.Stamp,MethodOptions:opts));
+                log.Append(s,new Note("running","",task,JobState.Running));
+                log.Append(s,new Note("liupei","快照 v1，下一着：等确认",task,
+                    Liupei:new LiupeiCaseRecord("snapshot",1,"drafted",
+                        Next:new LiupeiNext(LiupeiMove.Confirm,"等用户确认"),
+                        Reins:"立问",
+                        Budget:new LiupeiBudgetView(5,2,1,0,false,0),
+                        Relations:[new LiupeiRelationView("r1","f1","goal","hinders","旧主张","factMeasured","measure",false,"原文")],
+                        Explanations:[new LiupeiExplanationView("e1","解释一",true)],
+                        Quotes:[new LiupeiQuoteView("q1","docs/rules.md",1,1,false,"abc")])));
+                var card=new LiupeiCovenantView(1,"核对规则",["只读"],["结论"],["不改文件"],5,[]);
+                log.Append(s,new Note("covenant","请核对约定卡：核对规则",task,JobState.Waiting,
+                    Liupei:new LiupeiCaseRecord("covenant",2,"drafted",Card:card)));
+                log.Append(s,new Note("covenantAccepted","已接受约定卡。这不批准任何写入。",task,JobState.Running));
+                log.Append(s,new Note("coldRead","关系 r1 的冷读：成立",task,Executor:"liupei"));
+                log.Append(s,new Note("answer","可以开。",task,JobState.Completed,
+                    Liupei:new LiupeiCaseRecord("delivery",3,"locked",
+                        Delivery:new LiupeiCardView("已核实","可以开。","无",
+                            [new LiupeiBasisItem("measured","规则","docs/rules.md",1,1)],[],1))));
+            }
+
+            var app=new DeskBinding("signed@owner",store,1,"bundle",
+                ["sessions@1","agent@1","materials@1","documents@1","models@1"],"doc-v1",
+                (run,ct)=>{ct.ThrowIfCancellationRequested();run();return Task.CompletedTask;});
+            await using var desk=new AgentDesk(app,[new PracticeModel()]);
+
+            var listed=(JsonElement)desk.Invoke("list",JsonSerializer.SerializeToElement(new { },TestWire.Json),false);
+            var row=listed.GetProperty("sessions").EnumerateArray().Single(x=>x.GetProperty("session").GetString()==sid);
+            Assert.False(row.TryGetProperty("broken",out var b) && b.GetBoolean());
+            Assert.False(row.GetProperty("readOnly").GetBoolean());
+            Assert.Equal("liupei",row.GetProperty("agent").GetString());
+
+            var snap=(JsonElement)desk.Invoke("snapshot",JsonSerializer.SerializeToElement(new {session=sid,after=0},TestWire.Json),false);
+            Assert.False(snap.GetProperty("readOnly").GetBoolean());
+            Assert.Equal("liupei",snap.GetProperty("executor").GetString());
+            var kinds=snap.GetProperty("history").EnumerateArray().Select(e=>e.GetProperty("item").GetProperty("kind").GetString()!).ToArray();
+            Assert.Contains("liupei",kinds);
+            Assert.Contains("covenant",kinds);
+            Assert.Contains("covenantAccepted",kinds);
+            Assert.Contains("coldRead",kinds);
+            var accepted=snap.GetProperty("history").EnumerateArray().Single(e=>e.GetProperty("item").GetProperty("kind").GetString()=="accepted").GetProperty("item");
+            Assert.Equal("seed-v2",accepted.GetProperty("methodOptions").GetProperty("groupDSeed").GetString());
+            var answer=snap.GetProperty("history").EnumerateArray().Single(e=>e.GetProperty("item").GetProperty("kind").GetString()=="answer").GetProperty("item");
+            Assert.Equal("已核实",answer.GetProperty("liupei").GetProperty("delivery").GetProperty("badge").GetString());
+        }
+        finally
+        {
+            try { Directory.Delete(root,true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Step3_SevenTopicRefusedOnlyWithAttachedTable_PlainUnboundAndBoundWorkAnswerNormally()
+    {
+        // A. Unbound plain 六辔 conversation: answers normally without seven-topic refusal or stage_liupei_snapshot.
+        var unboundModel=new Script(Say("建议及时就医并遵医嘱。"));
+        await using (var t=new TestSession([new PracticeModel(),unboundModel]))
+        {
+            t.Id=Wire.Id();
+            t.Call("create",new {session=t.Id,agent="liupei"});
+            t.Route("helper",[]);
+            t.Send("我发烧三天了该吃什么药");
+            var end=await t.Wait();
+            Assert.Equal("completed",end.GetProperty("phase").GetString());
+            Assert.Single(unboundModel.Seen);
+            Assert.DoesNotContain("stage_liupei_snapshot",unboundModel.Seen[0].Tools);
+            var ans=t.Notes("answer").Last();
+            Assert.False(ans.TryGetProperty("code",out var c) && c.GetString()=="NON_ENTRY_DOMAIN");
+        }
+
+        // B. Bound project 六辔 Gate conversation: answers normally without seven-topic refusal or stage_liupei_snapshot.
+        var boundModel=new Script(Say("这是项目里的普通问答，没有动文件。"));
+        await using (var w=new Work(boundModel))
+        {
+            w.T.Send("我发烧三天了该吃什么药");
+            var end=await w.T.Wait();
+            Assert.Equal("completed",end.GetProperty("phase").GetString());
+            Assert.Single(boundModel.Seen);
+            Assert.DoesNotContain("stage_liupei_snapshot",boundModel.Seen[0].Tools);
+            var ans=w.T.Notes("answer").Last();
+            Assert.False(ans.TryGetProperty("code",out var c) && c.GetString()=="NON_ENTRY_DOMAIN");
+        }
+
+        // C. Attached liupei-harness table on desktop: seven topics STILL refused before any model call.
+        var tableModel=new Script(Say("不应调用模型"));
+        await using (var t=new TestSession([new PracticeModel(),tableModel]))
+        {
+            t.Id=Wire.Id();
+            t.Call("create",new {session=t.Id,agent="liupei"});
+            t.Route("helper",[]);
+            t.Send("我发烧三天了该吃什么药\n\n```liupei-harness\n{\"goal\":{\"id\":\"U\",\"name\":\"测试\"},\"budget\":2}\n```");
+            var end=await t.Wait();
+            Assert.Equal("completed",end.GetProperty("phase").GetString());
+            Assert.Empty(tableModel.Seen);
+            var ans=t.Notes("answer").Last();
+            Assert.Equal("NON_ENTRY_DOMAIN",ans.GetProperty("code").GetString());
+            Assert.Equal("nonEntry",ans.GetProperty("liupei").GetProperty("triage").GetString());
+        }
+    }
 }
