@@ -1086,3 +1086,7 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+#print axioms Formal.SurfaceCopy.needs_owner
+#print axioms Formal.SurfaceCopy.board_requires_choice
+#print axioms Formal.SurfaceCopy.invalid_rejected
+#print axioms Formal.SurfaceCopy.read_only

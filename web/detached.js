@@ -77,7 +77,7 @@ function currentHelpState() {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -581,6 +581,13 @@ export async function startDetachedWindow({
       // R-87. Applications open in the main window; a window on its own has no place to show one.
       if (operation === 'openReference')
         return reply({ value: { ok: false, code: 'DETACHED_WINDOW', message: '请回到主窗口点击这个指针。' } })
+      if (operation === 'surfaceCopy') {
+        const current=()=>view.objectKind==='session' && phase==='active' && data.text?.session===view.objectId
+        if (!current() || !copyGeneratedUi || !navigator.userActivation?.isActive) return reply({error:'DENIED'})
+        try { reply({value:await copyGeneratedUi(data.text,current)}) }
+        catch (error) { reply({error:error.code||'UNAVAILABLE'}) }
+        return
+      }
       if (operation === 'noteCapture') {
         if (view.objectKind !== 'session' || phase !== 'active' || !captureNote) return reply({ error: 'DENIED' })
         const sId = data.text?.session, seq = data.text?.answerSeq

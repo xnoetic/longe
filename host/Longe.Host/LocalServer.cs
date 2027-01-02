@@ -240,6 +240,8 @@ internal static class LocalServer
             ("/settings.css", "settings.css", "text/css; charset=utf-8"),
             ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/season.js", "season.js", "text/javascript; charset=utf-8"),
+            ("/kept-ui.js", "kept-ui.js", "text/javascript; charset=utf-8"),
+            ("/baici.generated.js", "baici.generated.js", "text/javascript; charset=utf-8"),
             ("/deskband.js", "deskband.js", "text/javascript; charset=utf-8"),
             ("/deskband.css", "deskband.css", "text/css; charset=utf-8"),
             ("/deskart.js", "deskart.js", "text/javascript; charset=utf-8"),
