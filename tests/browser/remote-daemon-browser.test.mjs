@@ -434,6 +434,10 @@ test('M18 (#429): Real Chrome zero-install remote workbench pairing, non-extract
   await localPage.reload()
   await localPage.locator('#openSettings').click()
   await localPage.locator('#settingsTab-apps').click()
+  const pairedNotice = localPage.getByText('设备「桥接设备」已配对（操作者，上限「逐次确认」）。')
+  await pairedNotice.waitFor()
+  await localPage.locator('[class*="ow"]').filter({ has: pairedNotice }).getByRole('button', { name: '知道了' }).last().click()
+  await pairedNotice.waitFor({ state: 'detached' })
   const popup = localPage.waitForEvent('popup')
   await localPage.getByRole('button', { name: '打开工作台' }).click()
   const bridgePage = await popup

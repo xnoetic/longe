@@ -479,7 +479,7 @@ export function createRemoteDaemonController({ api, modal, close, notice, report
           hint: n.message,
           wrap: true,
           control: [
-            btn('知道了', () => runAction(() => api(`daemon/notices/${encodeURIComponent(n.noticeId)}/dismiss`, {}))),
+            btn('知道了', () => runAction(() => api(`daemon/notices/${encodeURIComponent(n.id)}/dismiss`, {}))),
           ],
         }))
       }

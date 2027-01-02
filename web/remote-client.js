@@ -332,6 +332,7 @@ function showNotice(text) {
 
 function showGate(title, desc, { alertText = '', showPairForm = false, showActions = false } = {}) {
   $('gateView').hidden = false
+  showNotice('')
   $('workbenchView').hidden = true
   $('gateHeading').textContent = title
   $('gateDesc').textContent = desc

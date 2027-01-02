@@ -102,7 +102,30 @@ public sealed record RemoteDaemonNotice(
     string Role,
     string MaxMode,
     DateTimeOffset AtUtc,
-    string? Detail = null);
+    string? Detail = null)
+{
+    /// <summary>The sentence every surface shows: local settings, the command line and other connected devices.</summary>
+    public string Message
+    {
+        get
+        {
+            var permission = $"{(Role == "viewer" ? "查看者" : "操作者")}，上限「{MaxMode switch
+            {
+                "plan" => "只做计划", "ask" => "逐次确认", "acceptEdits" => "允许编辑", "full" => "完全访问", _ => MaxMode
+            }}」";
+            var text = Kind switch
+            {
+                "devicePaired" => $"设备「{DeviceName}」已配对（{permission}）",
+                "deviceConnected" => $"设备「{DeviceName}」已连接（{permission}）",
+                "deviceRevoked" => $"设备「{DeviceName}」已被吊销",
+                "devicePermissionWidened" or "deviceMaxModeWidened" => $"设备「{DeviceName}」的权限已放宽（现为{permission}）",
+                "compromisedReset" => "已完成失窃处理",
+                _ => $"设备「{DeviceName}」有新的变动"
+            };
+            return Detail is null ? text + "。" : $"{text}：{Detail.TrimEnd('。')}。";
+        }
+    }
+}
 
 public sealed record RemoteDaemonConfigPatch(
     string? HostName = null,
