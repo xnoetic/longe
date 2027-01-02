@@ -330,15 +330,15 @@ public sealed class GitHubAppAndActionsTests : IDisposable
             Assert.Equal(writesBeforeRec, mock.WriteCalls);
 
             // R-116: Host partition erase with crash-restart simulation + pre-sign-out draft count!
-            var pid = ApplicationCenter.ComputeGitHubPartitionId(restarted.ProfileId, WellKnownAccountProviders.GitHubIssuer, "unconfigured-official-longe-github-app", "17485381");
+            var pid = ApplicationCenter.ComputeGitHubPartitionId(restarted.ProfileId, WellKnownAccountProviders.GitHubIssuer, WellKnownAccountProviders.OfficialGitHubClientId, "17485381");
             var ghSlotDir = Path.Combine(home, "bundled-ai.longe.github-v1", "private", "partitions", pid, "drafts");
             Directory.CreateDirectory(ghSlotDir);
             File.WriteAllText(Path.Combine(ghSlotDir, "d1.json"), """{"body":"unsent"}""");
-            var draftsBefore = restarted.GetGitHubDraftCount(new AccountSignOutRequest(WellKnownAccountProviders.GitHubIssuer, "unconfigured-official-longe-github-app"));
+            var draftsBefore = restarted.GetGitHubDraftCount(new AccountSignOutRequest(WellKnownAccountProviders.GitHubIssuer, WellKnownAccountProviders.OfficialGitHubClientId));
             Assert.Equal(1, draftsBefore.DraftCount);
 
             // Simulate crash right after writing pending-erase marker -> IsGitHubPartitionErasing stays true!
-            await restarted.EraseGitHubPartitionAsync(WellKnownAccountProviders.GitHubIssuer, "unconfigured-official-longe-github-app", "17485381", simulateCrashBeforeDelete: true);
+            await restarted.EraseGitHubPartitionAsync(WellKnownAccountProviders.GitHubIssuer, WellKnownAccountProviders.OfficialGitHubClientId, "17485381", simulateCrashBeforeDelete: true);
             Assert.True(restarted.IsGitHubPartitionErasing(pid));
             // Completing sweep physically removes partition & clears marker!
             await restarted.SweepPendingGitHubPartitionErasuresAsync();
@@ -442,7 +442,7 @@ public sealed class GitHubAppAndActionsTests : IDisposable
             Assert.Equal(writes, mock.WriteCalls);
 
             // Sign-out takes tickets, write records and the cached partition with it.
-            var account = (Issuer: WellKnownAccountProviders.GitHubIssuer, ClientId: "unconfigured-official-longe-github-app");
+            var account = (Issuer: WellKnownAccountProviders.GitHubIssuer, ClientId: WellKnownAccountProviders.OfficialGitHubClientId);
             await center.SignOutAccountAsync(new AccountSignOutRequest(account.Issuer, account.ClientId));
             var left = center.GetGitHubPendingActions();
             Assert.Empty(left.Tickets);

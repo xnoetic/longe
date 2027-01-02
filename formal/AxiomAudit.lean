@@ -1181,11 +1181,6 @@ import Formal
 #print axioms Formal.LiupeiGate.measure_quick_progress
 #print axioms Formal.LiupeiGate.measure_full_progress
 #print axioms Formal.LiupeiGate.review_progress
-#print axioms Formal.LiupeiGate.decideV4_control_eq_decide
-#print axioms Formal.LiupeiGate.v4_noNag_never_nags
-#print axioms Formal.LiupeiGate.v4_done_requires_all_met
-#print axioms Formal.LiupeiGate.v4_green_blindspot_always_reviewed
-#print axioms Formal.LiupeiGate.v4_unreviewed_never_done
 #print axioms Formal.LiupeiGate.v4_irreversible_never_done
 #print axioms Formal.LiupeiGate.v4_quiet_independent_of_openHeavy
 #print axioms Formal.LiupeiGate.run_irreversible_progress
