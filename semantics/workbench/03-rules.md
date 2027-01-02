@@ -620,6 +620,8 @@ R-50 至 R-53 依据 [D-101](../decisions.md)。没有标「推出」的细节�
 
 在 `formal/Formal/LocalAgent.lean` 里证明：由本机 Agent 做的回合，去向、许可和点名都是同一位，外壳在、程序在（`local_turn_iff`）；这样的回合从不带写文件、技能、规则和计划（`local_turn_never_writes`）。参数是不是真的只给了只读的能力，不在模型里，靠测试和真程序核对（R-52）。
 
+本条适用于工作台会话；拾页笔记在受信界面主动触发、无项目目录且关闭工具的单篇纯文本素版排印按 [D-145](../decisions.md) 另行适用[拾页 R-25 / R-26](../shiye/03-rules.md) 例外，不受第 4 条外壳启停状态限制。
+
 ## R-51 内容交给谁，由用户点头（要形式化）
 
 每位本机 Agent 有写明的去向：Codex 是 OpenAI，Claude Code 是 Anthropic，pi 是用户在 pi 里选的那一家。把一段会话交给它，要用户在受信界面里点头，那里写明去向、会一起交过去的历史、它在哪个文件夹里做，以及 Longe 拦不住它读这个文件夹以外的文件。只有一种情形不再另问：没有历史、没有附件的新会话，由用户确认过来管案头的那一位来做（R-53），或用户在案头上点名找它。
@@ -631,6 +633,8 @@ R-50 至 R-53 依据 [D-101](../decisions.md)。没有标「推出」的细节�
 每一次由本机 Agent 做的回合，在它之前都有一次对同一位的点头，而且中间没有收回过。
 
 在 `formal/Formal/LocalAgent.lean` 里证明：每一次由它做的回合都有用户先点过头（`every_local_turn_was_approved`），没有点头就什么都不交出去（`without_a_nod_nothing_goes_out`），光在请求里写它的名字换不来（`naming_alone_hands_nothing`），收回以后不再点头就一直是收回的（`taken_back_stays_back`），点名只用一次（`a_nod_is_used_once`）。
+
+本条适用于工作台会话；拾页笔记在受信界面主动触发、无项目目录且关闭工具的单篇纯文本素版排印按 [D-145](../decisions.md) 另行适用[拾页 R-25 / R-26](../shiye/03-rules.md) 例外，不要求工作台会话级外发点头确认。
 
 ## R-52 怎样启动本机 Agent
 
