@@ -2,12 +2,12 @@
 
 [词表](01-glossary.md) · [场景](02-scenarios.md) · [界面](05-ui.md) · [验收](06-acceptance.md) · [待裁定](open-questions.md) · [进度](progress.md)
 
-依据 [D-144](../decisions.md)、[白瓷 GitHub 应用方案](../../docs/github-app.md)、[宿主规则](../host/03-rules.md) R-42、R-77 至 R-89、R-95 至 R-97、R-111 至 R-115，以及[日历规则](../calendar/03-rules.md) R-8、[工作台规则](../workbench/03-rules.md) R-5、R-77 制定。
+依据 [D-144](../decisions.md)、[白瓷 GitHub 应用方案](../../docs/github-app.md)、[宿主规则](../host/03-rules.md) R-42、R-77 至 R-89、R-95 至 R-97、R-112 至 R-116，以及[日历规则](../calendar/03-rules.md) R-8、[工作台规则](../workbench/03-rules.md) R-5、R-77 制定。
 
 ## R-1 随附预装身份、只读清单网络与零网络工作进程
 
 1. `ai.longe.github` 作为 Longe 第一方签名随附应用（配独立零网络工作进程 `Longe.GitHub.Worker` 与私有目录 `bundled-ai.longe.github-v1/private/`），遵守宿主 R-37 至 R-45：工作台首次就绪后安静自动安装一次，用户停用或卸载后绝不自动装回。
-2. 清单 `network` 仅声明 `https://api.github.com`（开发者模式允许回环假服务），只开放 `GET` 路径与带封闭 `queries` 的只读 `POST /graphql`，不含任何 `PATCH`、`PUT`、`DELETE` 或 `/user` 路径；所有写操作走宿主封闭 `githubAction` 通道（宿主 R-114）。
+2. 清单 `network` 仅声明 `https://api.github.com`（开发者模式允许回环假服务），只开放 `GET` 路径与带封闭 `queries` 的只读 `POST /graphql`，不含任何 `PATCH`、`PUT`、`DELETE` 或 `/user` 路径；所有写操作走宿主封闭 `githubAction` 通道（宿主 R-115）。
 3. `Longe.GitHub.Worker` 严守零外部联网权限（宿主 R-39、R-79），仅负责本机分区缓存读写与跨应用只读接口 `ai.longe.github.activity@1`、`ai.longe.github.pr@1` 缓存快照答复，绝不后台拉网。
 
 ## R-2 跨仓收件箱与专注审阅数据契约
@@ -32,7 +32,7 @@
 
 1. 收件箱与全部写操作严格绑定当前唯一激活 GitHub 账户，写提交区固定标示 `以 @login 身份发送`；切换激活账户不得把旧账户草稿发送给新账户，非当前激活账户写请求数为 `0`。
 2. 未发评论与评审草稿按 `(分区, repo, kind, number)` 本地保存，刷新、切帖与重开窗口均原样恢复。
-3. 所有写请求仅走宿主 `window.Longe.githubAction` 封闭动作表（不含合并 PR 与改文件），遵守宿主 R-114 的分级确认、串行 ≥ 1 秒节流与 `headSha` 绑定。
+3. 所有写请求仅走宿主 `window.Longe.githubAction` 封闭动作表（不含合并 PR 与改文件），遵守宿主 R-115 的分级确认、串行 ≥ 1 秒节流与 `headSha` 绑定。
 
 ## R-6 断网结果不明禁自动重发（D-144 Q1）
 
