@@ -212,6 +212,13 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   await setTheme(page,true)
   await shot(page,'surface-app-running-dark')
   await setTheme(page,false)
+  // D-151: a save that fails puts the saved style back and says so.
+  const refuseStyle=route=>route.request().method()==='POST'?route.fulfill({status:503,json:{code:'UNAVAILABLE'}}):route.fallback()
+  await page.route('**/api/preferences/ui-styles',refuseStyle)
+  await installedFrame.locator('#uiStyleSwitch [data-ui-style="baici"]').click()
+  await waitText(installedFrame.locator('#s'),'界面风格没有存上，已换回原来的风格。')
+  await installedFrame.locator('main#v .slab:not([data-style])').waitFor()
+  await page.unroute('**/api/preferences/ui-styles',refuseStyle)
   await installedFrame.locator('#uiStyleSwitch [data-ui-style="baici"]').click()
   await installedFrame.locator('html[data-style="baici"]').waitFor()
   await installedFrame.locator('main#v .slab[data-style="baici"]').waitFor()

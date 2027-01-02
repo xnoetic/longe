@@ -101,7 +101,7 @@ export function inspectorReader(snapshot) {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, uiStyles, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -792,6 +792,7 @@ export async function startDetachedWindow({
       }).catch(() => {})
       return
     }
+    if (event.data === 'appUiStyles') { uiStyles.read(); return }
     if (event.data === 'changed') verifyLiveGeneration()
   }
 
@@ -852,6 +853,17 @@ export async function startDetachedWindow({
     return
   }
 
+  // D-151. An application in its own window opens in the style the owner chose for it.
+  const stylePage = { appId: '', uiStyle: 'qingliu', get port() { return phase === 'active' ? port : null } }
+  if (view.objectKind === 'application') {
+    try {
+      const [state] = await Promise.all([api('state'), uiStyles.read()])
+      stylePage.appId = state.applications.find(a => a.key === view.appKey)?.id || ''
+    } catch { /* The window opens in the default style. */ }
+    if (phase !== 'openingApp') return
+    uiStyles.pages.add(stylePage)
+  }
+
   phase = 'active'
 
   if (view.objectKind === 'tools' || view.objectKind === 'review') {
@@ -910,6 +922,12 @@ export async function startDetachedWindow({
         if (view.objectKind !== 'session' || data.text !== 'recheck' || !userActed()) return reply({ error: 'DENIED' })
         try { reply({ value: brief(await storage.recheck(), false) }) }
         catch (error) { reply({ error: error.code || 'OFFLINE' }) }
+        return
+      }
+      if (operation === 'setUiStyle') {
+        if (!userActed()) return reply({ error: 'DENIED', detail: message('DENIED') })
+        try { reply({ value: await uiStyles.save(stylePage, data.text?.style) }) }
+        catch (error) { reply({ error: error.code || 'UNAVAILABLE', detail: message(error.code || 'UNAVAILABLE') }) }
         return
       }
       // R-87. Applications open in the main window; a window on its own has no place to show one.
@@ -1153,6 +1171,7 @@ export async function startDetachedWindow({
       if (storage.current) port.postMessage({ storage: brief(storage.current, false) })
       port.postMessage({ selection: { action: 'open', session: view.objectId } })
     }
+    uiStyles.sync()
   }
   window.addEventListener('message', bindHandler)
   let frameLoads = 0
@@ -1165,7 +1184,8 @@ export async function startDetachedWindow({
       port = null
     }
   })
-  frame.srcdoc = applicationDocument(payload.html, nonce, false, false, view.objectKind === 'session')
+  stylePage.uiStyle = uiStyles.of(stylePage.appId)
+  frame.srcdoc = applicationDocument(payload.html, nonce, false, false, view.objectKind === 'session', '', false, stylePage.uiStyle)
   pane.append(conflictBanner, frame)
   el('surface').replaceChildren(pane)
 }

@@ -118,7 +118,15 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
 
   const watch = (p, label) => {
     p.on('pageerror', e => pageErrors.push(`${label} pageerror: ${e.message}`))
-    p.on('console', m => { if (m.type() === 'error') consoleErrors.push(`${label} console.error: ${m.text()}`) })
+    p.on('console', m => {
+      if (m.type() !== 'error') return
+      const { pathname } = new URL(m.location().url || origin)
+      // R-103. The second window may not replace a draft the first one holds: the Host answers 409 and Chrome logs it.
+      if (label === 'second' && pathname === '/api/draft' && m.text().includes('409')) return
+      // D-151. The refused style save below is made by this test.
+      if (pathname === '/api/preferences/ui-styles' && m.text().includes('503')) return
+      consoleErrors.push(`${label} console.error: ${m.text()}`)
+    })
   }
 
   const enterLedger = async p => {
@@ -371,12 +379,65 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   if (await calTile.count()) {
     await calTile.click()
     const calFrame = appFrame(page)
-    await calFrame.locator('#uiStyleSwitch').waitFor({ timeout: 20000 })
+    // The ledger has a style switch too. Only the calendar has these tabs.
+    await calFrame.locator('#viewTabs').waitFor({ timeout: 20000 })
     assert.equal(await calFrame.locator('html').getAttribute('data-style'), 'qingliu', 'Calendar must stay on Qingliu independently')
     frame = await enterLedger(page)
   }
-  await frame.locator('#uiStyleSwitch [data-ui-style="qingliu"]').click()
-  await frame.locator('html[data-style="qingliu"]').waitFor()
+
+  // D-151: a window of its own opens in the saved style, and a choice in either window reaches the other.
+  const pick = (f, style) => f.locator(`#uiStyleSwitch [data-ui-style="${style}"]`).click()
+  const shows = (f, style) => f.locator(`html[data-style="${style}"]`).waitFor()
+  const [own] = await Promise.all([context.waitForEvent('page'), (async () => {
+    await page.locator('#opened .place.selected .placeName').click({ button: 'right' })
+    await page.locator('.uiPopup [role=menuitem]').filter({ hasText: '在新窗口打开' }).click()
+  })()])
+  watch(own, 'own')
+  const ownFrame = own.frameLocator('#detached-pane iframe')
+  await ownFrame.locator('#saved[data-state="saved"]').waitFor({ timeout: 30000 })
+  assert.equal(await ownFrame.locator('html').getAttribute('data-style'), 'baici', 'A detached ledger must open in the saved style')
+  await pick(ownFrame, 'qingliu')
+  await shows(ownFrame, 'qingliu')
+  frame = await enterLedger(page)
+  await shows(frame, 'qingliu')
+  await pick(frame, 'baici')
+  await shows(ownFrame, 'baici')
+
+  // D-151: a save that fails puts the saved style back in the window where it was chosen, and says so.
+  const styles = url => url.pathname === '/api/preferences/ui-styles'
+  for (const [p, f] of [[own, ownFrame], [page, frame]]) {
+    const refuse = route => route.request().method() === 'POST' ? route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }) : route.fallback()
+    await p.route(styles, refuse)
+    await p.bringToFront()
+    await pick(f, 'qingliu')
+    await f.locator('#toast.is-show').filter({ hasText: '界面风格没有存上' }).waitFor()
+    await shows(f, 'baici')
+    assert.equal(await f.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'), 'true')
+    await p.unroute(styles, refuse)
+  }
+
+  // D-151: quick choices settle on the last one; the answer to an earlier save never brings its style back.
+  let letGo
+  const gate = new Promise(go => { letGo = go })
+  const slow = async route => { if (route.request().method() === 'POST') await gate; await route.fallback() }
+  await page.route(styles, slow)
+  await pick(frame, 'qingliu')
+  await pick(frame, 'baici')
+  await pick(frame, 'qingliu')
+  await frame.locator('html').evaluate(html => {
+    window.styleChanges = []
+    new MutationObserver(() => window.styleChanges.push(html.dataset.style)).observe(html, { attributeFilter: ['data-style'] })
+  })
+  letGo()
+  await shows(ownFrame, 'qingliu')
+  await page.waitForTimeout(300)
+  assert.ok(!(await frame.locator('html').evaluate(() => window.styleChanges)).includes('baici'), 'An older answer must not repaint the ledger')
+  await shows(frame, 'qingliu')
+  await shows(ownFrame, 'qingliu')
+  await page.unroute(styles, slow)
+  await own.close()
+  await page.bringToFront()
+  frame = await enterLedger(page)
 
   // R-5: a used ledger is only replaced after a second click, and can go back to an empty one.
   await frame.locator('#sampleBtn', { hasText: '重置与恢复' }).click()

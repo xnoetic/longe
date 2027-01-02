@@ -1308,7 +1308,10 @@ function applyUiStyle(next, persist = false) {
   placeStyleSwitch()
   placeTabs(true)
   if (persist && !window.Longe.checking && typeof window.Longe.setUiStyle === 'function') {
-    void window.Longe.setUiStyle(style).catch(err => setStatus(explainError(err), 'error'))
+    // D-151. Longe puts the page back to the saved style; this only says why.
+    void window.Longe.setUiStyle(style).then(() => {
+      if ($('statusLine').textContent.startsWith('界面风格没有存上')) setStatus('')
+    }, err => setStatus('界面风格没有存上：' + explainError(err), 'error'))
   }
 }
 

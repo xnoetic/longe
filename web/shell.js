@@ -486,11 +486,22 @@ let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:tru
 // R-63. Paint immediately, but only a Host acknowledgement can replace this fallback.
 let confirmedPreferences = preferences
 // D-151. Per-app UI style overrides ("qingliu" default, optional "baici"), synced via Host profile.
-let appUiStyles = {}
-const uiStyleFor = appId => (appId && appUiStyles[appId] === 'baici' ? 'baici' : 'qingliu')
+let appUiStyles = {}, appUiStylesRevision = -1, uiStyleWrites = Promise.resolve()
+const uiStyleWriting = new Map()
+// A detached window holds its one page outside the page list.
+const detachedStylePages = new Set()
+const uiStyleFor = appId => (appId && Object.hasOwn(appUiStyles, appId) && appUiStyles[appId] === 'baici' ? 'baici' : 'qingliu')
+function acceptAppUiStyles(view) {
+  // Answers can arrive out of order. An older one must not bring an older choice back.
+  if (!view?.styles || typeof view.styles !== 'object' || !(view.revision >= appUiStylesRevision)) return
+  appUiStyles = { ...view.styles }
+  appUiStylesRevision = view.revision
+  syncAppUiStyles()
+}
 function syncAppUiStyles() {
-  for (const page of pages.values()) {
-    if (!page.port || page.expired || !page.appId) continue
+  for (const page of [...pages, ...detachedStylePages]) {
+    // While a choice is being saved the page already shows it; the last answer settles it.
+    if (!page.port || page.expired || !page.appId || uiStyleWriting.has(page.appId)) continue
     const next = uiStyleFor(page.appId)
     if (page.uiStyle === next) continue
     page.uiStyle = next
@@ -498,11 +509,30 @@ function syncAppUiStyles() {
   }
 }
 async function readAppUiStyles() {
+  try { acceptAppUiStyles(await api('preferences/ui-styles')) }
+  catch { /* Keep the last known per-app UI styles when read fails. */ }
+}
+// The page paints its choice first. Saves run in order, and one that fails puts the page back to what the Host holds.
+async function saveAppUiStyle(page, style) {
+  const appId = page.appId
+  if (typeof appId !== 'string' || !appId || (style !== 'qingliu' && style !== 'baici')) {
+    page.port?.postMessage({ preferences: { uiStyle: page.uiStyle } })
+    throw Object.assign(new Error('BAD_INPUT'), { code: 'BAD_INPUT' })
+  }
+  page.uiStyle = style
+  uiStyleWriting.set(appId, (uiStyleWriting.get(appId) || 0) + 1)
+  const write = uiStyleWrites.then(() => api('preferences/ui-styles', { appId, style }))
+  uiStyleWrites = write.catch(() => {})
   try {
-    const view = await api('preferences/ui-styles')
-    appUiStyles = view?.styles && typeof view.styles === 'object' ? { ...view.styles } : {}
+    acceptAppUiStyles(await write)
+    changes.postMessage('appUiStyles')
+    return { style: uiStyleFor(appId) }
+  } finally {
+    const left = uiStyleWriting.get(appId) - 1
+    if (left) uiStyleWriting.set(appId, left)
+    else uiStyleWriting.delete(appId)
     syncAppUiStyles()
-  } catch { /* Keep the last known per-app UI styles when read fails. */ }
+  }
 }
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
 // Neither do the marks of reminders the owner turned down (R-50), host window geometry (R-63),
@@ -3919,18 +3949,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       }
       if (operation==='setUiStyle') {
         if (target.expired || (target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
-        const style = data.text?.style
-        if (style !== 'qingliu' && style !== 'baici') return reply({error:'BAD_INPUT'})
-        if (typeof app.id !== 'string' || !app.id) return reply({error:'BAD_INPUT'})
-        try {
-          const saved = await api('preferences/ui-styles', { appId: app.id, style })
-          appUiStyles = saved?.styles && typeof saved.styles === 'object' ? { ...saved.styles } : {}
-          syncAppUiStyles()
-          changes.postMessage('appUiStyles')
-          reply({ value: { style: uiStyleFor(app.id) } })
-        } catch (e) {
-          reply({ error: e.code || 'UNAVAILABLE' })
-        }
+        try { reply({ value: await saveAppUiStyle(target, data.text?.style) }) }
+        catch (error) { reply({ error: error.code || 'UNAVAILABLE', detail: message(error.code || 'UNAVAILABLE') }) }
         return
       }
       if (operation==='surfaceCopy') {
@@ -4236,6 +4256,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     else {
       if (payload.wired) target.wiring = wiring.attend(target.lease,request => target.port.postMessage({request}))
       syncChrome()
+      // The style may have changed between writing the document and this first message.
+      syncAppUiStyles()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences:sandboxPreferences()})
       if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
       if (app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key))
@@ -5444,6 +5466,7 @@ async function start() {
       present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       copyGeneratedUi:surfaceCopies.copy,
+      uiStyles:{ read:readAppUiStyles, of:uiStyleFor, save:saveAppUiStyle, sync:syncAppUiStyles, pages:detachedStylePages },
       onUnauthorized: fn => { onUnauthorized = fn },
       getDark: () => dark,
       syncTheme(mode) {

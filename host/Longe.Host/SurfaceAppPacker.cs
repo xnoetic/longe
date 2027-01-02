@@ -150,6 +150,7 @@ tree.append(style,panel);
 const styleBox=document.getElementById('uiStyleSwitch');
 const styleBtns=[...styleBox.querySelectorAll('[data-ui-style]')];
 const styleOrder=['qingliu','baici'];
+const styleLost='界面风格没有存上，已换回原来的风格。';
 let curStyle='qingliu';
 const applyStyle=s=>{
   const next=s==='baici'?'baici':'qingliu';
@@ -163,7 +164,7 @@ const pickStyle=async s=>{
   const next=s==='baici'?'baici':'qingliu';
   applyStyle(next);
   if(typeof L.setUiStyle==='function'&&!L.checking){
-    try{await L.setUiStyle(next)}catch{}
+    try{await L.setUiStyle(next);if(say.textContent===styleLost)tell('')}catch{tell(styleLost,true)}
   }
 };
 applyStyle(L.uiStyle||document.documentElement.dataset.style);

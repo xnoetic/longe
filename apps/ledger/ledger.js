@@ -1211,7 +1211,8 @@ function useUiStyle(style, persist = false) {
   allTrays.forEach(tr => { if (tr !== box) updatePlate(tr, true) })
   vessel.setStyle(next)
   if (persist && typeof Longe !== 'undefined' && !Longe.checking && typeof Longe.setUiStyle === 'function') {
-    void Longe.setUiStyle(next).catch(() => {})
+    // D-151. Longe puts the page back to the saved style; this only says why.
+    void Longe.setUiStyle(next).catch(err => showToast('界面风格没有存上', reasonText(err)))
   }
 }
 
