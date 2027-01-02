@@ -194,14 +194,16 @@
   <div class="clbHead">
     <div class="clbTitleGroup">
       <h2 id="collabDialogTitle">协作编排</h2>
+      <span id="collabHeaderPill" class="clbStatePill" hidden></span>
     </div>
     <div class="clbHeadActions">
-      <button id="closeCollabDialog" type="button" aria-label="关闭协作编排" title="关闭"><i data-icon="close"></i></button>
+      <button id="refreshCollabDialog" type="button" class="clbIconBtn" aria-label="刷新协作状态" title="刷新"><i data-icon="refresh"></i></button>
+      <button id="closeCollabDialog" type="button" class="clbIconBtn" aria-label="关闭协作编排" title="关闭"><i data-icon="close"></i></button>
     </div>
   </div>
   <nav role="tablist" class="clbTabs row" aria-label="协作视图">
-    <button role="tab" type="button" id="collabTab-lead" aria-selected="true">Lead 协调者</button>
-    <button role="tab" type="button" id="collabTab-legion" aria-selected="false" tabindex="-1">Legion 常备小队</button>
+    <button role="tab" type="button" id="collabTab-lead" aria-selected="true"><span>Lead 协调者</span><span id="collabTabCountLead" class="clbTabCount" hidden></span></button>
+    <button role="tab" type="button" id="collabTab-legion" aria-selected="false" tabindex="-1"><span>Legion 常备小队</span><span id="collabTabCountLegion" class="clbTabCount" hidden></span></button>
   </nav>
   <div id="collabDialogBody" class="clbBody"></div>
 </dialog>

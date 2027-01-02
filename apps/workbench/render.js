@@ -29,6 +29,7 @@ const glyphs={
   sparkle:'M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z',
   tag:'M12 3H5a2 2 0 0 0-2 2v7l8.5 8.5a2 2 0 0 0 2.8 0l6.2-6.2a2 2 0 0 0 0-2.8zM7.5 7.5h.1',
   pin:'M7 3h10m-2 0v8l4 4H5l4-4V3m3 12v6',
+  refresh:'M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6',
   check:'m4 12 5 5L20 6',wrap:'M3 6h18M3 12h14a3 3 0 0 1 0 6h-6m2-3-3 3 3 3M3 18h3'
 }
 // T-106. Drawn after the marks of Codex, Claude Code and pi, only to tell which one it is.

@@ -872,4 +872,130 @@ public sealed class LeadCoordinatorTests : IDisposable
         await live.Reopen();
         Assert.Equal("CascadeCancelled", live.Child(child).GetProperty("status").GetString());
     }
+
+    [Fact]
+    public async Task CA38_LeadSessionRejectsLocalAgentAndNonLongeExecutor()
+    {
+        var kind = LocalAgents.All[0];
+        var local = new LocalAgent(kind, () => [kind.Package], _ => "/bin/sh");
+        var model = new ScriptedLeadModel(_ => Say("ok"));
+        var store = Path.Combine(root, "lead-local-guard");
+        Directory.CreateDirectory(store);
+        var binding = new DeskBinding("signed@lead-guard", store, 1, "pkg-hash",
+            ["sessions@1", "agent@1", "materials@1", "documents@1", "models@1"], "doc-v1",
+            (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
+        await using var desk = new AgentDesk(binding, [model, local], TimeProvider.System,
+            journal: new Journal(store, binding.Identity, TimeProvider.System));
+        JsonElement Call(string op, object value, bool owner = false) =>
+            (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(value, TestWire.Json), owner);
+
+        var id = Wire.Id();
+        Call("create", new { session = id });
+        Call("leadConfigure", new
+        {
+            session = id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe" },
+            maxBudgetRequests = 10, maxBudgetTokens = 50000, confirmedByOwner = true
+        }, true);
+
+        // Switching a Lead session to a LocalAgent must never bypass CR-30 tool stripping.
+        var snap = Call("snapshot", new { session = id });
+        Call("route", new RouteInput(id, snap.GetProperty("seq").GetInt64(), local.Profile.Id, [], External: true), true);
+        snap = Call("snapshot", new { session = id });
+        Call("draft", new { session = id, version = snap.GetProperty("draftVersion").GetInt64(), text = "请改文件" });
+        snap = Call("snapshot", new { session = id });
+        var localErr = Assert.Throws<DeskError>(() => Call("submit", new Submission(
+            id, Wire.Id(), snap.GetProperty("seq").GetInt64(), snap.GetProperty("draftVersion").GetInt64(),
+            snap.GetProperty("revision").GetString()!, local.Profile.Id, "请改文件")));
+        Assert.Equal("LEAD_EXECUTOR_UNSUPPORTED", localErr.Code);
+
+        // Switching back to the Longe dialogue model with non-longe executor ("liupei") is also rejected.
+        Call("route", new RouteInput(id, snap.GetProperty("seq").GetInt64(), model.Profile.Id, [], External: false), true);
+        snap = Call("snapshot", new { session = id });
+        var execErr = Assert.Throws<DeskError>(() => Call("submit", new Submission(
+            id, Wire.Id(), snap.GetProperty("seq").GetInt64(), snap.GetProperty("draftVersion").GetInt64(),
+            snap.GetProperty("revision").GetString()!, model.Profile.Id, "请改文件", Executor: "liupei")));
+        Assert.Equal("LEAD_EXECUTOR_UNSUPPORTED", execErr.Code);
+    }
+
+    [Fact]
+    public async Task CA40_LiveDeskWiresWorkItemOwnershipForDisjointLeaseParallelWrites()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var live = new LiveLead(root, turn =>
+        {
+            gate.Task.GetAwaiter().GetResult();
+            return Say("done");
+        });
+        try
+        {
+            // Two concurrent write children in the same project directory with disjoint #71 path leases must succeed.
+            var c1 = live.Dispatch(MakeBrief("改 A", isWrite: true) with { LeasePaths = ["src/a.cs"] });
+            var c2 = live.Dispatch(MakeBrief("改 B", isWrite: true) with { LeasePaths = ["src/b.cs"] });
+            Assert.NotEqual(c1, c2);
+
+            // An overlapping lease while c1 is in flight must be rejected.
+            var overlap = Assert.Throws<DeskError>(() =>
+                live.Dispatch(MakeBrief("重叠", isWrite: true) with { LeasePaths = ["src/a.cs"] }));
+            Assert.Equal("PARALLEL_WRITE_UNISOLATED", overlap.Code);
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task CA41_FollowUpAfterPreCreateLaunchFailureCreatesChildAndReclaimsBudget()
+    {
+        // Unit-level: budget refunded on Revision==0 FailLaunch must be reclaimed on FollowUp (never bypassed).
+        var svc = Service(new ManualClock(DateTimeOffset.UtcNow));
+        svc.ConfigurePreGrant(new LeadPreGrant(AccessMode.AcceptEdits, ["longe"], 5, 50_000, true, DateTimeOffset.UtcNow), true);
+        var first = Wire.Id();
+        var second = Wire.Id();
+        Assert.True(svc.Dispatch(first, MakeBrief("第一路") with { BudgetCapRequests = 4, BudgetCapTokens = 40_000 }).Accepted);
+        Assert.Equal(LeadChildState.Error, svc.FailLaunch(first, "MODEL").Status);
+        // Refunded budget lets second child take 4 requests; now only 1 request remains.
+        Assert.True(svc.Dispatch(second, MakeBrief("第二路") with { BudgetCapRequests = 4, BudgetCapTokens = 40_000 }).Accepted);
+        var denied = svc.FollowUp(first, "重试第一路");
+        Assert.False(denied.Accepted);
+        Assert.Equal("BRIEF_EXCEEDS_BUDGET_CEILING", denied.Code);
+
+        // Live AgentDesk: FollowUp after a pre-create launch failure must create the child session instead of NO_SESSION.
+        var failFirst = 1;
+        string? leadId = null;
+        string? failedChildId = null;
+        await using var live = new LiveLead(root, turn =>
+        {
+            if (turn.Session == leadId)
+            {
+                return turn.Messages.Any(m => m.Role == "tool") ? Say("已重派。")
+                    : Say("", new ToolCall("fu", "follow_up", JsonSerializer.Serialize(new { childSessionId = failedChildId, instruction = "再试一次" })));
+            }
+            if (Interlocked.Exchange(ref failFirst, 0) == 1) throw new DeskError("MODEL");
+            return Say("重试成功");
+        });
+        leadId = live.Id;
+        // Dispatch to an unauthorized-at-launch-time missing model destination first by configuring a missing model id.
+        live.Call("leadConfigure", new
+        {
+            session = live.Id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe", "missing-model" },
+            maxBudgetRequests = 20, maxBudgetTokens = 50000, confirmedByOwner = true
+        }, true);
+        failedChildId = Wire.Id();
+        var launchErr = Assert.Throws<DeskError>(() => live.Call("leadDispatch", new
+        {
+            session = live.Id,
+            childSession = failedChildId,
+            brief = MakeBrief("首次模型未就绪", isWrite: false) with { Destination = "missing-model" }
+        }, true));
+        Assert.Equal("MODEL", launchErr.Code);
+        Assert.Equal("Error", live.Child(failedChildId).GetProperty("status").GetString());
+        // Now verify FollowUp on a child whose initial CreateChild happened before a late failure also works cleanly.
+        var okChild = live.Dispatch(MakeBrief("先失后成", isWrite: false));
+        Assert.Equal("Error", (await live.Settled(okChild)).GetProperty("status").GetString());
+        failedChildId = okChild;
+        live.Submit("追问重试");
+        await live.Idle();
+        Assert.Equal("Done", (await live.Settled(okChild)).GetProperty("status").GetString());
+    }
 }

@@ -61,6 +61,7 @@ const errors={
   NO_CHANGE:'改后标题与正文与原文完全一致，无需写入。',
   RECEIPT_SPENT:'本次写入回执已使用，不能重复落盘。',
   NOT_FOUND:'未找到对应的条目或差异卡。',
+  LEAD_EXECUTOR_UNSUPPORTED:'协调模式只能使用 Longe 对话模型，不能直接使用本机 Agent 或其他执行者。请切换模型后再发送。',
   LEGION_RUN_TARGET_CONFLICT:'此行动已有其他工作树或目标不明的验收回执。请换一个行动标识。',
   CONFLICT:'目标状态冲突，请刷新后重试。'
 }
@@ -528,7 +529,7 @@ function chooseAccess({call,explain,register,session,anchor,snapshot}){
   })
 }
 
-async function show({view,session,task,material,call,snapshot,pageName,onDetach,register}) {
+async function show({view,session,task,material,call,snapshot,service,pageName,onDetach,register}) {
   const dialog=node('dialog',null,'ownerSheet')
   dialog.setAttribute('aria-labelledby','authorityHeading')
   const heading=node('h2','正在核对…')
@@ -1547,51 +1548,83 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       })
     ])
   }
-  function presetField(label,initialValue='',placeholder='',type='text'){
-    const f=field(label,placeholder,type)
-    f.item.value=initialValue
-    return f
+  function presetField(label,initialValue='',placeholder='',type='text',opts={}){
+    const box=node('label',label,'ownerField')
+    const item=entry(label,{placeholder,type:type==='textarea'?'text':type,rows:type==='textarea'?(opts.rows||4):0,mono:!!opts.mono})
+    item.value=initialValue
+    box.append(item)
+    return {box,item}
+  }
+  const executorLabel=id=>{
+    if(id==='longe')return 'Longe 默认模型 (longe)'
+    if(id?.startsWith('agent:')){
+      const raw=id.slice(6)
+      const cap=raw.charAt(0).toUpperCase()+raw.slice(1)
+      return `${cap} (${id})`
+    }
+    return id||''
   }
   async function leadConfig(){
     resetViewClass()
-    let selectedMode='plan'
+    const current=service?await service('leadState',{session}).catch(()=>null):null
+    const saved=current?.preGrant||null
+    let selectedMode=saved?.maxChildAccessMode||'plan'
     const modeField=node('div',null,'ownerField')
     modeField.append(node('span','子线程最高权限上限'))
-    const modeGroup=node('div',null,'ownerRow')
+    const modeGroup=node('div',null,'ownerChoices ownerChoicesGrid')
     modeGroup.setAttribute('role','radiogroup')
     modeGroup.setAttribute('aria-label','子线程最高权限上限')
-    const modeButtons=[]
+    const fullWarn=node('p','「完全访问」允许子线程直接执行常规修改与命令，请确认所派任务与预算范围可控。','ownerWarning')
+    const syncFullWarn=()=>{ fullWarn.hidden=selectedMode!=='full' }
     for(const opt of accessOptions){
-      const b=document.createElement('button')
-      b.type='button'
-      b.className='ownerChoice'
-      b.textContent=opt.label
-      b.setAttribute('role','radio')
-      const sync=()=>{
-        const active=selectedMode===opt.id
-        b.setAttribute('aria-checked',active?'true':'false')
-        b.classList.toggle('active',active)
-      }
-      b.onclick=()=>{ selectedMode=opt.id;for(const fn of modeButtons)fn() }
-      modeButtons.push(sync)
-      sync()
-      modeGroup.append(b)
+      const label=node('label')
+      const radio=node('input')
+      radio.type='radio'
+      radio.name='leadMaxAccessMode'
+      radio.value=opt.id
+      radio.checked=selectedMode===opt.id
+      radio.setAttribute('aria-label',opt.label)
+      radio.onchange=()=>{ if(radio.checked){ selectedMode=opt.id; syncFullWarn() } }
+      const text=node('span',null,'ownerChoiceBody')
+      text.append(node('strong',opt.label),node('small',opt.description))
+      label.append(radio,text)
+      modeGroup.append(label)
     }
+    syncFullWarn()
     modeField.append(modeGroup)
-    const destBox=presetField('允许派发的模型 / 本机执行者（逗号分隔）','longe','例如 longe, agent:codex')
-    const reqBox=presetField('总请求预算上限','20','20')
-    const tokBox=presetField('总 Token 预算上限','200000','200000')
-    const confirm=toggle('允许子线程在以上权限和预算内使用所列目的地',false)
+
+    const knownDests=Array.from(new Set([...(current?.availableDestinations||['longe'])]))
+    const savedDests=saved?.allowedDestinations?.length?saved.allowedDestinations:['longe']
+    const destField=node('div',null,'ownerField')
+    destField.append(node('span','允许派发的目的地'))
+    const destList=node('div',null,'ownerDestList')
+    const destToggles=knownDests.map(dest=>{
+      const t=toggle(executorLabel(dest),savedDests.includes(dest))
+      destList.append(t.box)
+      return {dest,item:t.item}
+    })
+    destField.append(destList)
+    const extraSaved=savedDests.filter(d=>!knownDests.includes(d))
+    const extraDestBox=presetField('其他自定义目的地（选填，逗号分隔）',extraSaved.join(', '),'例如 agent:codex, agent:claude','text',{mono:true})
+
+    const budgetRow=node('div',null,'ownerGrid2')
+    const reqBox=presetField('总请求预算上限',String(saved?.maxBudgetRequests??20),'20')
+    const tokBox=presetField('总 Token 预算上限',String(saved?.maxBudgetTokens??200000),'200000')
+    budgetRow.append(reqBox.box,tokBox.box)
+
+    const confirm=toggle('确认保存：本会话只负责协调子线程，不再直接改文件或运行命令',false)
     page('配置 Lead 协调者预授权限',[
-      node('p','子线程可以请求更低权限。超过上限或发往其他目的地的请求会被拒绝。','ownerNote'),
-      modeField,destBox.box,reqBox.box,tokBox.box,confirm.box
+      node('p','子线程可在以下权限上限和总预算内独立工作；越权或发往未勾选目的地的派发会被宿主拒绝。','ownerNote'),
+      modeField,fullWarn,destField,extraDestBox.box,budgetRow,confirm.box
     ],[
       back(),
       commit('保存预授上限','leadConfigure',()=>{
-        const dests=destBox.item.value.split(',').map(x=>x.trim()).filter(Boolean)
+        const picked=destToggles.filter(t=>t.item.checked).map(t=>t.dest)
+        const extra=extraDestBox.item.value.split(',').map(x=>x.trim()).filter(Boolean)
+        const dests=Array.from(new Set([...picked,...extra]))
         if(!confirm.item.checked||!dests.length)throw {code:'DENIED'}
-        const requests=Number(reqBox.item.value)
-        const tokens=Number(tokBox.item.value)
+        const requests=Number(reqBox.item.value.trim())
+        const tokens=Number(tokBox.item.value.trim())
         if(!Number.isSafeInteger(requests)||requests<1||requests>2147483647||
            !Number.isSafeInteger(tokens)||tokens<1)throw {code:'BAD_INPUT'}
         return {
@@ -1608,27 +1641,55 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
   async function leadStop(){
     resetViewClass()
     page('停止全部子线程',[
-      node('p','将停止所有进行中的子线程，并撤回等待你批准的请求。已完成的子线程不受影响。重新保存预授上限后可以再次派发。','ownerWarning')
+      node('p','将立即停止所有进行中的子线程，并撤回等待你批准的请求；已完成并有回执的子线程会保留结果。如需再次派发，重新保存预授上限即可。','ownerWarning')
     ],[
       back(),
-      commit('全部停止','leadStop',()=>({session,trigger:'lead_stop',reason:'USER_STOP'}))
+      commit('停止全部子线程','leadStop',()=>({session,trigger:'lead_stop',reason:'USER_STOP'}),'caution')
     ])
   }
   async function legionConfig(){
     resetViewClass()
     const scan=await call('legionScan',{session})
     const p=scan.preview
-    const squadBox=presetField('小队标识','default','default')
-    const cmdBox=presetField('指挥官（cmd，复用 Lead）',p.suggestedRoster.cmdExecutor,'longe')
-    const engBox=presetField('工兵（eng）',p.suggestedRoster.engExecutor,'longe')
-    const revBox=presetField('审查官（rev，默认异构）',p.suggestedRoster.revExecutor,'agent:codex')
-    const scoBox=presetField('斥候（sco，只读）',p.suggestedRoster.scoExecutor,'longe')
-    const verifyBox=presetField('冻结客观验收命令（每行一条）',(p.detectedVerifyCommands||[]).join('\n'),'bash build/verify.sh','textarea')
-    const confirm=toggle('确认以上小队编制与常备军令（运行验收命令时拦截远端 git push）',false)
-    page('Legion 常备小队扫描预览与确认',[
+    const saved=scan.currentConfig||null
+    const initialRoster=saved?.roster||p.suggestedRoster
+    const initialCmds=saved?.orders?.frozenVerifyCommands?.length?saved.orders.frozenVerifyCommands:(p.detectedVerifyCommands||[])
+    const pool=Array.from(new Set([
+      ...(scan.availableExecutors||['longe']),
+      initialRoster.cmdExecutor,initialRoster.engExecutor,initialRoster.revExecutor,initialRoster.scoExecutor
+    ].filter(Boolean)))
+    const options=pool.map(v=>({value:v,label:executorLabel(v)}))
+
+    const squadBox=presetField('小队标识',saved?.squadId||'default','default','text',{mono:true})
+    const roleGrid=node('div',null,'ownerGrid2')
+    const roleHint=node('p','','ownerFieldHint')
+    const makeRolePicker=(title,val,onchange)=>{
+      const wrap=node('label',title,'ownerField')
+      const sel=picker(title,options,{value:val,onchange})
+      wrap.append(sel)
+      return {wrap,sel}
+    }
+    const syncRevHint=()=>{
+      const hetero=engPick.sel.value.toLowerCase()!==revPick.sel.value.toLowerCase()
+      roleHint.textContent=hetero
+        ?'审查官与工兵使用不同执行者（异构评审），只读差异与验收标准。'
+        :pool.length<2
+          ?'当前仅检测到 1 个可用执行者；启用其他本机 Agent 后可为审查官分配异构执行者。'
+          :'当前审查官与工兵相同（同构评审）；建议为审查官选择不同的执行者。'
+    }
+    const cmdPick=makeRolePicker('指挥官（cmd · 拆解协调）',initialRoster.cmdExecutor,null)
+    const engPick=makeRolePicker('工兵（eng · 隔离修改）',initialRoster.engExecutor,syncRevHint)
+    const revPick=makeRolePicker('审查官（rev · 零历史评审）',initialRoster.revExecutor,syncRevHint)
+    const scoPick=makeRolePicker('斥候（sco · 只读调研）',initialRoster.scoExecutor,null)
+    syncRevHint()
+    roleGrid.append(cmdPick.wrap,engPick.wrap,revPick.wrap,scoPick.wrap)
+
+    const verifyBox=presetField('冻结验收命令（每行一条）',initialCmds.join('\n'),'bash build/verify.sh','textarea',{rows:3,mono:true})
+    const confirm=toggle('确认以上小队编制与验收命令（验收运行时自动拦截远端 git push）',false)
+    page('配置 Legion 常备小队',[
       node('p',scan.roleBoundaryNote,'ownerNote'),
       info('识别目录',(p.detectedDirectories||[]).join('、')||'无'),
-      squadBox.box,cmdBox.box,engBox.box,revBox.box,scoBox.box,verifyBox.box,confirm.box
+      squadBox.box,roleGrid,roleHint,verifyBox.box,confirm.box
     ],[
       back(),
       commit('确认并启用小队','legionConfirm',()=>{
@@ -1638,13 +1699,13 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
           session,
           squadId:squadBox.item.value.trim()||'default',
           roster:{
-            cmdExecutor:cmdBox.item.value.trim()||'longe',
-            engExecutor:engBox.item.value.trim()||'longe',
-            revExecutor:revBox.item.value.trim()||'longe',
-            scoExecutor:scoBox.item.value.trim()||'longe'
+            cmdExecutor:cmdPick.sel.value||'longe',
+            engExecutor:engPick.sel.value||'longe',
+            revExecutor:revPick.sel.value||'longe',
+            scoExecutor:scoPick.sel.value||'longe'
           },
           orders:{
-            ...p.suggestedOrders,
+            ...(saved?.orders||p.suggestedOrders),
             frozenVerifyCommands:cmds,
             blockAllRemotePush:true
           },
@@ -1656,43 +1717,65 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
   async function legionVerify(){
     resetViewClass()
     if((await snapshot())?.hostVerifying){
-      page('Legion 宿主客观验收',[node('p','验收正在运行。停止后不会记录这次结果。','ownerNote')],
-        [back(),commit('停止验收','legionVerify',()=>({session,stop:true}))])
+      page('Legion 宿主客观验收',[node('p','宿主验收正在后台运行。停止后不会记录本次结果。','ownerNote')],
+        [back(),commit('停止验收','legionVerify',()=>({session,stop:true}),'caution')])
       return
     }
-    const {targets}=await call('legionScan',{session})
+    const [scan,legion]=await Promise.all([
+      call('legionScan',{session}),
+      service?service('legionState',{session}).catch(()=>null):Promise.resolve(null)
+    ])
+    const targets=scan.targets||[]
     if(!targets.length){
       page('Legion 宿主客观验收',[
-        node('p','当前项目没有可用的托管工作树。请先准备隔离工作树。','ownerNote')
+        node('p','当前项目没有可用的托管工作树。请先准备隔离工作树后再运行宿主验收。','ownerNote')
       ],[back()])
       return
     }
-    const choices=node('div')
-    for(const target of targets){
-      const label=node('label',null,'ownerItem')
+    const defaultSquad=scan.currentConfig?.squadId||legion?.config?.squadId||'default'
+    const usedRuns=new Set((legion?.reports||[]).filter(r=>r.squadId===defaultSquad).map(r=>r.runId))
+    let nextNum=1
+    while(usedRuns.has('run-'+nextNum))nextNum++
+    const defaultRun='run-'+nextNum
+
+    const targetField=node('div',null,'ownerField')
+    targetField.append(node('span','选择验收工作树'))
+    const choices=node('div',null,'ownerChoices')
+    choices.setAttribute('role','radiogroup')
+    choices.setAttribute('aria-label','选择验收工作树')
+    for(let i=0;i<targets.length;i++){
+      const target=targets[i]
+      const label=node('label')
       const radio=node('input')
       radio.type='radio'
       radio.name='legionTarget'
       radio.value=target.workspace
-      radio.checked=targets.length===1
-      label.append(radio,node('span',target.branch+' · '+target.path))
+      radio.checked=i===0
+      radio.setAttribute('aria-label',target.branch)
+      const bodyWrap=node('span',null,'ownerChoiceBody')
+      bodyWrap.append(node('strong',target.branch),node('small',target.path,'mono'))
+      label.append(radio,bodyWrap)
       choices.append(label)
     }
-    const squadBox=presetField('小队标识','default','default')
-    const runBox=presetField('行动标识','run-1','run-1')
-    const baseBox=presetField('基线提交（留空时取工作树的分叉点）','','例如 main 或提交号')
+    targetField.append(choices)
+
+    const idRow=node('div',null,'ownerGrid2')
+    const squadBox=presetField('小队标识',defaultSquad,'default','text',{mono:true})
+    const runBox=presetField('行动标识',defaultRun,defaultRun,'text',{mono:true})
+    idRow.append(squadBox.box,runBox.box)
+    const baseBox=presetField('基线提交（选填，留空自动取工作树分叉点）','','例如 main 或提交号','text',{mono:true})
     page('Legion 宿主客观验收',[
-      node('p','宿主受信层将在目标工作树直接以 set -o pipefail 独立执行冻结验收命令，并机械核对 diff：凡触碰受保护门禁脚本、测试预期或军令配置者，强制标为「门禁被修改，需人工单审」。','ownerNote'),
-      choices,squadBox.box,runBox.box,baseBox.box
+      node('p','宿主将在所选隔离工作树中独立运行冻结验收命令，并核对相对基线的改动；凡触碰受保护的门禁脚本、测试预期或小队配置文件，将标为「门禁被修改，需人工单审」。','ownerNote'),
+      targetField,idRow,baseBox.box
     ],[
       back(),
-      commit('执行宿主客观验收','legionVerify',()=>{
+      commit('运行宿主客观验收','legionVerify',()=>{
         const selected=choices.querySelector('input:checked')
         if(!selected)throw {code:'BAD_INPUT'}
         return {
           session,targetWorkspace:selected.value,
-          squadId:squadBox.item.value.trim()||'default',
-          runId:runBox.item.value.trim()||'run-1',
+          squadId:squadBox.item.value.trim()||defaultSquad,
+          runId:runBox.item.value.trim()||defaultRun,
           baseCommit:baseBox.item.value.trim()
         }
       })
@@ -1700,15 +1783,46 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
   }
   async function legionAdopt(){
     resetViewClass()
-    const squadBox=presetField('小队标识','default','default')
-    const runBox=presetField('行动标识','run-1','run-1')
+    const legion=service?await service('legionState',{session}).catch(()=>null):null
+    const reports=legion?.reports||[]
+    if(!reports.length){
+      page('记录交付采纳状态',[
+        node('p','当前会话还没有可记录采纳状态的验收行动。请先在隔离工作树运行宿主客观验收。','ownerNote')
+      ],[back()])
+      return
+    }
+    const adoptText={pending:'待采纳',adopted:'已采纳',rejected:'已退回'}
+    const keyOf=r=>`${r.squadId}\n${r.runId}`
+    const requestedKey=typeof material==='string'&&reports.some(r=>keyOf(r)===material)?material:keyOf(reports[reports.length-1])
+    let selectedKey=requestedKey
+    const summaryBox=node('div',null,'ownerItem')
+    const syncSummary=()=>{
+      const cur=reports.find(r=>keyOf(r)===selectedKey)||reports[reports.length-1]
+      summaryBox.replaceChildren(
+        node('span','验收结论'),
+        node('strong',`${cur.hostVerifyLabel||'未验收'} · 当前${adoptText[cur.adoptionState]||cur.adoptionState}`)
+      )
+    }
+    const runPicker=picker('选择要更新的行动',reports.map(r=>({
+      value:keyOf(r),
+      label:`${r.squadId} / ${r.runId}`,
+      hint:`${r.hostVerifyLabel||'未验收'} · ${adoptText[r.adoptionState]||r.adoptionState}`
+    })),{value:selectedKey,onchange:v=>{ selectedKey=v; syncSummary() }})
+    syncSummary()
+    const runWrap=node('label','选择行动','ownerField')
+    runWrap.append(runPicker)
+    const resolveTarget=()=>{
+      const cur=reports.find(r=>keyOf(r)===selectedKey)
+      if(!cur)throw {code:'NOT_FOUND'}
+      return {squadId:cur.squadId,runId:cur.runId}
+    }
     page('记录交付采纳状态',[
-      node('p','仅经宿主客观验证通过且被用户采纳的交付计入有效交付比，不含军衔或模型自评分。','ownerNote'),
-      squadBox.box,runBox.box
+      node('p','仅经宿主客观验收通过并由你标记为「已采纳」的行动，才计入有效交付。','ownerNote'),
+      runWrap,summaryBox
     ],[
       back(),
-      commit('标记已采纳','legionAdopt',()=>({session,squadId:squadBox.item.value.trim()||'default',runId:runBox.item.value.trim()||'run-1',adoptionState:'adopted'})),
-      commit('标记已退回','legionAdopt',()=>({session,squadId:squadBox.item.value.trim()||'default',runId:runBox.item.value.trim()||'run-1',adoptionState:'rejected'}))
+      commit('标记已退回','legionAdopt',()=>({session,...resolveTarget(),adoptionState:'rejected'}),'secondary'),
+      commit('标记已采纳','legionAdopt',()=>({session,...resolveTarget(),adoptionState:'adopted'}),'primary')
     ])
   }
   // M15 #338, Shiye R-14 / R-15, Workbench R-60. Independent write-side grant (longe.resource.write@1).

@@ -147,13 +147,28 @@
   .changeLine:not(.gone,.came)::before {padding-block:2px}
   .changeLine:not(.gone,.came)>span {padding-block:2px}
 }
-.ownerChoices {display:grid;gap:8px;margin:4px 0 12px}
-.ownerChoices label {display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
-.ownerChoices label:has(:checked) {border-color:var(--red)}
-.ownerChoices input {margin:4px 0 0;flex:none;width:auto;min-height:0}
-.ownerChoices small {display:block;color:var(--muted);line-height:var(--leading-ui);margin-top:2px}
-.ownerChoices input {appearance:none;width:16px;height:16px;border:1.5px solid var(--muted);border-radius:50%}
+.ownerChoices {display:grid;gap:8px;margin:4px 0 8px}
+.ownerChoices label {display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer;transition:border-color .14s var(--ease-standard),background-color .14s var(--ease-standard)}
+.ownerChoices label:hover {border-color:var(--control);background:var(--soft)}
+.ownerChoices label:has(:checked) {border-color:var(--red);background:color-mix(in srgb,var(--rose) 48%,var(--card,var(--paper)))}
+.ownerChoices label:has(:focus-visible) {outline:2px solid var(--focus);outline-offset:1px}
+.ownerChoices input {margin:3px 0 0;flex:none;width:16px;height:16px;min-height:0;appearance:none;-webkit-appearance:none;border:1.5px solid var(--control);border-radius:50%;background:var(--card,var(--paper));cursor:pointer;transition:border-color .12s var(--ease-standard),border-width .12s var(--ease-standard)}
 .ownerChoices input:checked {border:5px solid var(--red)}
+.ownerChoices input:focus-visible {outline:none}
+.ownerChoices .ownerChoiceBody {min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.ownerChoices .ownerChoiceBody strong {font-size:var(--text-base);font-weight:var(--weight-medium);color:var(--ink);line-height:var(--leading-tight)}
+.ownerChoices small {display:block;font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin-top:0;overflow-wrap:anywhere}
+.ownerChoices small.mono {font-family:var(--font-mono)}
+.ownerChoices.ownerChoicesGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ownerGrid2 {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ownerGrid2>* {min-width:0}
+.ownerDestList {display:flex;flex-direction:column;gap:2px;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--paper)}
+.ownerFieldHint {margin:0;font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui)}
+#layout.dark ~ dialog.ownerSheet .ownerChoices label {background:color-mix(in srgb,var(--paper) 55%,var(--card))}
+#layout.dark ~ dialog.ownerSheet .ownerChoices label:has(:checked) {border-color:var(--red);background:color-mix(in srgb,var(--rose) 55%,var(--card))}
+@media (max-width:560px) {
+  .ownerChoices.ownerChoicesGrid,.ownerGrid2 {grid-template-columns:1fr}
+}
 
 /* D-40. Cindy-style anchored permission popover in the trusted Host document. */
 .accessPicker {

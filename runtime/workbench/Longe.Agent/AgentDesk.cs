@@ -108,6 +108,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly Journal log;
     private readonly SessionOrganization org;
     private readonly DocumentService documents;
+    private readonly WorkItemOwnership leadOwnership;
+    private readonly LegionSquadService legionSquads;
     private readonly ArtifactStore artifacts;
     private readonly Dictionary<string,IModel> adapters;
     private readonly IConnectionSettings? settings;
@@ -170,7 +172,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
         log=journal ?? new Journal(app.Store,app.Identity,time,owners,app.Storage);
         log.OnAppended=OnJournalAppended;
         org=new SessionOrganization(log.DirectoryPath,log.Own,binding.Space,time){ Fault=orgFault };
-        documents=effects ?? new DocumentService(app.EffectStore ?? Path.Combine(app.Store,"effects"),app.Identity,time);
+        var effectStore=app.EffectStore ?? Path.Combine(app.Store,"effects");
+        documents=effects ?? new DocumentService(effectStore,app.Identity,time);
+        leadOwnership=new WorkItemOwnership(effectStore,app.Identity,time);
+        legionSquads=new LegionSquadService(time);
         artifacts=new ArtifactStore(Path.Combine(app.Store,"artifacts"),app.Identity,owners);
         managedWorktrees=new ManagedWorktreeStore(app.Store);
         inlineToolOutputBytes=inlineToolBytes;
@@ -1123,8 +1128,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var gate=gateProject!=null;
         if (gate) loading=false;
         var loopExecutor=gate ? "longe" : executor;
+        // CR-30 (#232): Lead sessions stay strictly on Longe dialogue models with the 5-tool catalog;
+        // never let a local agent or alternate executor bypass brain/hands separation.
+        var isLead=IsLeadSession(s);
+        if (isLead && (executor!="longe" || model is LocalAgent))
+            throw new DeskError("LEAD_EXECUTOR_UNSUPPORTED");
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
-        var leadMode=executor=="longe" && IsLeadSession(s);
+        var leadMode=isLead;
         var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");

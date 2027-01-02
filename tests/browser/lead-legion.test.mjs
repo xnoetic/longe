@@ -118,27 +118,40 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   const dlg = desk.locator('#collabDialog[open]')
   await dlg.waitFor()
 
-  // Verify Lead stripped physical tool catalog (5 allowed, 4 stripped).
-  await dlg.getByText('decompose', { exact: true }).waitFor()
+  // Verify no milestone or issue numbers leak into rendered UI text.
+  await dlg.getByText('子线程预授权限').waitFor()
   const leadText = await dlg.innerText()
-  for (const okTool of ['decompose', 'dispatch', 'read_child_status', 'follow_up', 'summarize']) {
-    assert.ok(leadText.includes(okTool), `Missing Lead tool: ${okTool}`)
-  }
-  assert.ok(leadText.includes('已剥离：write_file / edit_file / run_command / git_push'))
-  assert.ok(leadText.includes('需要你介入'))
-  assert.ok(leadText.includes('已完成（有回执）'))
-  assert.ok(leadText.includes('级联中止'))
+  assert.ok(!/\bM9\b/.test(leadText), 'Product UI must not show milestone number M9')
+  assert.ok(!/#68\b/.test(leadText), 'Product UI must not show GitHub issue number #68')
   await shot(page, 'lead-light-1024')
+
+  // Expand progressive disclosure to verify Lead stripped physical tool catalog (5 allowed, 4 stripped).
+  await dlg.getByText('查看协调工具边界').click()
+  await dlg.getByText('decompose', { exact: true }).waitFor()
+  const expandedLeadText = await dlg.innerText()
+  for (const okTool of ['decompose', 'dispatch', 'read_child_status', 'follow_up', 'summarize']) {
+    assert.ok(expandedLeadText.includes(okTool), `Missing Lead tool: ${okTool}`)
+  }
+  assert.ok(expandedLeadText.includes('文件写入'))
+  assert.ok(expandedLeadText.includes('远端推送'))
 
   // Open trusted pre-grant ceiling dialog and save AcceptEdits ceiling for "longe".
   await desk.locator('#collabLeadConfigBtn').click()
   const owner = ownerDialog(page)
   await owner.waitFor()
   await owner.getByRole('radio', { name: '允许编辑' }).click()
-  await owner.getByRole('checkbox').click()
+  await owner.getByRole('checkbox', { name: /确认保存/ }).click()
+  await page.screenshot({ animations: 'disabled', path: join(report, 'lead-legion-lead-config-1024.png') })
   await button(owner, '保存预授上限').click()
   await owner.waitFor({ state: 'hidden' })
-  await dlg.getByText('宿主预授上限：允许编辑').waitFor()
+  await dlg.getByText('允许编辑').waitFor()
+
+  // Regression check: reopening leadConfig must pre-fill saved mode instead of resetting to plan.
+  await desk.locator('#collabLeadConfigBtn').click()
+  await owner.waitFor()
+  assert.equal(await owner.getByRole('radio', { name: '允许编辑' }).isChecked(), true)
+  await button(owner, '取消').click()
+  await owner.waitFor({ state: 'hidden' })
 
   // Verify dark mode at 1024x768 via real Settings theme toggle.
   await desk.locator('#closeCollabDialog').click()
@@ -146,11 +159,10 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   await setTheme(page, true)
   await desk.locator('#openCollab:visible').click()
   await dlg.waitFor()
-  await dlg.getByText('宿主预授上限：允许编辑').waitFor()
+  await dlg.getByText('允许编辑').waitFor()
   await shot(page, 'lead-dark-1024')
   // With nothing in flight there is nothing to stop, and stopping must not lock the session.
   assert.equal(await desk.locator('#collabLeadStopBtn').isDisabled(), true)
-  await dlg.getByText('保存权限后，本会话只用以上五项工具协调子线程').waitFor()
   await dlg.getByRole('tab', { name: 'Lead 协调者' }).press('ArrowRight')
   await dlg.getByRole('tab', { name: 'Legion 常备小队', selected: true }).waitFor()
   await desk.locator('#closeCollabDialog').click()
@@ -159,27 +171,34 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   await desk.locator('#openCollab:visible').click()
   await dlg.waitFor()
 
-  // Switch to Legion tab and verify explicit rev vs #68 blindTester boundary note.
+  // Switch to Legion tab and verify clean UI + rev vs blind tester boundary disclosure (without #68).
   await desk.locator('#collabTab-legion').click()
-  await dlg.getByText('不等同于 #68「不见 diff、只从用户入口实测」的独立盲测体验者').waitFor()
+  await dlg.getByRole('heading', { name: '常备小队编制' }).waitFor()
+  const legionText = await dlg.innerText()
+  assert.ok(!/\bM9\b/.test(legionText), 'Legion UI must not show milestone number M9')
+  assert.ok(!/#68\b/.test(legionText), 'Legion UI must not show GitHub issue number #68')
   await shot(page, 'legion-light-1024')
+  await dlg.getByText('查看评审、验收与推送拦截边界').click()
+  await dlg.getByText(/不等同于不见代码、只从用户入口实测的独立盲测体验/).waitFor()
 
-  // Open trusted Legion scan preview -> confirm dialog -> confirm squad.
+  // Open trusted Legion scan preview -> confirm dialog -> confirm squad using custom picker controls (zero native <select>).
   await desk.locator('#collabLegionConfigBtn').click()
   await owner.waitFor()
-  await owner.getByRole('heading', { name: 'Legion 常备小队扫描预览与确认' }).waitFor()
+  await owner.getByRole('heading', { name: '配置 Legion 常备小队' }).waitFor()
+  assert.equal(await owner.locator('select').count(), 0, 'Must never render native <select> elements')
+  assert.equal(await owner.getByRole('combobox').count(), 4, 'Four roles should use custom picker comboboxes')
   const scanText = await owner.innerText()
   assert.ok(scanText.includes('build'), 'Scanner should detect project directory')
-  await owner.locator('textarea, input[type="text"]').nth(5).waitFor()
   await owner.getByRole('checkbox').click()
+  await page.screenshot({ animations: 'disabled', path: join(report, 'lead-legion-legion-config-1024.png') })
   await button(owner, '确认并启用小队').click()
   await owner.waitFor({ state: 'hidden' })
-  await dlg.locator('.clbRoleVal').filter({ hasText: 'longe' }).first().waitFor()
+  await dlg.locator('.clbRoleVal').filter({ hasText: 'Longe 默认模型' }).first().waitFor()
 
   // CA-46. The project has no registered worktree, so execution is unavailable.
   await desk.locator('#collabLegionVerifyBtn').click()
-  await owner.getByText('当前项目没有可用的托管工作树。请先准备隔离工作树。').waitFor()
-  assert.equal(await owner.getByRole('button', { name: '执行宿主客观验收' }).count(), 0)
+  await owner.getByText(/当前项目没有可用的托管工作树/).waitFor()
+  assert.equal(await owner.getByRole('button', { name: '运行宿主客观验收' }).count(), 0)
   await button(owner, '取消').click()
   await owner.waitFor({ state: 'hidden' })
 
@@ -191,7 +210,7 @@ test('M9 #232/#233: Lead stripped catalog, pre-grant, idle stop, Legion scan/con
   await desk.locator('#openCollab:visible').click()
   await dlg.waitFor()
   await desk.locator('#collabTab-legion').click()
-  await dlg.locator('.clbRoleVal').filter({ hasText: 'longe' }).first().waitFor()
+  await dlg.locator('.clbRoleVal').filter({ hasText: 'Longe 默认模型' }).first().waitFor()
   const overflow = await desk.locator('#collabDialogBody').evaluate(el => el.scrollWidth - el.clientWidth)
   assert.ok(overflow <= 2, `Horizontal overflow at 390px: ${overflow}px`)
   await shot(page, 'legion-dark-390')

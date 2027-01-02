@@ -112,6 +112,7 @@
 
 ### Workbench / UI
 
+- [017-collaboration-review-and-ui.md](017-collaboration-review-and-ui.md) — 协作模式可切本机 Agent 绕过工具剥离、路径租约未接通及界面违背视觉规范
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
 - [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
 - [011-workbench-redraw.md](011-workbench-redraw.md) — 任务进度刷新时，设置输入被清空，会话组按钮漏掉点击

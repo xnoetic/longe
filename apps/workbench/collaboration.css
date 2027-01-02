@@ -1,67 +1,188 @@
-/* Collaboration M9 07/09 (#232, #233). Lead Coordinator & Legion Standing Squads dialog.
-   Strictly adheres to DESIGN.md typography & OKLCH/paper-ink tokens (light & dark). */
+/* Collaboration CR-30..CR-39 (#232, #233). Lead Coordinator & Legion Standing Squads dialog.
+   Aligned to DESIGN.md paper-ink tokens (light 宣纸清琉 & dark 月夜青墨): flat hairline sections,
+   breathable spacing, zero nested card-in-card walls, tabular-nums for counts, mono for code/IDs only. */
 
 #openCollab{gap:5px;padding-inline:8px}
 
-#collabDialog{width:min(780px,calc(100% - 28px));max-height:min(86dvh,760px);padding:0;overflow:hidden;
+#collabDialog{width:min(760px,calc(100% - 28px));max-height:min(86dvh,740px);padding:0;overflow:hidden;
   display:flex;flex-direction:column}
 #collabDialog:not([open]){display:none}
-.clbHead{display:flex;align-items:center;justify-content:space-between;gap:10px;
-  padding:14px 18px 10px;border-bottom:1px solid var(--hair);flex:none}
+
+.clbHead{display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:16px 16px 12px 20px;border-bottom:1px solid var(--hair);flex:none}
 .clbTitleGroup{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.clbTitleGroup h2{font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight)}
-.clbHeadActions{display:flex;align-items:center;gap:6px;flex:none}
-.clbTabs{padding:0 18px;gap:22px;flex:none;border-bottom:1px solid var(--hair)}
-.clbTabs button{height:38px;gap:6px;font-size:var(--text-sm)}
-.clbBody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
-  padding:14px 18px 18px;display:flex;flex-direction:column;gap:12px}
+.clbTitleGroup h2{font-size:var(--text-lg);font-weight:var(--weight-semibold);line-height:var(--leading-tight);
+  text-wrap:balance}
+.clbHeadActions{display:flex;align-items:center;gap:4px;flex:none}
+.clbIconBtn{width:32px;height:32px;min-height:32px;padding:0;color:var(--muted)}
+.clbIconBtn:hover:not(:disabled){color:var(--ink)}
 
-.clbSection{padding:12px 14px;border:1px solid var(--line);border-radius:10px;
-  background:var(--sheet);display:flex;flex-direction:column;gap:8px}
-.clbSectionHead{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.clbSectionHead h3{font-size:var(--text-sm);font-weight:var(--weight-semibold);line-height:var(--leading-tight);color:var(--ink)}
-.clbMeta{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin:0;overflow-wrap:anywhere}
-.clbNote{padding:8px 11px;border-radius:8px;border:1px solid color-mix(in srgb,var(--warning) 30%,transparent);
-  background:color-mix(in srgb,var(--warning) 9%,var(--sheet));color:var(--warning);
-  font-size:var(--text-xs);line-height:var(--leading-ui);margin:0}
-.clbDangerNote{padding:8px 11px;border-radius:8px;border:1px solid color-mix(in srgb,var(--accent) 34%,transparent);
-  background:var(--tint);color:var(--accent);font-size:var(--text-xs);
-  font-weight:var(--weight-medium);line-height:var(--leading-ui);margin:0}
-
-.clbChips{display:flex;flex-wrap:wrap;gap:6px}
-.clbChip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:5px;
-  background:var(--soft);color:var(--muted);font-family:var(--font-mono);
+.clbStatePill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;
+  background:var(--soft);border:1px solid var(--hair);color:var(--muted);
   font-size:var(--text-xs);font-weight:var(--weight-medium);line-height:var(--leading-tight)}
-.clbChip.ok{color:var(--positive);background:color-mix(in srgb,var(--positive) 12%,transparent)}
-.clbChip.warn{color:var(--warning);background:color-mix(in srgb,var(--warning) 13%,transparent)}
-.clbChip.danger{color:var(--accent);background:var(--tint)}
+.clbStatePill.ok{color:var(--positive);background:color-mix(in srgb,var(--positive) 11%,transparent);
+  border-color:color-mix(in srgb,var(--positive) 22%,transparent)}
+.clbStatePill.warn{color:var(--warning);background:color-mix(in srgb,var(--warning) 11%,transparent);
+  border-color:color-mix(in srgb,var(--warning) 24%,transparent)}
+.clbStatePill.danger{color:var(--accent);background:var(--tint);
+  border-color:color-mix(in srgb,var(--accent) 26%,transparent)}
 
-.clbGroups{display:flex;flex-direction:column;gap:8px}
-.clbGroupCard{padding:10px 12px;border:1px solid var(--hair);border-radius:8px;
-  background:var(--sunken);display:flex;flex-direction:column;gap:6px}
-.clbGroupHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.clbGroupHead b{font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--ink)}
+.clbTabs{padding:0 20px;gap:24px;flex:none;border-bottom:1px solid var(--hair)}
+.clbTabs button{height:38px;gap:6px;font-size:var(--text-sm)}
+.clbTabCount{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;
+  border-radius:999px;background:var(--soft);color:var(--muted);font-size:var(--text-xs);
+  font-weight:var(--weight-medium);line-height:1;font-variant-numeric:tabular-nums}
+.clbTabCount.warn{background:color-mix(in srgb,var(--warning) 15%,transparent);color:var(--warning)}
+
+.clbBody{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:20px 20px 24px;display:flex;flex-direction:column;gap:20px}
+
+/* Flat hairline-separated blocks directly on dialog sheet — never cards inside cards. */
+.clbBlock{display:flex;flex-direction:column;gap:12px}
+.clbBlock + .clbBlock{padding-top:20px;border-top:1px solid var(--hair)}
+.clbBlockHead{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.clbBlockTitle{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 240px}
+.clbBlockTitle h3{font-size:var(--text-md);font-weight:var(--weight-semibold);line-height:var(--leading-tight);
+  color:var(--ink)}
+.clbSub{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin:0;
+  text-wrap:pretty;overflow-wrap:anywhere}
+.clbActions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none}
+.clbActions button{min-height:32px;padding:0 12px;font-size:var(--text-sm)}
+.clbActions button.clbDangerOutline{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 34%,var(--line))}
+.clbActions button.clbDangerOutline:hover:not(:disabled){background:var(--tint)}
+
+/* Structured key-value summary bar (replaces verbose prose & red/green chip walls). */
+.clbFacts{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.2fr);gap:12px;
+  padding:12px 14px;border:1px solid var(--hair);border-radius:10px;background:var(--sunken)}
+.clbFact{display:flex;flex-direction:column;gap:3px;min-width:0}
+.clbFactLabel{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-tight)}
+.clbFactVal{font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--ink);
+  line-height:var(--leading-tight);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.clbFactVal.mono{font-family:var(--font-mono);font-size:var(--text-xs)}
+
+/* Quiet inline status strip and alert strips. */
+.clbQuietBar{padding:10px 12px;border:1px solid var(--hair);border-radius:10px;background:var(--sunken);
+  color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-ui);margin:0;
+  text-wrap:pretty;overflow-wrap:anywhere}
+.clbAlertBar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:10px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--accent) 28%,var(--hair));
+  background:var(--tint);color:var(--accent);font-size:var(--text-xs);line-height:var(--leading-ui)}
+.clbAlertBar.warn{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 30%,var(--hair));
+  background:color-mix(in srgb,var(--warning) 9%,var(--sheet))}
+.clbAlertBar p{margin:0;flex:1;min-width:0}
+
+/* Progressive-disclosure details with custom chevron (no browser native triangle). */
+.clbFold{border:1px solid var(--hair);border-radius:10px;background:var(--paper)}
+.clbFold>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  min-height:36px;padding:6px 12px;font-size:var(--text-xs);font-weight:var(--weight-medium);
+  color:var(--muted);cursor:pointer;list-style:none;user-select:none;
+  transition:color .12s cubic-bezier(.2,0,0,1),background-color .12s cubic-bezier(.2,0,0,1)}
+.clbFold>summary::-webkit-details-marker{display:none}
+.clbFold>summary:hover,.clbFold[open]>summary{color:var(--ink)}
+.clbFold>summary::after{content:"›";font-size:var(--text-md);line-height:1;color:var(--muted);
+  transition:transform .14s cubic-bezier(.2,0,0,1)}
+.clbFold[open]>summary::after{transform:rotate(90deg)}
+.clbFoldBody{padding:10px 12px 12px;border-top:1px solid var(--hair);display:flex;flex-direction:column;gap:8px}
+.clbFoldRow{display:grid;grid-template-columns:minmax(72px,auto) 1fr;gap:8px 12px;align-items:baseline;
+  font-size:var(--text-xs);line-height:var(--leading-ui)}
+.clbFoldRow dt{color:var(--muted);font-weight:var(--weight-medium);white-space:nowrap}
+.clbFoldRow dd{margin:0;color:var(--ink);overflow-wrap:anywhere}
+.clbCodeList{display:flex;flex-wrap:wrap;gap:5px}
+.clbCodeTag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:5px;
+  background:var(--soft);border:1px solid var(--hair);color:var(--ink);
+  font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-tight)}
+.clbCodeTag.muted{color:var(--muted)}
+
+/* Interactive status filter strip (replaces 5 giant empty cards). */
+.clbFilterBar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.clbFilterBtn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 10px;
+  border-radius:999px;border:1px solid var(--hair);background:var(--paper);color:var(--muted);
+  font-size:var(--text-xs);font-weight:var(--weight-medium);font-variant-numeric:tabular-nums;
+  transition:background-color .12s cubic-bezier(.2,0,0,1),border-color .12s cubic-bezier(.2,0,0,1),color .12s cubic-bezier(.2,0,0,1)}
+.clbFilterBtn:hover:not(:disabled){background:var(--soft);color:var(--ink)}
+.clbFilterBtn[aria-pressed=true]{background:var(--soft);border-color:var(--line);color:var(--ink);
+  font-weight:var(--weight-semibold)}
+
+/* Semantic status dot paired with text label. */
+.clbDot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--muted)}
+.clbDot.needsYou{background:var(--accent)}
+.clbDot.inProgress{background:var(--warning)}
+.clbDot.completed{background:var(--positive)}
+.clbDot.unverified{background:var(--warning)}
+.clbDot.cascadeCancelled{background:var(--muted)}
+
+/* Calm empty state. */
+.clbEmptyState{padding:24px 16px;border:1px solid var(--hair);border-radius:10px;
+  background:var(--sunken);text-align:center;
+  display:flex;flex-direction:column;align-items:center;gap:6px}
+.clbEmptyState strong{font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--ink)}
+.clbEmptyState p{margin:0;max-width:44ch;font-size:var(--text-xs);color:var(--muted);
+  line-height:var(--leading-ui);text-wrap:pretty}
+
+/* Hairline child list (only non-empty groups shown). */
+.clbGroupWrap{display:flex;flex-direction:column;gap:14px}
+.clbGroupHead{display:flex;align-items:center;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--hair)}
+.clbGroupHead h4{font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--muted)}
 .clbCount{font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--muted);
   font-variant-numeric:tabular-nums}
-.clbChild{padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--sheet);
-  display:flex;flex-direction:column;gap:4px}
-.clbPointer{font-family:var(--font-mono);font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
-.clbSummary{font-size:var(--text-sm);color:var(--ink);line-height:var(--leading-ui);margin:0;overflow-wrap:anywhere}
-.clbBrief{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin:0;
-  border-left:2px solid var(--hair);padding-left:8px;overflow-wrap:anywhere}
+.clbRows{display:flex;flex-direction:column}
+.clbRow{padding:12px 4px;border-bottom:1px solid var(--hair);display:flex;flex-direction:column;gap:6px;
+  transition:background-color .12s cubic-bezier(.2,0,0,1)}
+.clbRow:last-child{border-bottom:0}
+.clbRowTop{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.clbRowMain{display:flex;align-items:center;gap:8px;min-width:0;flex:1;flex-wrap:wrap}
+.clbRowGoal{font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--ink);
+  line-height:var(--leading-tight);overflow-wrap:anywhere}
+.clbRowMeta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--text-xs);
+  color:var(--muted);font-variant-numeric:tabular-nums}
+.clbMono{font-family:var(--font-mono);font-size:var(--text-xs);overflow-wrap:anywhere}
+.clbRowSummary{font-size:var(--text-sm);color:var(--ink);line-height:var(--leading-ui);margin:0;
+  overflow-wrap:anywhere;text-wrap:pretty}
+.clbRowBtn{min-height:28px;padding:0 10px;font-size:var(--text-xs)}
 
-.clbRoster{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
-.clbRole{padding:8px 10px;border:1px solid var(--hair);border-radius:8px;background:var(--sunken);
-  display:flex;flex-direction:column;gap:3px}
-.clbRoleCode{font-family:var(--font-mono);font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--ink)}
-.clbRoleVal{font-size:var(--text-sm);color:var(--ink);overflow-wrap:anywhere}
-.clbRoleHint{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-tight)}
+/* Inline status pill (non-mono Chinese label). */
+.clbBadge{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;
+  background:var(--soft);color:var(--muted);font-size:var(--text-xs);font-weight:var(--weight-medium);
+  line-height:var(--leading-tight);white-space:nowrap}
+.clbBadge.ok{color:var(--positive);background:color-mix(in srgb,var(--positive) 12%,transparent)}
+.clbBadge.warn{color:var(--warning);background:color-mix(in srgb,var(--warning) 13%,transparent)}
+.clbBadge.danger{color:var(--accent);background:var(--tint)}
 
-.clbTableWrap{overflow-x:auto}
+/* Legion 4-role compact grid (4 cols desktop -> 2x2 narrow, never 4 tall bricks). */
+.clbRoster{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.clbRole{padding:11px 12px;border:1px solid var(--hair);border-radius:10px;background:var(--sunken);
+  display:flex;flex-direction:column;gap:4px;min-width:0}
+.clbRoleTop{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.clbRoleTitle{font-size:var(--text-xs);font-weight:var(--weight-semibold);color:var(--muted)}
+.clbRoleCode{font-family:var(--font-mono);font-size:var(--text-xs);color:var(--muted);
+  padding:0 5px;border-radius:4px;background:var(--soft)}
+.clbRoleVal{font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--ink);
+  line-height:var(--leading-tight);overflow-wrap:anywhere}
+.clbRoleVal.isEmpty{color:var(--muted);font-weight:var(--weight-regular)}
+.clbRoleHint{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-tight);
+  text-wrap:pretty}
+
+/* Legion settlement table. */
+.clbTableWrap{overflow-x:auto;border:1px solid var(--hair);border-radius:10px;background:var(--paper)}
 .clbTable{width:100%;border-collapse:collapse;font-size:var(--text-xs);line-height:var(--leading-ui)}
-.clbTable th,.clbTable td{padding:7px 8px;border-bottom:1px solid var(--hair);text-align:left;vertical-align:top}
-.clbTable th{font-weight:var(--weight-medium);color:var(--muted);white-space:nowrap}
+.clbTable th,.clbTable td{padding:10px 12px;border-bottom:1px solid var(--hair);text-align:left;vertical-align:top}
+.clbTable tr:last-child td{border-bottom:0}
+.clbTable th{font-weight:var(--weight-medium);color:var(--muted);background:var(--sunken);white-space:nowrap}
 .clbTable td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
-.clbActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.clbActions button{min-height:30px;padding:0 10px;font-size:var(--text-xs)}
-.clbEmpty{font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);margin:0}
+.clbCellStack{display:flex;flex-direction:column;gap:3px;min-width:0}
+.clbTouchedList{font-family:var(--font-mono);font-size:var(--text-xs);color:var(--accent);
+  overflow-wrap:anywhere;line-height:var(--leading-tight)}
+
+@media (max-width:680px){
+  .clbFacts,.clbRoster{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:560px){
+  #collabDialog{width:calc(100% - 14px);max-height:92dvh}
+  .clbHead{padding:12px 12px 10px 16px}
+  .clbTabs{padding:0 16px;gap:18px}
+  .clbBody{padding:16px 16px 20px;gap:16px}
+  .clbFoldRow{grid-template-columns:1fr;gap:2px}
+}
+@media (prefers-reduced-motion:reduce){
+  .clbFold>summary,.clbFold>summary::after,.clbFilterBtn,.clbRow{transition:none}
+}
