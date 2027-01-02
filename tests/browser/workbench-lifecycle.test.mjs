@@ -47,11 +47,11 @@ test('D-27 / preinstalled home, projects, drafts and opt-in training survive a p
   await checkGeometry(page,1440,900)
   await shot(page,'home-1440')
   // The top entry goes straight to 应用管理. Applications open from the band, which steps aside there.
-  await page.locator('#openApps').press('Enter')
+  await page.locator('#barBrand').press('Enter')
   await page.locator('#library').waitFor()
   assert.equal(await page.locator('#deskband').isVisible(),false)
   // S-46. The second application is installed without a prompt even if management opens immediately.
-  await page.locator('#list article').getByRole('heading',{name:'技能库',exact:true}).waitFor({timeout:30000})
+  await page.locator('#list article').getByRole('heading',{name:'技能',exact:true}).waitFor({timeout:30000})
   await shot(page,'apps-menu')
   await openApp(page)
   assert.equal(await page.locator('#deskband').isVisible(),true)
@@ -362,9 +362,12 @@ test('S-6 / a delayed decision from a disabled generation cannot publish after r
 
 test('S-17 / thirty real close and reopen cycles with a long retained draft',
   {timeout:180000},async t=>{
-  const {launch,errors,outside}=await entry(t)
+  const {launch,run,errors,outside}=await entry(t)
   const page=await launch()
   await page.setViewportSize({width:1280,height:800})
+  await app(page).locator('#input').waitFor()
+  // R-44 / S-17. Measure the same desk throughout, including all automatically installed apps.
+  await until(()=>run('./lg','api','state').bundled.every(item=>!item.offer),'bundled applications installed')
   const context=page.context()
   const cdp=await context.newCDPSession(page)
   await cdp.send('Performance.enable')
@@ -392,6 +395,9 @@ test('S-17 / thirty real close and reopen cycles with a long retained draft',
     await button(page.locator('#modal'),'关闭页面').click()
     await page.locator('#library').waitFor()
     assert.equal(await page.locator('#surface iframe').count(),0)
+    // Leave the closing control and let the desk paint before counting retained DOM and handlers.
+    await page.mouse.move(0,0)
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
     counts.push(await profile())
   }
   const middle=key=>values=>values.map(v=>v[key]).sort((a,b)=>a-b)[Math.floor(values.length/2)]

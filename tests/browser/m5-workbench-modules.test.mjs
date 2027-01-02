@@ -86,7 +86,7 @@ async function installBundledWorkbench(page) {
   await trigger.click()
   if (label === '打开工作台') {
     await page.locator('#surface iframe[title="Agent 工作台"]').waitFor({ timeout: 60000 })
-    await page.locator('#openApps').click()
+    await page.locator('#barBrand').click()
     await row(page, 'Agent 工作台').getByText('运行中').waitFor()
     return
   }

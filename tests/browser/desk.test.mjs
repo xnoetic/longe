@@ -118,7 +118,7 @@ async function install(page,name) {
   if (await page.locator('#library').isVisible()) await home(page)
 }
 async function library(page) {
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
 }
 async function home(page) {
@@ -159,11 +159,11 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
     assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent'])
     assert.equal(await band(page).locator('.deskTiles .deskTile').count(),0)
   } finally { release() }
-  await tile(page,'技能库').waitFor()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'技能').waitFor()
+  await tile(page,'笔记').waitFor()
   await tile(page,'日历').waitFor()
-  await tile(page,'思维白板').waitFor()
-  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板'].includes(name))
+  await tile(page,'白板').waitFor()
+  const bundledNames = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板'].includes(name))
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),bundledNames)
   assert.equal(installed(skills).state,'active')
   assert.equal(installed(shiye).state,'active')
@@ -195,7 +195,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   // A-95. One tile each. Every Agent shares one card, narrower than a tile.
   await tile(page,'待办').waitFor()
   // R-46. In the same order as 应用管理.
-  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能库','拾页笔记','日历','思维白板','随记','待办'].includes(name))
+  const listed = own.run('./lg','api','state').applications.map(a => a.name).filter(name => ['技能','笔记','日历','白板','随记','待办'].includes(name))
   assert.equal(listed.length,6)
   assert.deepEqual(await band(page).locator('.deskTiles .deskOpen b').allInnerTexts(),listed)
   assert.deepEqual(await band(page).locator('.crewOpen').allInnerTexts(),['Longe Agent','Codex','Claude Code'])
@@ -222,7 +222,18 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   await button(names,'打开待办').click()
   await app(page).getByText('已打开',{ exact:true }).waitFor()
   await page.locator('#surface iframe[title="待办"]').waitFor()
+  // D-124. The folded desk includes the workbench, and both forms mark its current slot.
+  const lead = names.locator('.deskAgent.lead')
+  await lead.click({button:'right'})
+  await page.getByRole('menuitem',{name:'并排打开',exact:true}).click()
+  await page.locator('#sideTitle').filter({hasText:bench}).waitFor()
+  assert.match(await lead.getAttribute('aria-label'),/在并排栏/)
   await unfold(page,true)
+  const agent = crew(page,'Longe Agent').locator('.crewOpen')
+  assert.equal(await agent.locator('use[href="#i-beside"]').count(),1)
+  await agent.click()
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'sideTitle')
+  await page.locator('#hideSide').click()
   assert.equal(await tile(page,'待办').locator('.deskOpen').getAttribute('aria-current'),'page')
   // A-96. The menu opens, sets beside and takes apart. The rest is in 应用管理.
   await more(page,tile(page,'随记'))
@@ -239,11 +250,12 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
       Number(getComputedStyle(document.querySelector('.appPane[data-slot=side]')).zIndex) > 0]
   })
   assert.deepEqual(across,[0,'side',true])
-  // Dragging #sideGrip updates --mist in lockstep with the resized side panel.
+  // Dragging #sideGrip updates --mist in lockstep with the resized side panel (D-124 starts near 1:1,
+  // leaving main at 600px, so drag right to narrow side while keeping the D-37 landscape threshold).
   const grip = await page.locator('#sideGrip').boundingBox()
   await page.mouse.move(grip.x+grip.width/2,grip.y+100)
   await page.mouse.down()
-  await page.mouse.move(grip.x-100,grip.y+100,{ steps:5 })
+  await page.mouse.move(grip.x+100,grip.y+100,{ steps:5 })
   await page.mouse.up()
   await page.waitForFunction(() => {
     const s = document.getElementById('sideHead').getBoundingClientRect(), d = document.getElementById('deskband').getBoundingClientRect()
@@ -346,7 +358,7 @@ async function readable(page) {
 test('S-52 / A-97 focus survives folding and resizing the desk style picker',async t => {
   const { launch } = await start(t)
   const page = await launch()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'笔记').waitFor()
   await install(page,'随记')
   await install(page,'待办')
   await band(page).locator('.crewOpen').first().focus()
@@ -379,7 +391,7 @@ test('S-52 / A-97 focus survives folding and resizing the desk style picker',asy
 test('S-52 / A-97 desk style popover dismisses on outside clicks including app iframes and trigger toggle',async t => {
   const { launch,errors,outside } = await start(t)
   const page = await launch()
-  await tile(page,'拾页笔记').waitFor()
+  await tile(page,'笔记').waitFor()
   const panel = page.locator('#deskStyles')
   const waitClosed = () => page.locator('#deskStyles:popover-open').waitFor({ state:'hidden' })
   const settledBand = () => page.waitForFunction(() =>
@@ -438,7 +450,7 @@ test('S-52 / A-97 desk style popover dismisses on outside clicks including app i
   assert.notEqual(await page.evaluate(() => document.activeElement?.id),'deskPlace')
 
   // 5. Clicking inside a side-pane iframe also dismisses #deskStyles.
-  await more(page,tile(page,'拾页笔记'),'并排打开')
+  await more(page,tile(page,'笔记'),'并排打开')
   const sideFrameLocator = page.locator('.appPane[data-slot="side"]:not([hidden]) iframe')
   await sideFrameLocator.waitFor()
   await openAndSwitch('shore')
@@ -447,8 +459,8 @@ test('S-52 / A-97 desk style popover dismisses on outside clicks including app i
   await waitClosed()
 
   // 6. A manual command menu (.uiPopup) opened from the desk also dismisses when clicking inside the main iframe.
-  await tile(page,'拾页笔记').hover()
-  await tile(page,'拾页笔记').locator('.deskMore').click()
+  await tile(page,'笔记').hover()
+  await tile(page,'笔记').locator('.deskMore').click()
   await page.locator('.uiPopup:popover-open').waitFor()
   await page.mouse.click(mainFrame.x + 120,mainFrame.y + 120)
   await page.locator('.uiPopup:popover-open').waitFor({ state:'detached' })

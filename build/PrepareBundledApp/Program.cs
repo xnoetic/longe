@@ -87,7 +87,7 @@ async Task CalendarAsync()
     const string file = "apps/calendar-catalog.json", archive = "apps/calendar-program.zip";
     const string project = "runtime/app-worker/Longe.Calendar.Worker/Longe.Calendar.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Calendar.Worker.dll"];
-    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","calendar.js"],
+    await WorkerBundledAsync("calendar","apps/calendar",["calendar.css","almanac.js","scenes.js","controls.js","vibe.js","calendar.js"],
         file,archive,"apps/retired-calendar-identities.json",project,wanted);
 }
 

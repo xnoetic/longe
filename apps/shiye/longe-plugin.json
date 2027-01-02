@@ -1,6 +1,6 @@
 {
   "packageId": "ai.longe.shiye",
-  "name": "拾页笔记",
+  "name": "笔记",
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "index.html",

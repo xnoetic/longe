@@ -277,7 +277,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   // 2. Open Workbench, wire loopback model, authorize READ & WRITE on the manuscript `msId`.
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)
@@ -396,10 +396,10 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
   await card2.locator('.rwState-applied').waitFor()
 
   // 5. Switch back to Shiye -> verify live provenance badges, 1-char user edit -> model_edited, split -> both non-human, merge -> non-human!
-  await page.locator('#openApps').click().catch(() => {})
+  await page.locator('#barBrand').click().catch(() => {})
   const shOpenBtn = page.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true })
   if (await shOpenBtn.isVisible().catch(() => false)) await shOpenBtn.click()
-  else await page.locator('#navApps button', { hasText: '拾页笔记' }).first().click()
+  else await page.locator('#navApps button', { hasText: '笔记' }).first().click()
   const shFrame2 = appFrame(page)
   await shFrame2.locator('#paragraphList .paraCard').nth(2).waitFor({ timeout: 15000 })
 

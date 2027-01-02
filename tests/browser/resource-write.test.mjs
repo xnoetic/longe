@@ -225,7 +225,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   // Open Workbench and connect loopback mock OpenAI-compatible model.
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)
@@ -432,10 +432,10 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
 
   // User edits the same note directly in the real Shiye UI BEFORE clicking Accept!
   const userEditedBody = '用户抢先保存的亲笔内容，绝不可被旧差异卡覆盖！'
-  await page.locator('#openApps').click().catch(() => {})
+  await page.locator('#barBrand').click().catch(() => {})
   const shOpenBtn = page.locator(`#list article[data-key="${shiyeKey}"]`).getByRole('button', { name: '打开', exact: true })
   if (await shOpenBtn.isVisible().catch(() => false)) await shOpenBtn.click()
-  else await page.locator('#navApps button', { hasText: '拾页笔记' }).first().click()
+  else await page.locator('#navApps button', { hasText: '笔记' }).first().click()
   const shFrame2 = appFrame(page)
   await shFrame2.locator('#noteBody').waitFor()
   // Confirm Shiye automatically refreshed to show the Agent's accepted edit & latest revision!
@@ -453,7 +453,7 @@ test('M15 #338 / Write-side resource interface (longe.resource.write@1) & truste
   // Switch back to Workbench!
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   await desk.locator('#input').waitFor()
