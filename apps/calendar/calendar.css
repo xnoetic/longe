@@ -1,5 +1,4 @@
-/* 日历：柔雕白瓷，一页只有一块瓷。写字的那块浮起来，其余直接放在台面上；
-   浮起的键帽只留给选中的和要紧的，别的操作指到才显形。规则见 DESIGN.md「随附应用 · 日历」。 */
+/* 日历：默认清琉（宣纸清琉 / 月夜青墨，对齐 Longe DESIGN.md），应用内可切柔雕白瓷（data-style="baici"，D-151）。 */
 @property --row { syntax: '<length>'; inherits: true; initial-value: 52px; }
 @property --shown { syntax: '<number>'; inherits: true; initial-value: 5; }
 @property --lift { syntax: '<number>'; inherits: true; initial-value: 0; }
@@ -22,7 +21,135 @@
   --leading-ui: 1.55;
   --leading-reading: 1.7;
 
-  /* 影青白瓷 */
+  /* 清琉 · 浅色（宣纸清琉，H=85 / 朱砂 H=26） */
+  --color-canvas: oklch(0.976 0.0045 85);
+  --color-canvas-sunken: oklch(0.942 0.007 85);
+  --color-well: oklch(0.948 0.0065 85);
+  --color-surface: oklch(1 0 0);
+  --color-surface-sunken: oklch(0.966 0.0055 85);
+  --color-raised: oklch(1 0 0);
+  --color-popover: oklch(1 0 0);
+  --color-key: oklch(1 0 0);
+  --color-text: oklch(0.21 0.010 85);
+  --color-hover: oklch(0.942 0.007 85);
+  --color-text-muted: oklch(0.45 0.010 85);
+  --color-text-faint: oklch(0.49 0.010 85);
+  --color-border: oklch(0.896 0.008 85);
+  --color-border-control: oklch(0.60 0.010 85);
+  --color-accent: oklch(0.47 0.16 26);
+  --color-accent-hover: oklch(0.40 0.155 26);
+  --color-accent-subtle: oklch(0.955 0.02 26);
+  --color-on-accent: oklch(1 0 0);
+  --color-jade: oklch(0.455 0.095 162);
+  --color-warning: oklch(0.49 0.11 65);
+  --color-danger: oklch(0.49 0.175 27);
+  --color-danger-subtle: oklch(0.955 0.02 27);
+  --color-selection: oklch(0.90 0.032 32);
+  --daylight: transparent;
+
+  /* 五种状态对五种矿物色 */
+  --glaze-calm: oklch(0.55 0.092 166);
+  --glaze-focused: oklch(0.47 0.115 252);
+  --glaze-joy: oklch(0.60 0.145 44);
+  --glaze-tired: oklch(0.56 0.014 85);
+  --glaze-reflective: oklch(0.46 0.085 316);
+
+  /* 一年里写得多少，同一松烟青玉由浅到深 */
+  --heat-1: oklch(0.84 0.042 166);
+  --heat-2: oklch(0.71 0.068 164);
+  --heat-3: oklch(0.56 0.084 162);
+  --heat-4: oklch(0.42 0.078 160);
+
+  --rim: transparent;
+  --glow: transparent;
+  --edge: var(--color-border);
+  --shade-soft: oklch(0.21 0.010 85 / 0.05);
+  --shade-mid: oklch(0.21 0.010 85 / 0.09);
+  --shade-deep: oklch(0.21 0.010 85 / 0.14);
+  --ceramic-top: var(--color-surface);
+  --ceramic-key: var(--color-key);
+  --shadow-well: inset 0 0 0 1px var(--color-border);
+  --shadow-pill: 0 0 0 1px var(--color-border), 0 1px 2px var(--shade-soft);
+  --shadow-card: 0 0 0 1px var(--color-border), 0 1px 3px var(--shade-soft), 0 8px 24px -16px var(--shade-mid);
+  --shadow-float: 0 0 0 1px var(--color-border), 0 4px 12px -4px var(--shade-mid), 0 16px 36px -12px var(--shade-deep);
+  --shadow-press: inset 0 1px 2px var(--shade-mid);
+
+  --radius-control: 8px;
+  --radius-slab: 14px;
+  --radius-btn: 8px;
+  --radius-seg: 10px;
+  --radius-seg-item: 7px;
+  --radius-day: 9px;
+  --radius-pop: 12px;
+  --radius-card-sm: 12px;
+  --radius-pill: 999px;
+  --side: 28px; /* 页面两侧留白 */
+  --month-width: 280px;
+
+  --instant: 120ms;
+  --state: 200ms;
+  --enter: 220ms;
+  --morph: 260ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* 清琉 · 暗色（月夜青墨，H=240） */
+  --color-canvas: oklch(0.165 0.011 240);
+  --color-canvas-sunken: oklch(0.195 0.012 240);
+  --color-well: oklch(0.205 0.012 240);
+  --color-surface: oklch(0.215 0.013 240);
+  --color-surface-sunken: oklch(0.245 0.014 240);
+  --color-raised: oklch(0.255 0.014 240);
+  --color-popover: oklch(0.235 0.014 240);
+  --color-key: oklch(0.285 0.016 240);
+  --color-hover: oklch(0.24 0.014 240);
+  --color-text: oklch(0.935 0.007 240);
+  --color-text-muted: oklch(0.77 0.012 240);
+  --color-text-faint: oklch(0.67 0.012 240);
+  --color-border: oklch(0.30 0.014 240);
+  --color-border-control: oklch(0.58 0.014 240);
+  --color-accent: oklch(0.75 0.125 26);
+  --color-accent-hover: oklch(0.80 0.105 26);
+  --color-accent-subtle: oklch(0.28 0.04 26);
+  --color-on-accent: oklch(0.17 0.025 26);
+  --color-jade: oklch(0.78 0.105 162);
+  --color-warning: oklch(0.81 0.115 80);
+  --color-danger: oklch(0.76 0.125 27);
+  --color-danger-subtle: oklch(0.275 0.048 27);
+  --color-selection: oklch(0.36 0.045 240);
+  --daylight: transparent;
+
+  --glaze-calm: oklch(0.76 0.095 166);
+  --glaze-focused: oklch(0.70 0.115 252);
+  --glaze-joy: oklch(0.76 0.13 48);
+  --glaze-tired: oklch(0.72 0.014 240);
+  --glaze-reflective: oklch(0.72 0.09 316);
+
+  --heat-1: oklch(0.31 0.036 168);
+  --heat-2: oklch(0.44 0.058 166);
+  --heat-3: oklch(0.60 0.082 164);
+  --heat-4: oklch(0.78 0.10 160);
+
+  --rim: transparent;
+  --glow: transparent;
+  --edge: oklch(0.36 0.016 240);
+  --ceramic-top: var(--color-surface);
+  --ceramic-key: var(--color-key);
+  --shade-soft: oklch(0 0 0 / 0.28);
+  --shade-mid: oklch(0 0 0 / 0.44);
+  --shade-deep: oklch(0 0 0 / 0.64);
+  --shadow-well: inset 0 0 0 1px var(--color-border);
+  --shadow-pill: 0 0 0 1px var(--edge), 0 1px 2px var(--shade-soft);
+  --shadow-card: 0 0 0 1px var(--color-border), 0 10px 28px -16px var(--shade-deep);
+  --shadow-float: 0 0 0 1px var(--edge), 0 16px 36px -12px var(--shade-deep);
+  --shadow-press: inset 0 1px 3px var(--shade-mid);
+}
+
+/* 可选：柔雕白瓷（影青白瓷 / 霁蓝釉） */
+:root[data-style="baici"] {
   --color-canvas: oklch(0.95 0.0068 226);
   --color-canvas-sunken: oklch(0.913 0.0098 226);
   --color-well: oklch(0.914 0.0095 226);
@@ -48,14 +175,12 @@
   --color-selection: oklch(0.885 0.042 192);
   --daylight: oklch(1 0 0 / 0.72);
 
-  /* 五种状态对五种单色釉 */
   --glaze-calm: oklch(0.572 0.085 176);
   --glaze-focused: oklch(0.47 0.115 255);
   --glaze-joy: oklch(0.6 0.15 42);
   --glaze-tired: oklch(0.58 0.018 240);
   --glaze-reflective: oklch(0.46 0.085 316);
 
-  /* 一年里写得多少，同一色由浅到深 */
   --heat-1: oklch(0.8 0.054 190);
   --heat-2: oklch(0.685 0.076 190);
   --heat-3: oklch(0.555 0.082 192);
@@ -77,21 +202,15 @@
 
   --radius-control: 12px;
   --radius-slab: 22px;
-  --radius-pill: 999px;
-  --side: 28px; /* 页面两侧留白 */
-  --month-width: 280px;
-
-  --instant: 120ms;
-  --state: 200ms;
-  --enter: 220ms;
-  --morph: 260ms;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
-  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --radius-btn: 999px;
+  --radius-seg: 999px;
+  --radius-seg-item: 999px;
+  --radius-day: 13px;
+  --radius-pop: 18px;
+  --radius-card-sm: 20px;
 }
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  /* 霁蓝釉：沉下去更深，抬起来更亮，不做白色外光 */
+:root[data-theme="dark"][data-style="baici"] {
   --color-canvas: oklch(0.17 0.017 243);
   --color-canvas-sunken: oklch(0.15 0.017 243);
   --color-well: oklch(0.165 0.018 243);
@@ -131,6 +250,7 @@
   --rim: oklch(1 0 0 / 0.13);
   --glow: transparent;
   --edge: oklch(0.45 0.026 243);
+  --ceramic-top: linear-gradient(148deg, var(--color-raised), var(--color-surface));
   --ceramic-key: linear-gradient(148deg, var(--color-key), oklch(0.332 0.028 243));
   --shade-soft: oklch(0 0 0 / 0.34);
   --shade-mid: oklch(0 0 0 / 0.5);
@@ -184,7 +304,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
 .i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .weekList, .journal, .year, .pop, .heatScroll, .hubSide, .tags, .agendaScroll, .searchList, .vibeFeedScroll { scrollbar-width: thin; scrollbar-color: var(--color-border) transparent; }
 
-/* ---- 瓷面部件 ---- */
+/* ---- 纸笺 / 瓷面部件 ---- */
 .slab { background: var(--ceramic-top); border-radius: var(--radius-slab); box-shadow: var(--shadow-card); }
 .btn {
   display: inline-flex;
@@ -194,7 +314,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
   flex: none;
   min-height: 34px;
   padding: 0 14px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-btn);
   background: var(--ceramic-key);
   box-shadow: var(--shadow-pill);
   color: var(--color-text);
@@ -210,9 +330,13 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
 .btn.quiet:hover:not(:disabled) { background: color-mix(in oklab, var(--color-surface-sunken), var(--color-text) 7%); color: var(--color-text); }
 .btn.quiet:active:not(:disabled) { box-shadow: var(--shadow-press); }
 .btn.primary {
+  background: var(--color-accent);
+  box-shadow: 0 1px 2px var(--shade-mid);
+  color: var(--color-on-accent);
+}
+:root[data-style="baici"] .btn.primary {
   background: linear-gradient(148deg, color-mix(in oklab, var(--color-accent) 90%, white), var(--color-accent) 58%);
   box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.26), inset -1px -1px 0 oklch(0 0 0 / 0.14), 0 3px 9px -2px var(--shade-deep), 0 1px 2px var(--shade-mid);
-  color: var(--color-on-accent);
 }
 .btn.primary:hover:not(:disabled) { background: var(--color-accent-hover); color: var(--color-on-accent); }
 .btn.primary:active:not(:disabled) { box-shadow: inset 0 2px 5px oklch(0 0 0 / 0.32); }
@@ -260,7 +384,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
   display: inline-flex;
   flex: none;
   padding: 3px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-seg);
   background: var(--color-canvas-sunken);
   box-shadow: var(--shadow-well);
 }
@@ -272,7 +396,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
   gap: 6px;
   min-height: 30px;
   padding: 0 15px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-seg-item);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -280,12 +404,12 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
   white-space: nowrap;
   transition: color var(--state) var(--ease);
 }
-.seg button:hover, .seg button[aria-selected="true"], .seg button[aria-pressed="true"] { color: var(--color-text); }
+.seg button:hover, .seg button[aria-selected="true"], .seg button[aria-pressed="true"], .seg button[aria-checked="true"] { color: var(--color-text); }
 .thumb {
   position: absolute;
   top: 0;
   left: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-seg-item);
   background: var(--ceramic-key);
   box-shadow: var(--shadow-pill);
   opacity: 0;
@@ -293,6 +417,8 @@ input::placeholder, textarea::placeholder { color: var(--color-text-muted); opac
   transition: transform var(--enter) var(--ease-enter), width var(--enter) var(--ease-enter), opacity var(--instant) var(--ease);
 }
 .thumb.on { opacity: 1; }
+.styleSwitch { padding: 2px; }
+.styleSwitch button { min-height: 26px; padding: 0 10px; font-size: var(--text-xs); }
 
 /* 记号：日志是实心点，提醒是空心圈 */
 .bead { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; }
@@ -319,11 +445,15 @@ input[type=checkbox] {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 7px;
+  border-radius: 5px;
   background: var(--color-raised);
-  box-shadow: inset 0 0 0 1.5px var(--color-border-control), inset 0 1px 3px 1px var(--shade-soft);
+  box-shadow: inset 0 0 0 1.5px var(--color-border-control);
   cursor: pointer;
   transition: background-color var(--instant) var(--ease), box-shadow var(--instant) var(--ease);
+}
+:root[data-style="baici"] input[type=checkbox] {
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1.5px var(--color-border-control), inset 0 1px 3px 1px var(--shade-soft);
 }
 input[type=checkbox]::before { content: ""; position: absolute; inset: -6px; }
 input[type=checkbox]::after {
@@ -339,8 +469,10 @@ input[type=checkbox]::after {
   transform: rotate(42deg) scale(0.7);
   transition: opacity var(--instant) var(--ease), transform var(--state) var(--ease-enter);
 }
-input[type=checkbox]:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--color-jade), inset 0 1px 3px 1px var(--shade-soft); }
-input[type=checkbox]:checked { background: var(--color-jade); box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.24), 0 1px 3px var(--shade-mid) !important; }
+input[type=checkbox]:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--color-jade); }
+:root[data-style="baici"] input[type=checkbox]:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--color-jade), inset 0 1px 3px 1px var(--shade-soft); }
+input[type=checkbox]:checked { background: var(--color-jade); box-shadow: none !important; }
+:root[data-style="baici"] input[type=checkbox]:checked { box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.24), 0 1px 3px var(--shade-mid) !important; }
 input[type=checkbox]:checked::after { opacity: 1; transform: rotate(42deg); }
 input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 :root[data-theme="dark"] input[type=checkbox] { background-color: var(--color-well); }
@@ -363,9 +495,9 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .statusLine:not(:empty)::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .statusLine.ok { color: var(--color-jade); }
 .statusLine.error { color: var(--color-danger); }
-.tools { display: flex; align-items: center; gap: 4px; margin-right: -9px; }
+.tools { display: flex; align-items: center; gap: 6px; margin-right: -9px; }
 /* 搜索平时是一枚图标，点进去才拉开；有字就一直开着。收着时图标贴页边，拉开后外框贴页边 */
-.search { --wide: 272px; position: relative; display: flex; align-items: center; justify-content: flex-end; width: 36px; height: 36px; padding-right: 5px; overflow: hidden; border: 1px solid transparent; border-radius: var(--radius-pill); transition: width var(--enter) var(--ease-enter), margin-right var(--enter) var(--ease-enter), background-color var(--instant) var(--ease), border-color var(--instant) var(--ease); }
+.search { --wide: 272px; position: relative; display: flex; align-items: center; justify-content: flex-end; width: 36px; height: 36px; padding-right: 5px; overflow: hidden; border: 1px solid transparent; border-radius: var(--radius-btn); transition: width var(--enter) var(--ease-enter), margin-right var(--enter) var(--ease-enter), background-color var(--instant) var(--ease), border-color var(--instant) var(--ease); }
 .search .i { color: var(--color-text-muted); }
 .search > .i { position: absolute; left: 8.5px; }
 /* 收着时输入框也是展开后的宽度，由外框裁掉：内宽为零的输入框，光标会站错地方 */
@@ -412,7 +544,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   transform: translate(calc(var(--col, 0) * 100%), calc(var(--line, 0) * 100%));
   transition: transform var(--enter) var(--ease-enter), opacity var(--instant) var(--ease);
 }
-.keycap::before { content: ""; display: block; height: 100%; border-radius: 13px; background: var(--ceramic-key); box-shadow: var(--shadow-pill); }
+.keycap::before { content: ""; display: block; height: 100%; border-radius: var(--radius-day); background: var(--ceramic-key); box-shadow: var(--shadow-pill); }
 .keycap.off { opacity: 0; }
 .keycap.still { transition: none; }
 .dayCell {
@@ -423,11 +555,11 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   justify-content: center;
   min-width: 0;
   padding-top: 4px;
-  border-radius: 13px;
+  border-radius: var(--radius-day);
   color: var(--color-text);
   line-height: 1;
 }
-.dayCell::before { content: ""; position: absolute; inset: 2px 1px; border-radius: 13px; transition: background-color var(--instant) var(--ease); }
+.dayCell::before { content: ""; position: absolute; inset: 2px 1px; border-radius: var(--radius-day); transition: background-color var(--instant) var(--ease); }
 .dayCell:hover:not(.selected, :disabled)::before { background: var(--color-hover); }
 .dayCell:active:not(.selected, :disabled)::before { box-shadow: var(--shadow-press); }
 .dayCell > * { position: relative; }
@@ -681,8 +813,10 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .heatMonths { grid-template-columns: repeat(var(--weeks, 53), var(--pitch)); }
   .heatGrid { grid-template-columns: repeat(var(--weeks, 53), calc(var(--pitch) - 3px)); }
 }
-.hmCell, .heatKey i { position: relative; aspect-ratio: 1; border-radius: 28%; background: var(--color-well); box-shadow: inset 0 1px 1.5px var(--shade-soft), inset 0 -1px 0 var(--rim); }
-:is(.hmCell, .heatKey i):is(.lv1, .lv2, .lv3, .lv4) { box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.22), 0 1px 2px var(--shade-soft); }
+.hmCell, .heatKey i { position: relative; aspect-ratio: 1; border-radius: 3px; background: var(--color-well); box-shadow: inset 0 0 0 1px var(--color-border); }
+:is(.hmCell, .heatKey i):is(.lv1, .lv2, .lv3, .lv4) { box-shadow: none; }
+:root[data-style="baici"] :is(.hmCell, .heatKey i) { border-radius: 28%; box-shadow: inset 0 1px 1.5px var(--shade-soft), inset 0 -1px 0 var(--rim); }
+:root[data-style="baici"] :is(.hmCell, .heatKey i):is(.lv1, .lv2, .lv3, .lv4) { box-shadow: inset 1px 1px 0 oklch(1 0 0 / 0.22), 0 1px 2px var(--shade-soft); }
 .lv1 { background: var(--heat-1) !important; }
 .lv2 { background: var(--heat-2) !important; }
 .lv3 { background: var(--heat-3) !important; }
@@ -699,7 +833,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .terms h2 { padding: 0 0 10px 14px; color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-medium); }
 .termsGallery { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 22px 12px; }
 /* 画直接落在台面上，指到哪一幅，哪一幅才浮起来 */
-.termCard { overflow: hidden; padding: 6px 6px 10px; border-radius: 20px; text-align: left; transition: transform var(--instant) var(--ease), background-color var(--instant) var(--ease), box-shadow var(--state) var(--ease); }
+.termCard { overflow: hidden; padding: 6px 6px 10px; border-radius: var(--radius-card-sm); text-align: left; transition: transform var(--instant) var(--ease), background-color var(--instant) var(--ease), box-shadow var(--state) var(--ease); }
 .termCard canvas { display: block; width: 100%; aspect-ratio: 16 / 9; mask-image: linear-gradient(to right, transparent, black 14%, black 86%, transparent), linear-gradient(to bottom, transparent, black 26%); mask-composite: intersect; }
 .termCard:hover { background: var(--ceramic-top); box-shadow: var(--shadow-card); }
 .termCard:active { transform: scale(0.985); }
@@ -899,7 +1033,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   z-index: 30;
   overflow-y: auto;
   padding: 6px;
-  border-radius: 18px;
+  border-radius: var(--radius-pop);
   background: var(--color-popover);
   box-shadow: var(--shadow-float);
   animation: pop var(--enter) var(--ease-enter);
@@ -1060,6 +1194,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .seg button { padding: 0 12px; }
   .search { --wide: calc(100vw - var(--side) * 2); }
   .tools:has(#exportIcsBtn:not([hidden])) .search { --wide: calc(100vw - var(--side) * 2 - 48px); }
+  .tools:has(.search:is(:focus-within, .set)) .styleSwitch { display: none; }
   .agendaScroll { padding-inline: 14px; }
   .termsGallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .heat { padding: 20px; }

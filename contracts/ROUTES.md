@@ -125,6 +125,8 @@
 | `GET` | `/api/preferences` | Preferences & Rail | `covered` |
 | `POST` | `/api/preferences` | Preferences & Rail | `covered` |
 | `POST` | `/api/preferences/instructions-folder` | Preferences & Rail | `covered` |
+| `GET` | `/api/preferences/ui-styles` | Preferences & Rail | `covered` |
+| `POST` | `/api/preferences/ui-styles` | Preferences & Rail | `covered` |
 | `POST` | `/api/preview` | Host & Apps | `covered` |
 | `GET` | `/api/previous` | Host & Apps | `covered` |
 | `GET` | `/api/projects` | Remote Daemon (D-141) | `covered` |

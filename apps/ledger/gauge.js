@@ -20,6 +20,7 @@ function createGlazeVessel({ vesselEl, canvasEl, svgEl, onSelectMonth }) {
   let curMode = 0
   let curLabels = ['7月', '8月', '9月', '10月', '11月', '12月']
   let isDark = false
+  let uiStyle = 'qingliu'
   let isVisible = true
   let rafId = 0
 
@@ -130,7 +131,10 @@ function createGlazeVessel({ vesselEl, canvasEl, svgEl, onSelectMonth }) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
 
-    const palGood = isDark ? [92, 178, 175] : [76, 152, 150]
+    const baici = uiStyle === 'baici'
+    const palGood = baici
+      ? (isDark ? [92, 178, 175] : [76, 152, 150])
+      : (isDark ? [94, 188, 152] : [62, 148, 122])
     const palExp  = isDark ? [168, 134, 114] : [178, 128, 102]
     const palOver = isDark ? [224, 154, 88] : [214, 126, 62]
     const rgb = anim.tone <= 1 ? lerpColor(palGood, palExp, clamp(anim.tone)) : lerpColor(palExp, palOver, clamp(anim.tone - 1))
@@ -142,13 +146,13 @@ function createGlazeVessel({ vesselEl, canvasEl, svgEl, onSelectMonth }) {
     for (let x = 0; x <= w; x += 6) ctx.lineTo(x, waterY + 2 + Math.sin(x * 0.022 - anim.phase * 0.9) * (amp * 0.72))
     ctx.lineTo(w, h)
     ctx.closePath()
-    ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${isDark ? 0.16 : 0.14})`
+    ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${baici ? (isDark ? 0.16 : 0.14) : (isDark ? 0.14 : 0.11)})`
     ctx.fill()
 
     const grad = ctx.createLinearGradient(0, waterY - 4, 0, h)
-    grad.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${isDark ? 0.34 : 0.26})`)
-    grad.addColorStop(0.55, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${isDark ? 0.22 : 0.19})`)
-    grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${isDark ? 0.30 : 0.28})`)
+    grad.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${baici ? (isDark ? 0.34 : 0.26) : (isDark ? 0.28 : 0.21)})`)
+    grad.addColorStop(0.55, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${baici ? (isDark ? 0.22 : 0.19) : (isDark ? 0.18 : 0.15)})`)
+    grad.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${baici ? (isDark ? 0.30 : 0.28) : (isDark ? 0.24 : 0.22)})`)
 
     ctx.beginPath()
     ctx.moveTo(0, h)
@@ -164,8 +168,10 @@ function createGlazeVessel({ vesselEl, canvasEl, svgEl, onSelectMonth }) {
       if (x === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.78)'
-    ctx.lineWidth = 1.4
+    ctx.strokeStyle = baici
+      ? (isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.78)')
+      : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${isDark ? 0.56 : 0.48})`
+    ctx.lineWidth = baici ? 1.4 : 1.2
     ctx.stroke()
 
     const moving = Math.abs(anim.refY - anim.targetRefY) > 0.002 || anim.pts.some((v, i) => Math.abs(v - anim.targetPts[i]) > 0.002)
@@ -231,6 +237,10 @@ function createGlazeVessel({ vesselEl, canvasEl, svgEl, onSelectMonth }) {
     },
     setDark(dark) {
       isDark = dark
+      if (isVisible) drawFrame(performance.now(), true)
+    },
+    setStyle(style) {
+      uiStyle = style === 'baici' ? 'baici' : 'qingliu'
       if (isVisible) drawFrame(performance.now(), true)
     },
     setVisible(vis) {

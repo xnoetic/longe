@@ -264,6 +264,8 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(BuiltinServices.Distribution))]
 [JsonSerializable(typeof(ShellPreferences))]
 [JsonSerializable(typeof(ShellPreferencesPatch))]
+[JsonSerializable(typeof(AppUiStyleView))]
+[JsonSerializable(typeof(AppUiStylePatch))]
 [JsonSerializable(typeof(RailView))]
 [JsonSerializable(typeof(StorageScanInput))]
 [JsonSerializable(typeof(StorageCleanInput))]

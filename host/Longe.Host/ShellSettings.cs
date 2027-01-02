@@ -321,6 +321,64 @@ internal sealed class RailSettings(string home)
         ids.All(id=>id is {Length:>=16 and <=128} && id.All(char.IsAsciiHexDigitLower));
 }
 
+internal sealed record AppUiStyleView(IReadOnlyDictionary<string,string> Styles,long Revision);
+
+internal sealed record AppUiStylePatch(string AppId,string Style);
+
+// D-151. Per-app UI style overrides ("qingliu" default, optional "baici") live in an additive
+// profile file so shell-preferences-v1.json stays strictly rollback-compatible under Strict JSON.
+internal sealed class AppUiStyleSettings(string home)
+{
+    private const string Name="app-ui-styles-v1.json";
+    private const int MaxEntries=256;
+    private readonly Lock gate=new();
+
+    internal AppUiStyleView Read()
+    {
+        lock (gate)
+        {
+            var info=new FileInfo(Path.Combine(home,Name));
+            if (!info.Exists && info.LinkTarget==null && !Directory.Exists(info.FullName))
+                return new(new Dictionary<string,string>(StringComparer.Ordinal),0);
+            AppUiStyleView value;
+            try { value=DevelopmentProfile.Load(home,Name,64*1024,HostJsonContext.Strict.AppUiStyleView); }
+            catch (System.Text.Json.JsonException) { throw new HostError("READ_ONLY"); }
+            if (value.Revision is <1 or >=9007199254740991L || !Valid(value)) throw new HostError("READ_ONLY");
+            return value;
+        }
+    }
+
+    internal AppUiStyleView Set(AppUiStylePatch input)
+    {
+        lock (gate)
+        {
+            if (input==null || !ValidAppId(input.AppId) || input.Style is not ("qingliu" or "baici"))
+                throw new HostError("BAD_INPUT", 400);
+            var current=Read();
+            var nextMap=new Dictionary<string,string>(current.Styles,StringComparer.Ordinal);
+            var existing=nextMap.TryGetValue(input.AppId,out var prev) ? prev : "qingliu";
+            if (existing==input.Style) return current;
+            if (input.Style=="qingliu") nextMap.Remove(input.AppId);
+            else
+            {
+                if (!nextMap.ContainsKey(input.AppId) && nextMap.Count>=MaxEntries) throw new HostError("BAD_INPUT", 400);
+                nextMap[input.AppId]="baici";
+            }
+            var next=new AppUiStyleView(nextMap,Math.Max(1,current.Revision+1));
+            DevelopmentProfile.Store(home,Name,next,HostJsonContext.Strict.AppUiStyleView);
+            return next;
+        }
+    }
+
+    private static bool Valid(AppUiStyleView view) =>
+        view.Styles!=null && view.Styles.Count<=MaxEntries &&
+        view.Styles.All(kv=>ValidAppId(kv.Key) && kv.Value is "qingliu" or "baici");
+
+    private static bool ValidAppId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && id.Length is >=1 and <=128 &&
+        id.All(c=>char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+}
+
 internal sealed record RailGroupView(IReadOnlyList<string> CollapsedGroups,long Revision);
 
 // D-106 / R-12 / D-16 / D-103. Group collapse state lives in an additive profile file so

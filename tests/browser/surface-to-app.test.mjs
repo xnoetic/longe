@@ -201,6 +201,8 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   const installedFrame=app(page)
   await installedFrame.locator('main#v .slab').waitFor({timeout:20000})
   await settled(page)
+  assert.equal(await installedFrame.locator('html').getAttribute('data-style'),'qingliu','packed surface app must default to Qingliu')
+  assert.equal(await installedFrame.locator('#uiStyleSwitch [data-ui-style="qingliu"]').getAttribute('aria-checked'),'true')
   assert.equal(await installedFrame.locator('button.btn').count(),0,'stripped conversation button must not exist in installed app')
   await installedFrame.locator('label').filter({hasText:'进阶方案'}).click()
   await installedFrame.locator('.chk label').filter({hasText:'准备材料'}).click()
@@ -210,6 +212,17 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   await setTheme(page,true)
   await shot(page,'surface-app-running-dark')
   await setTheme(page,false)
+  // D-151: a save that fails puts the saved style back and says so.
+  const refuseStyle=route=>route.request().method()==='POST'?route.fulfill({status:503,json:{code:'UNAVAILABLE'}}):route.fallback()
+  await page.route('**/api/preferences/ui-styles',refuseStyle)
+  await installedFrame.locator('#uiStyleSwitch [data-ui-style="baici"]').click()
+  await waitText(installedFrame.locator('#s'),'界面风格没有存上，已换回原来的风格。')
+  await installedFrame.locator('main#v .slab:not([data-style])').waitFor()
+  await page.unroute('**/api/preferences/ui-styles',refuseStyle)
+  await installedFrame.locator('#uiStyleSwitch [data-ui-style="baici"]').click()
+  await installedFrame.locator('html[data-style="baici"]').waitFor()
+  await installedFrame.locator('main#v .slab[data-style="baici"]').waitFor()
+  await shot(page,'surface-app-running-baici')
 
   // Original kept desk surface remains intact, shows 已做成独立应用, and no longer prompts.
   {
@@ -233,6 +246,9 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   await reopened.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
   const againFrame=app(reopened)
   await againFrame.locator('main#v .slab').waitFor({timeout:20000})
+  assert.equal(await againFrame.locator('html').getAttribute('data-style'),'baici','packed surface app Baici style must persist across cold restart')
+  assert.equal(await againFrame.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'),'true')
+  assert.equal(await againFrame.locator('main#v .slab').getAttribute('data-style'),'baici')
   assert.equal(await againFrame.locator('.chk input').first().isChecked(),true,'checklist edit must persist across cold restart')
   assert.equal(await againFrame.locator('.chk input').nth(1).isChecked(),true,'the edit made just before closing must persist')
   assert.equal(await againFrame.locator('label').filter({hasText:'进阶方案'}).locator('input').isChecked(),true,'choice edit must persist across cold restart')
