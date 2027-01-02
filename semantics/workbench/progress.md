@@ -23,7 +23,7 @@
 | F-16 | 验收通过 | #335 问 Agent。macOS arm64 上通过灯下浏览器验收与临时集成全量门禁。 |
 | F-17 | 验收通过 | M15、#339 第 2 部分：工作台 `typeset_manuscript` 工具（复用 Host 按文件代发链）、双重授权门禁（书稿写入授权 + 每份书稿试排同意）、一轮 20 次上限与频率限制尊重、轨迹逐次可见且可随时停止、待决差异卡接受后自动唤醒复试、缺登录/缺同意原处受信按钮与依据仅记格式版本号不写正文；已通过 Lean 328 向量回放、`ManuscriptTypesetAgentTests` 与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 与真实在线模型未验证）。 |
 | F-18 | 验收通过 | M15、#340、#341：书稿发布红线（M15-13），Agent 绝无对外发布工具也无一次性发布许可，即便完全访问档位叠加读写授权与试排同意、已通过试排的书稿同样发不出去，回执仅存拾页不写会话轨迹；已通过 `ExternalPublish.lean` 形式化证明、`ManuscriptTypesetAgentTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`，macOS arm64；真实在线模型、线上 `dengxia.ai` 与 Linux/Windows 实机未验证）。 |
-| F-19 | 提出 | 用公开的白瓷组件在 Longe Agent 的回答里显示一次性界面。 |
+| F-19 | 验收通过 | #394、D-135　桌面 Longe Agent 按需取本地白瓷画法、目录和样例，一次修正、文字回退、按钮草稿与工具轨迹已接入；已在 macOS arm64 通过 Lean 32 向量回放与公理审计、`Longe.Agent.Tests` 白瓷专项、`workbench-generated-ui.test.mjs` 真实 Chromium 验收及本机完整门禁验证（真实在线模型与 Linux/Windows 实机未验证）。 |
 
 ## 场景
 
@@ -111,12 +111,12 @@
 | S-90 | 完成 | #230　M7 02：托管工作树五重保守准入、严格非强制 `git worktree remove`、元数据层回挂（零改 `.events`）、解档续写显式二选一、`STORAGE_PAUSED` 逃生放行、默认关闭开关与 `./lg worktree preview` 已实现。 |
 | S-91 | 完成 | D-106 / F-14　多执行者会话聚组、自定义标签与收起态首选标签直达。已通过 Lean 140 向量回放、单测与 `session-groups.test.mjs` 回环浏览器验收（1024×768 浅/深色、702×587 紧凑窗、重启保留与 `shell-rail-groups-v1.json` 独立持久化）。 |
 | S-92 | 完成 | D-106 / F-14　对话顶栏同组切换条、改首选标签、同组新建（待落组意图与空白会话隔离）与 `@` 同组跨未绑定/项目双向优先引用（弹窗明示当前会话目的地）。已通过单测与主窗/独立窗浏览器验收。 |
-| S-93 | 完成 | D-106 / F-14　移出成员、一键拆散与撤销（`restoreGroup`）、自定义标签管理（首次建议词与设置页增删改调序）、按标签筛选与搜索自动展开。已通过单测与浏览器验收。 |
+| S-93 | 完成 | D-106 / F-14　移出成员、一键拆散与撤销（`restoreGroup`）、自定义标签管理（首次建议词、设置页增删改调序、保留草稿与跨窗改名确认）、按标签筛选与搜索自动展开。已通过单测与浏览器验收。 |
 | S-94 | 完成 | D-106 / F-14　跨项目 `CROSS_PROJECT` 拒收、异项目绑定自动离组与故障注入重启对账、忙会话归档拦截与部分失败精确撤销、双窗并发 `STALE`、`STORAGE_PAUSED`、Layer 4 清理保护与损坏只读降级。已通过 Lean 回放、单测与浏览器验收。 |
 | S-96 | 完成 | #333 / F-15　回答上的「收进笔记」按钮（Agent 零工具）、原处补装补接、未授权材料跨应用确认与无痕会话零指针/零痕迹保护，已通过 `NoteCaptureAgentTests`、`NoteCaptureTests` 与 `note-capture.test.mjs` 浏览器验收。 |
 | S-97 | 完成 | #335 / F-16　问 Agent。选段核对、关页重开、密级拦截、无痕和出处回查。 |
 | S-98 | 完成 | #339 第 2 部分 / F-17　工作台 `typeset_manuscript` 工具、书稿写入授权 + 试排同意双重门禁、一轮 20 次上限与停止响应、差异卡接受后自动复试、缺条件原处补齐按钮与格式版本依据记录均已通过 `ManuscriptTypesetAgentTests` 与 `manuscript-typeset.test.mjs` 真实 Chromium 验收；真实 `dengxia.ai` 与真实在线模型未验证。 |
 | S-99 | 完成 | #340 / F-18：Agent 绝无发布/改分组/撤回工具与无一次性发布许可（M15-13），完全访问档位 + 书稿读写授权 + 已同意并试排通过的书稿下伪造发布工具调用被拒且零出网请求，回执只存拾页不写会话轨迹，已通过 `ExternalPublish.lean`、`ManuscriptTypesetAgentTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
-| S-100 | 进行中 | 接入对话绘制、本地交互和回看。 |
-| S-101 | 进行中 | 限制为一次修正，失败保留文字。 |
-| S-102 | 进行中 | 按钮只填草稿，发送由用户决定。 |
+| S-100 | 完成 | #394　真实工作台与本机模拟模型绘制并调整月供，重启按初值回看，未追加模型请求。 |
+| S-101 | 完成 | #394　首次校验失败可修正一次，再错保留文字。普通代码和未完成的描述不生成界面。 |
+| S-102 | 完成 | #394　选套餐后只填可编辑的原话，不自动发送，已有文字、附件和其他会话不被覆盖。 |
