@@ -235,11 +235,19 @@ public sealed class SurfaceAppTests : IDisposable
         async Task<bool> Prompts() => Assert.IsType<Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<SurfaceDetail>>(
             await SurfaceRoutes.Handle(new("read", Id: kept.Id), store, center, null, default)).Value!.ShouldPrompt;
         Assert.True(await Prompts());
-        await center.SwitchDeveloperModeAsync(new(false, true));
-        Assert.False(await Prompts());
-        Assert.Equal("DENIED", (await Assert.ThrowsAsync<HostError>(() =>
-            SurfaceRoutes.Handle(new("pack", Id: kept.Id), store, center, null, default))).Code);
-        await center.SwitchDeveloperModeAsync(new(true, true));
-        Assert.True(await Prompts());
+        var appsDir = Path.Combine(home, "applications");
+        var privateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(appsDir, privateMode | UnixFileMode.GroupRead);
+            try
+            {
+                Assert.False(await Prompts());
+                Assert.Equal("READ_ONLY", (await Assert.ThrowsAsync<HostError>(() =>
+                    SurfaceRoutes.Handle(new("pack", Id: kept.Id), store, center, null, default))).Code);
+            }
+            finally { File.SetUnixFileMode(appsDir, privateMode); }
+            Assert.True(await Prompts());
+        }
     }
 }

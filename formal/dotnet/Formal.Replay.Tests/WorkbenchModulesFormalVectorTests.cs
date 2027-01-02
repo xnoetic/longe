@@ -53,7 +53,6 @@ public sealed class WorkbenchModulesFormalVectorTests
                 var outAdmit = WorkbenchModuleRules.AdmitTakeover(
                     ParseModule(v.GetString("module")),
                     v.GetBoolean("supersedes"),
-                    v.GetBoolean("devMode"),
                     v.GetBoolean("bundled"));
                 Assert.Equal(v.GetString("expected"), outAdmit);
                 break;
@@ -119,7 +118,8 @@ public sealed class WorkbenchModulesFormalVectorTests
     {
         var counts = FormalVectors.All(FileName).GroupBy(v => v.Op).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(["admit", "step", "viewAlive", "viewQuota"], counts.Keys.Order());
-        Assert.Equal(24, counts["admit"]);
+        // R-91: three module kinds × supersedes × bundled signer.
+        Assert.Equal(3 * 2 * 2, counts["admit"]);
         Assert.Equal(156, counts["step"]);
         Assert.Equal(32, counts["viewAlive"]);
         Assert.Equal(8, counts["viewQuota"]);

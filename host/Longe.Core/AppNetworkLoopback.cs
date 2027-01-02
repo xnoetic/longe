@@ -2,14 +2,13 @@ using System.Text.Json;
 
 namespace Longe.Core;
 
-/// <summary>R-77. Persisted per-profile developer-mode loopback origin allowlist.
-/// Stored separately from <c>developer-mode.json</c> so older Host readers never reject unknown fields.</summary>
+/// <summary>R-77. Persisted per-profile loopback origin allowlist.</summary>
 public sealed record AppNetworkLoopbackRecord(string[] Origins)
 {
     public const string File = "app-network-loopback.json";
 }
 
-/// <summary>R-77. Reads and writes the per-origin developer-mode loopback allowlist.
+/// <summary>R-77. Reads and writes the per-origin loopback allowlist.
 /// Fail-closed: missing or unreadable file yields an empty allowlist.</summary>
 public static class AppNetworkLoopbackStore
 {

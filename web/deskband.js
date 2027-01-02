@@ -576,14 +576,8 @@ export function createDeskband(ctx) {
       throw error
     }
   }
-  // R-49. Packing here needs developer mode. The owner closed it, so say that first and leave the choice to them.
-  const modeClosed = () => {
-    if (ctx.packable()) return []
-    const row = node('div',null,'shelfClosed')
-    row.append(node('p','开发者模式关着。随带的应用要在这台电脑上打包，先打开它才能装。','deskNote'),
-      button('打开开发者模式',() => { close();ctx.openMode() },'secondary'))
-    return [row]
-  }
+  // R-49, R-61. A read-only profile cannot sign an application.
+  const packingNotice = () => ctx.packable() ? [] : [node('p','现在无法在本机打包，请在应用管理里查看原因。','deskNote')]
   const installed = item => present().find(a => a.id === item.packageId)
   function shelfRow(item,epoch) {
     const row = node('div',null,'shelfRow'), text = node('div'), had = installed(item)
@@ -606,14 +600,14 @@ export function createDeskband(ctx) {
       button('从文件添加',() => { close();ctx.choose() },'secondary'),
       ...(ctx.packable() ? [button('从文件夹打包',() => { close();ctx.pack() },'secondary')] : []))
     const rows = (title,list) => list.length ? [node('h3',title),...list.map(item => shelfRow(item,epoch))] : []
-    modal('添加应用',[own,...modeClosed(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
-      node('p','装上的都能拆开看、照自己的意思改。Longe 只收开源的应用。','deskNote')],[])
+    modal('添加应用',[own,...packingNotice(),...rows('Longe 随带的应用',items.filter(i => !i.agent)),...rows('Agent',items.filter(i => i.agent)),
+      node('p','装上的应用都能拆开看。只含清单和一个页面的本机应用，还可以自己改。','deskNote')],[])
   }
   async function addAgent() {
     const epoch = ++dialogEpoch
     const items = (await readShelf(true)).filter(i => i.agent)
     if (epoch !== dialogEpoch) return
-    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...modeClosed(),...items.map(item => shelfRow(item,epoch)),
+    modal('装一个 Agent',[node('p','每位 Agent 也是一款应用，可以同时装几位。装上以后，在输入框右上角就能换着用。','deskNote'),...packingNotice(),...items.map(item => shelfRow(item,epoch)),
       node('p','Claude Code 本体不是开源软件，这里开源的是它的外壳。','deskNote')],[button('谁来管案头',() => chooseSteward(),'secondary')])
   }
 
@@ -671,22 +665,26 @@ export function createDeskband(ctx) {
       save.disabled = true
       problem.hidden = true
       try {
-        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version })
+        const packed = await api('source/'+app.key,{ text:text.value,name:name.value,version:source.version,digest:source.digest })
         if (epoch !== dialogEpoch || !document.getElementById('modal').open) return
         close()
         ctx.review(packed.preview,packed.package,'你改过的「'+source.name+'」')
       } catch (e) {
         if (epoch !== dialogEpoch) return
-        problem.textContent = e.message
+        problem.textContent = e.code === 'STALE' ? '这款应用已被改动。请先复制你的修改，再重新拆开。' : e.message
         problem.hidden = false
-        save.disabled = false
+        save.disabled = e.code === 'STALE'
+        problem.scrollIntoView({ block:'nearest' })
       }
     },'primary')
-    const whyReadOnly = !source.own ? '这一份不是在这台电脑上打的包，先只能看。' :
-      !ctx.packable() ? '开发者模式关着，先只能看。打开它以后就能改。' :
+    // R-48, R-77. Show exactly the destinations declared in the same verified source we display.
+    const destinations = JSON.parse(source.manifest).network || []
+    const whyReadOnly = !source.own ? '只有本机打包、只含清单和一个页面的应用可以改。' :
+      !ctx.packable() ? '现在无法在本机打包，只能查看源码。' :
       '这款应用现在没有启用，先只能看。在应用管理里启用它以后就能改。'
     modal('拆开「'+source.name+'」',[label,node('p',source.entry+'，第 '+source.version+' 版','deskNote'),text,manifest,
-      node('p','它不联网：Longe 现在不让应用自己上网，所以这里没有外部请求可看。','deskNote'),
+      ...(destinations.length ? [node('h3','联网目的地'),ctx.networkList(destinations)] :
+        [node('p','清单没有声明联网目的地。','deskNote')]),
       ...(mine ? [] : [node('p',whyReadOnly,'deskNote')]),problem],
     [button('合上',close,'secondary'),...(mine ? [save] : [])])
     document.getElementById('modal').classList.add('apart')

@@ -14,7 +14,7 @@ import Formal.MemorySelectionVectors
 import Formal.LiupeiReinsVectors
 import Formal.AdmissionVectors
 import Formal.DependenciesVectors
-import Formal.DeveloperModeVectors
+import Formal.LocalPackageVectors
 import Formal.TurnCheckVectors
 import Formal.ColdReviewVectors
 import Formal.WorkerIsolationVectors
@@ -62,7 +62,7 @@ def manifest : List Formal.VectorFile :=
   [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Workbench.ledgerVectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile,
     Formal.ContextMeter.vectorFile,
     Formal.MemorySelection.vectorFile,
-    Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile,
+    Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.LocalPackage.vectorFile,
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile, Formal.MemoryDelivery.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,
     Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile, Formal.Command.vectorFile,
