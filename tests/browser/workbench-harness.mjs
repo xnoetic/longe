@@ -64,7 +64,7 @@ async function reinstall(page){
   const modal=page.locator('#modal[open]')
   await page.locator('#modal[open] .bundledList, #modal[open] #actions .primary').first().waitFor()
   if (await modal.locator('.bundledList').isVisible()) {
-    await modal.getByRole('button',{name:'重新安装Agent 工作台',exact:true}).click()
+    await modal.getByRole('button',{name:'重新安装'+appName,exact:true}).click()
   }
   await modal.getByText(/安装「Agent 工作台」/).waitFor()
   assert.match(await modal.innerText(),/签名验证通过/)
@@ -283,7 +283,7 @@ async function say(page,text,wait=true){
   if(wait)await desk.locator('#record [data-kind=answer]').last().waitFor()
 }
 async function management(page){
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
 }
 async function checkGeometry(page,width,height,owner=false){
