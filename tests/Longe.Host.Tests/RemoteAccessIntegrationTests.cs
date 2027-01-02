@@ -20,7 +20,7 @@ namespace Longe.Host.Tests;
 /// End-to-end loopback tests verifying:
 /// 1) LocalServer stays strictly on 127.0.0.1 and rejects non-loopback Host/Origin before and after enabling remote access;
 /// 2) Local owner UI routes reject lg and unconfirmed toggles;
-/// 3) RemoteTunnel deterministically returns 403 for TerminalHub, developer pack, install/uninstall, model key edits, folder grants, and fullAccess;
+/// 3) RemoteTunnel deterministically returns 403 for TerminalHub, local packaging, install/uninstall, model key edits, folder grants, and fullAccess;
 /// 4) Side-effect requests require a one-shot structured confirmation card bound to (targetVersion, payloadHash);
 /// 5) One-click device revoke and global emergency disconnect emit n_r-bound revocation notices and immediately sever active tunnels & reject subsequent requests/reconnects.
 /// </summary>
@@ -298,8 +298,8 @@ public sealed class RemoteAccessIntegrationTests
             {
                 ("POST", "/api/terminal/open", new { client = "remote", cols = 80, rows = 24 }),
                 ("GET", "/api/terminal", null),
-                ("POST", "/api/developer/pack", new { folder = "/tmp/pkg" }),
-                ("POST", "/api/developer", new { enabled = true, confirmed = true }),
+                ("POST", "/api/pack", new { folder = "/tmp/pkg" }),
+                ("POST", "/api/pack/folder", new { }),
                 ("POST", "/api/actions", new { action = "install", requestId = "x" }),
                 ("POST", "/api/actions", new { action = "uninstall", requestId = "y" }),
                 ("POST", "/api/service", new { operation = "providers", apiKey = "sk-test" }),
@@ -476,7 +476,7 @@ public sealed class RemoteAccessIntegrationTests
 
             // Zero plaintext leak in simulated relay capture across the entire run
             var captured = string.Join("\n", relay.CapturedEnvelopes);
-            foreach (var secret in new[] { "我的手机", "平板", "hello-bound", "/api/terminal/open", "/api/developer/pack", "sk-test" })
+            foreach (var secret in new[] { "我的手机", "平板", "hello-bound", "/api/terminal/open", "/api/pack", "sk-test" })
                 Assert.DoesNotContain(secret, captured, StringComparison.OrdinalIgnoreCase);
 
             await app.StopAsync();

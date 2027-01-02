@@ -26,19 +26,33 @@ internal static class HostRoutes
         RemoteAccessStore remoteStore,
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
-        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        RemoteDaemonService? remoteDaemon = null,
+        RemoteClientBridge? remoteBridge = null,
+        CalendarVibeService? calendarVibe = null,
+        INoteSubanExecutor? noteSubanExecutor = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
+        WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
         UsageRoutes.Map(app, center);
         WiringRoutes.Map(app, access, center);
         AppWorkerRoutes.Map(app, center);
         AppNetworkRoutes.Map(app, center);
         AppAccountRoutes.Map(app, center);
+        GitHubActionRoutes.Map(app, center);
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);
+        SurfaceRoutes.Map(app,center,cleaner.Home,health,borrowDesk);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
+        if (remoteDaemon is not null)
+            RemoteDaemonRoutes.Map(app, remoteDaemon, borrowDesk, cleaner.Home);
+        if (remoteBridge is not null)
+            RemoteClientBridgeRoutes.Map(app, remoteBridge);
+        CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
+            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher,
+            resolveGitHubWorkerHome: center.GitHubWorkerHome));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
@@ -125,7 +139,7 @@ internal static class HostRoutes
             if (call.Operation == "resourceWriteContainers") return LocalServer.JsonValue(await center.ResourceWriteContainersAsync(call, token));
             if (call.Operation == "resourceWriteDecide") return LocalServer.JsonValue(await center.ResourceWriteDecideAsync(call, token));
             if (call.Operation == "resourceWriteReconcile") return LocalServer.JsonValue(await center.ResourceWriteReconcileAsync(call, token));
-            return LocalServer.JsonValue(await center.DecideAsync(call));
+            return LocalServer.JsonValue(await center.DecideAsync(call, token));
         });
         app.MapPost("/api/picker", (ServiceRequest call, HttpRequest request, CancellationToken token) =>
         {
@@ -136,23 +150,17 @@ internal static class HostRoutes
             Results.Json(center.Find(key, requestId), HostJsonContext.Strict.Receipt));
         app.MapPost("/api/preview", (SignedBundle package) =>
             Results.Json(center.Inspect(package), HostJsonContext.Strict.Preview));
-        // R-22..R-24. Developer mode and packing belong to the owner's trusted management UI only: never lg,
-        // an application page, an Agent or an executor. The confirmation itself is the UI's dialog.
-        app.MapGet("/api/developer", () => Results.Json(center.DeveloperState(), HostJsonContext.Strict.DeveloperModeView));
-        app.MapPost("/api/developer", async (DeveloperSwitch input, HttpRequest request) =>
+        // R-22, R-24. Only the trusted, local UI may pick and sign. Neither step installs a package.
+        app.MapGet("/api/pack", () => Results.Json(center.PackState(), HostJsonContext.Strict.PackView));
+        app.MapPost("/api/pack/folder", async (HttpRequest request, CancellationToken token) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
-            return Results.Json(await center.SwitchDeveloperModeAsync(input), HostJsonContext.Strict.DeveloperModeView);
-        });
-        app.MapPost("/api/developer/folder", async (HttpRequest request, CancellationToken token) =>
-        {
-            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
-            if (!center.DeveloperState().Enabled) throw new HostError("DENIED", 403);
+            if (!center.PackState().Available) throw new HostError("READ_ONLY", 403);
             return Results.Json(
                 new FolderPayload(await ProjectPicker.RunAsync(ProjectPicker.PackPrompt, token)),
                 HostJsonContext.Strict.FolderPayload);
         });
-        app.MapPost("/api/developer/pack", async (PackRequest input, HttpRequest request) =>
+        app.MapPost("/api/pack", async (PackRequest input, HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
             return Results.Json(await center.PackAsync(input), HostJsonContext.Strict.Packed);
@@ -178,8 +186,14 @@ internal static class HostRoutes
         MapShiyeMigration(app, center);
         MapShiyeCapture(app, center, borrowDesk);
         MapShiyeTypeset(app, center);
+        NoteSubanRoutes.Map(app, new NoteSubanService(
+            center,
+            new NoteSubanAgentSettings(cleaner.Home),
+            health,
+            noteSubanExecutor ?? new DeskNoteSubanExecutor(borrowDesk)));
         MapExternalPublish(app, center);
         MapCalendar(app, center, borrowDesk);
+        MapAgentAccess(app, center);
 
         // S-10 / R-15. Host-tracked system views. Registering metadata leaves the view pending until
         // the detached window redeems its one-time ticket and attaches; closing revokes unused tickets.
@@ -556,6 +570,40 @@ internal static class HostRoutes
             var errCode = !ok && reply.TryGetProperty("refused", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
             var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
             return Results.Json(new CalendarResolveResult(ok, st, rem, errCode, detail), HostJsonContext.Strict.CalendarResolveResult);
+        });
+    }
+
+    // D-130, Host R-98. Trusted owner-only Agent Access policy, usage snapshot, and per-app/container toggles.
+    internal static void MapAgentAccess(WebApplication app, ApplicationCenter center)
+    {
+        static void Trusted(HttpRequest request)
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        }
+
+        app.MapGet("/api/agent-access", async (HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            int? days = int.TryParse(request.Query["days"], out var d) ? d : null;
+            return Results.Json(await center.AgentAccessSnapshotAsync(days, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/mode", async (AgentAccessModeInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.SetAgentAccessModeAsync(input, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/container", async (AgentContainerAccessInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.SetAgentContainerAccessAsync(input, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/turn-off-unused", async (AgentTurnOffUnusedInput? input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.TurnOffUnusedAgentAccessAsync(input ?? new AgentTurnOffUnusedInput(), token), HostJsonContext.Strict.AgentAccessSnapshotView);
         });
     }
 }

@@ -15,14 +15,11 @@ internal sealed class PlatformAccountSecret : IAccountSecretEntry
 
     private PlatformAccountSecret(string partition)
     {
-        if (OperatingSystem.IsMacOS())
-        {
-            inner = new DeviceKeychain(partition, AccountServiceName, ChunkedAccountSecretStore.PlatformEntryMaxBytes);
-        }
-        else if (OperatingSystem.IsLinux())
-        {
-            inner = new LinuxSecretService(partition, AccountServiceName, AccountItemLabel, ChunkedAccountSecretStore.PlatformEntryMaxBytes);
-        }
+        inner = DeviceSecretFactory.Create(
+            partition,
+            AccountServiceName,
+            AccountItemLabel,
+            ChunkedAccountSecretStore.PlatformEntryMaxBytes);
     }
 
     public bool Available => inner?.Available == true;

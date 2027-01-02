@@ -1,6 +1,6 @@
 {
   "packageId": "ai.longe.skills",
-  "name": "技能库",
+  "name": "技能",
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "index.html",

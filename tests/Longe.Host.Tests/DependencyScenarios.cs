@@ -268,7 +268,7 @@ public sealed partial class CenterScenarios
         var cycle = Refused(() => center.Inspect(Make("notes","1.1.0",dependencies:[Dep("tasks",">=2.0.0 <3.0.0")])));
         Assert.Equal("DEPENDENCY_CYCLE",cycle.Code);
         Assert.Equal(new[] { notes,tasks }.Order(StringComparer.Ordinal),Issues(cycle).Select(i => i.Key!).Order(StringComparer.Ordinal));
-        // In developer mode, a same-version reinstall that closes the loop is refused the same way.
+        // A same-version reinstall that closes the loop is refused the same way.
         var same = Refused(() => center.Inspect(Make("notes","1.0.0",dependencies:[Dep("tasks",">=2.0.0 <3.0.0")])));
         Assert.Equal("DEPENDENCY_CYCLE",same.Code);
         // Three applications: notes -> counter -> tasks -> notes.
@@ -281,7 +281,7 @@ public sealed partial class CenterScenarios
     }
 
     [Fact]
-    public async Task A56_A57_PublishersAndDeveloperModeAcrossDependencies()
+    public async Task A56_A57_DependencyChecksApplyAcrossBothTrustedPublishers()
     {
         using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var desk1 = Make("desk","1.0.0",scopes:["sessions@1"],api:2,data:2,other:publisher);
@@ -310,21 +310,21 @@ public sealed partial class CenterScenarios
         Assert.Equal("absent",Assert.Single(Issues(Refused(() => center.Inspect(
             Make("reading2",dependencies:[Dep("desk",">=1.0.0 <3.0.0")]))))).Reason);
 
-        // A-56. A trusted publisher's application cannot depend on one installed through developer mode.
+        // A-56. A trusted publisher can also depend on an application signed by this profile.
         var diary = await Install(center,Make("diary"));
-        var refused = Refused(() => center.Inspect(weekly));
-        Assert.Equal(("DEPENDENCY_UNMET","developer"),(refused.Code,Assert.Single(Issues(refused)).Reason));
-        // Two applications installed through developer mode may depend on each other's presence,
-        // and closing the mode stops both.
-        var journal = await Install(center,Make("journal",dependencies:[Dep("diary",">=1.0.0 <2.0.0")]));
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
-        Assert.Equal(("disabled","disabled"),(App(center,diary).Installation.State,App(center,journal).Installation.State));
+        var local = Assert.Single(center.Inspect(weekly).Dependencies!);
+        Assert.Equal(("present",true,Fp(author)),(local.Status,local.OtherPublisher,local.Publisher));
+        var week = await Install(center,weekly);
+        Assert.Equal("DEPENDED_ON",Offered(center,diary,"disable").Code);
+        await center.ApplyAsync(Request(center,week,"disable"));
+        await center.ApplyAsync(Request(center,diary,"disable"));
+        Assert.Equal("DEPENDENCY_UNMET",Offered(center,week,"enable").Code);
         Assert.Equal("active",App(center,desk).Installation.State);
         await Close((runtime,center));
     }
 
     [Fact]
-    public async Task A56_ATrustedDependencyCannotBecomeADeveloperModeApplication()
+    public async Task A56_DependencyMayUpgradeToARegisteredExperimentalInterface()
     {
         using var publisher = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var notes = Make("notes",other:publisher);
@@ -337,10 +337,12 @@ public sealed partial class CenterScenarios
         var (runtime,center) = await Open(provider,["longe.test.preview"]);
         var notesKey = await Install(center,notes);
         var tasksKey = await Install(center,tasks);
-        var error = Refused(() => center.Inspect(trial));
-        Assert.Equal("DEPENDED_ON",error.Code);
-        Assert.Equal((tasksKey,"developer"),(Assert.Single(Issues(error)).Key,Assert.Single(Issues(error)).Reason));
-        Assert.Equal("1.0.0",App(center,notesKey).Installation.Version);
+        var upgrade = Choose(center,trial);
+        Assert.Equal("upgrade",upgrade.Change.Action);
+        Assert.Equal("applied",(await center.ApplyAsync(upgrade)).Phase);
+        Assert.Equal("1.1.0",App(center,notesKey).Installation.Version);
+        Assert.Equal("active",App(center,tasksKey).Installation.State);
+        Assert.Equal("DEPENDED_ON",Offered(center,notesKey,"disable").Code);
         await Close((runtime,center));
     }
 }

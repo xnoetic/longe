@@ -6,14 +6,14 @@ public sealed record Requirement(string Target, VersionRange Range);
 /// <summary>One application as the cross-application check sees it. <c>Deps</c> of an application with
 /// an unresolved operation is the union of the in-use and pending packages' dependencies (R-18).</summary>
 public sealed record DependencyNode(string Id, string State, bool Pending, Version3 Version,
-    IReadOnlyList<Requirement> Deps, bool Dev)
+    IReadOnlyList<Requirement> Deps)
 {
     /// <summary>Enabled, or with an unresolved operation that may enable it (R-18).</summary>
     public bool Enabled => State == "active" || Pending;
 }
 
 /// <summary>The package an action would make enabled.</summary>
-public sealed record DependencyCandidate(Version3 Version, IReadOnlyList<Requirement> Deps, bool Dev);
+public sealed record DependencyCandidate(Version3 Version, IReadOnlyList<Requirement> Deps);
 
 public sealed record DependencyVerdict(string Code, IReadOnlyList<string> Detail)
 {
@@ -33,13 +33,9 @@ public static class Dependencies
     public static bool AwaitingRepair(IReadOnlyList<DependencyNode> world, Requirement d) =>
         world.Any(b => b.Id == d.Target && b.State == "repair");
 
-    // R-21 (devTarget). The depended-on application relies on developer mode and is enabled.
-    private static bool DevTarget(IReadOnlyList<DependencyNode> world, Requirement d) =>
-        world.Any(b => b.Id == d.Target && b.Enabled && b.Dev);
-
     /// <summary>R-17, R-21 (unmet). In the order the package lists them.</summary>
     public static IReadOnlyList<Requirement> Unmet(IReadOnlyList<DependencyNode> world, string id, DependencyCandidate p) =>
-        p.Deps.Where(d => d.Target == id || !Present(world, d) || !p.Dev && DevTarget(world, d)).ToArray();
+        p.Deps.Where(d => d.Target == id || !Present(world, d)).ToArray();
 
     /// <summary>R-18 (dependents). Enabled applications with a dependency on <paramref name="id"/>, in world order.</summary>
     public static IReadOnlyList<DependencyNode> Dependents(IReadOnlyList<DependencyNode> world, string id) =>
@@ -47,7 +43,7 @@ public static class Dependencies
 
     /// <summary>R-19, R-21 (refusing). Dependents that would not accept <paramref name="p"/>.</summary>
     public static IReadOnlyList<string> Refusing(IReadOnlyList<DependencyNode> world, string id, DependencyCandidate p) =>
-        Dependents(world, id).Where(a => a.Deps.Any(d => d.Target == id && (!d.Range.Contains(p.Version) || p.Dev && !a.Dev)))
+        Dependents(world, id).Where(a => a.Deps.Any(d => d.Target == id && !d.Range.Contains(p.Version)))
             .Select(a => a.Id).ToArray();
 
     // Mapping: edge. Both ends enabled, the first depends on the second.
@@ -81,7 +77,7 @@ public static class Dependencies
 
     // Mapping: turnOn, turnOff and apply.
     public static IReadOnlyList<DependencyNode> Activate(IReadOnlyList<DependencyNode> world, string id, DependencyCandidate p) =>
-        world.Select(n => n.Id == id ? n with { State = "active", Pending = false, Version = p.Version, Deps = p.Deps, Dev = p.Dev } : n)
+        world.Select(n => n.Id == id ? n with { State = "active", Pending = false, Version = p.Version, Deps = p.Deps } : n)
             .ToArray();
 
     public static IReadOnlyList<DependencyNode> Deactivate(IReadOnlyList<DependencyNode> world, string id, bool removed) =>

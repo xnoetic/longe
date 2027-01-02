@@ -64,7 +64,7 @@ public static class LocalAgentRules
 }
 
 internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<string>>? present,
-    Func<string,string?>? find=null,string? folder=null,TimeSpan? limit=null) : IModel
+    Func<string,string?>? find=null,string? folder=null,TimeSpan? limit=null,string? textOnly=null) : IModel
 {
     private const int MaxOutputLineChars=2*1024*1024;
     private readonly Func<string,string?> locate=find ?? LocalAgents.Find;
@@ -75,7 +75,7 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
     public bool AllowRetry=>false;
     internal bool Running=>present?.Invoke().Contains(kind.Package)==true;
     internal bool Found=>locate(kind.Program)!=null;
-    internal LocalAgent In(string? root)=>new(kind,present,find,root,limit);
+    internal LocalAgent In(string? root)=>new(kind,present,find,root,limit,textOnly);
     // R-50. Re-check shell liveness at task execution boundary (Route uses task == null and may still confirm).
     public void Check(string session,string? task)
     {
@@ -96,6 +96,17 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
             "--no-mcp","--no-approve","--tools","read,grep,find,ls","--print"]
     };
 
+    // Shiye R-25. Text in, text out: the material may be pasted from anywhere, so nothing in it may reach a file.
+    // Claude Code and pi have a switch for no tools at all. Codex has none, so each tool is turned off by name and
+    // the read-only sandbox stays behind it.
+    internal static string[] TextOnlyArguments(string id)=>id switch
+    {
+        "codex"=>[..Arguments(id)[..^1],"--disable","shell_tool","--disable","unified_exec","--disable","view_image",
+            "--disable","multi_agent","--disable","goals","--disable","image_generation","-c","web_search=\"disabled\"","-"],
+        "claude"=>[..Arguments(id)[..^1],""],
+        _=>[..Arguments(id).TakeWhile(a=>a!="--tools"),"--no-tools","--print"]
+    };
+
     private static readonly string[] Passed=["HOME","USER","LOGNAME","SHELL","LANG","LC_ALL","LC_CTYPE","TMPDIR",
         "HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY","http_proxy","https_proxy","all_proxy","no_proxy",
         "CODEX_HOME","CLAUDE_CONFIG_DIR","PI_CODING_AGENT_DIR"];
@@ -103,8 +114,11 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
     // R-59 (#231). Dual-budget replay (25% token share + 160 KB UTF-8 bytes) keeping the latest
     // user message verbatim, trimming old oversized tool outputs first, and dropping earliest whole
     // user-message boundaries so long histories never blow the external CLI window.
-    internal static string Prompt(Turn turn, AcpReplayBudgetOptions? options = null)
+    internal static string Prompt(Turn turn, AcpReplayBudgetOptions? options = null, string? textOnly = null)
     {
+        // The system line is never replayed below, so the rules of a text-only run travel in its header.
+        if (textOnly != null)
+            return AcpReplayBudget.Fit(AcpReplayBudget.TextOnlyHeader + textOnly + "\n", turn.Messages, options).Prompt;
         var systemReserve = turn.Messages.Length > 0 && turn.Messages[0].Role == "system"
             ? Wire.Utf8.GetByteCount(AcpReplayBudget.LocalAgentHeader) + Wire.Utf8.GetByteCount(turn.Messages[0].Content)
             : Wire.Utf8.GetByteCount(AcpReplayBudget.LocalAgentHeader);
@@ -128,7 +142,7 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardInputEncoding=Wire.Utf8,StandardOutputEncoding=Wire.Utf8,StandardErrorEncoding=Wire.Utf8
         };
-        foreach (var item in Arguments(kind.Id)) start.ArgumentList.Add(item);
+        foreach (var item in textOnly==null ? Arguments(kind.Id) : TextOnlyArguments(kind.Id)) start.ArgumentList.Add(item);
         start.Environment.Clear();
         foreach (var name in Passed)
             if (Environment.GetEnvironmentVariable(name) is { Length:>0 } value) start.Environment[name]=value;
@@ -148,7 +162,7 @@ internal sealed class LocalAgent(LocalAgents.Kind kind,Func<IReadOnlyCollection<
             using var stopping=stop.Token.Register(()=>Kill(process));
             var stderr=new StderrTail();
             var problem=stderr.DrainAsync(process.StandardError);
-            var stdinTask=WriteInputAsync(process.StandardInput,Prompt(turn),stop.Token);
+            var stdinTask=WriteInputAsync(process.StandardInput,Prompt(turn,textOnly:textOnly),stop.Token);
             var reading=new Reading(onText);
             await ReadJsonLinesAsync(process.StandardOutput,line=>reading.Take(kind.Id,line),stop.Token).ConfigureAwait(false);
             await stdinTask.ConfigureAwait(false);

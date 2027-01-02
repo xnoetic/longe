@@ -242,8 +242,7 @@ public sealed class WebTests
         s.Update("save");
         s.T.Send("重复搜索");
         s.T.Decide(await s.T.Wait("action"), true);
-        // Twenty rounds in one turn, each of them written to disk. On a busy machine that is more than the wait for one answer.
-        await s.T.Wait(seconds: 60);
+        await s.T.Wait();
         Assert.Equal("LOOP_REPEATED_CALL", Assert.Single(s.T.Notes("failed")).GetProperty("code").GetString());
         Assert.Equal(20, s.Sent.Count);
         Assert.Equal(20, s.T.Notes("toolResult").Count());

@@ -3,7 +3,10 @@
 // ---- 顶栏和工具条 ----
 
 function buildTop() {
-  byId('top').prepend(h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')))
+  byId('top').prepend(
+    h('button', { type: 'button', id: 'boardName', class: 'quiet', 'aria-haspopup': 'dialog', on: { click: event => openBoards(event.currentTarget) } }, h('b'), icon('down')),
+    h('button', { type: 'button', id: 'boardSensitivity', class: 'quiet localLockBtn', hidden: true, on: { click: toggleBoardSensitivity } })
+  )
   const command = id => COMMANDS.find(one => one.id === id)
   const button = (id, picture) => iconButton(picture, command(id).name, () => command(id).run(), { id: `do-${id}`, 'data-tip': `${command(id).name}　${keyName(keysOf(command(id)))}` })
   byId('tools').append(button('undo', 'undo'), button('redo', 'redo'), h('span', { class: 'split' }),
@@ -27,8 +30,35 @@ function buildZoom() {
 
 function showName() {
   const name = byId('boardName')
-  name.firstChild.textContent = app.name || (app.closed ? '思维白板' : '没有名字')
+  name.firstChild.textContent = app.name || (app.closed ? '白板' : '没有名字')
   name.setAttribute('aria-label', `白板：${app.name}。换一块、新建和管理`)
+  const lock = byId('boardSensitivity')
+  if (lock) {
+    const secret = app.sensitivity === 'secret'
+    lock.hidden = !app.id || !!app.closed
+    lock.setAttribute('aria-pressed', String(secret))
+    lock.replaceChildren(icon(secret ? 'lock' : 'unlock'), h('span', { class: 'word' }, secret ? '仅本机' : '云端可读'))
+    lock.dataset.tip = secret
+      ? '已设为仅本机：普通云端模型读不到这块白板；点击切回云端可读'
+      : '默认云端可读：Agent 可按需只读；点击设为仅本机（对普通云端模型隐藏）'
+    lock.setAttribute('aria-label', secret ? '仅本机：已开启，点击切回云端可读' : '仅本机：未开启，点击开启仅本机锁')
+  }
+}
+
+async function toggleBoardSensitivity() {
+  const lock = byId('boardSensitivity'), boardId = app.id
+  if (!boardId || app.closed || lock.disabled) return
+  lock.disabled = true
+  const next = app.sensitivity === 'secret' ? 'public' : 'secret'
+  const answer = await attempt(() => ask('setSensitivity', { boardId, sensitivity: next }))
+  lock.disabled = false
+  if (answer?.board?.id !== boardId) return
+  ++refreshSeq
+  putRow(answer.board)
+  if (app.id !== boardId || app.closed) return
+  app.sensitivity = answer.board.sensitivity === 'secret' ? 'secret' : 'public'
+  showName()
+  say(app.sensitivity === 'secret' ? '已设为仅本机，普通云端模型读不到这块白板。' : '已恢复常规密级，云端模型可以只读这块白板。')
 }
 
 function openMore(at) {
@@ -57,8 +87,8 @@ function showBar(box) {
   const key = JSON.stringify([[...picked], color, edge && [edge.dashed], cards.map(card => card.status), items.map(item => item.locked)])
   if (bar.dataset.key !== key || !bar.childElementCount) {
     bar.dataset.key = key
-    const place = placeIn(bar)
-    const colors = h('button', { type: 'button', class: 'quiet iconOnly', 'data-key': 'color', 'aria-label': `颜色：${COLORS.find(([one]) => one === color)?.[1] || '不一样'}`, 'data-tip': '颜色', 'aria-haspopup': 'menu', on: { click: event => openMenu(event.currentTarget,
+    const place = placeIn(bar), locked = !edge && items.every(item => item.locked)
+    const colors = h('button', { type: 'button', class: 'quiet iconOnly', disabled: locked, 'data-key': 'color', 'aria-label': `颜色：${COLORS.find(([one]) => one === color)?.[1] || '不一样'}`, 'data-tip': '颜色', 'aria-haspopup': 'menu', on: { click: event => openMenu(event.currentTarget,
       COLORS.map(([one, name]) => ({ label: name, swatch: one, checked: color === one, run: () => setAll(edge ? [edge] : items, 'color', one) })), { label: '颜色' }) } }, h('span', { class: 'dot', 'data-color': color || '' }))
     fillWith(bar, ...(edge ? [
       h('button', { type: 'button', class: 'quiet', 'data-key': 'label', on: { click: () => editLabel(edge) } }, icon('edit'), '写字'), colors,
@@ -67,8 +97,8 @@ function showBar(box) {
       iconButton('trash', '删除连线', removePicked)
     ] : [
       items.length > 1 && h('span', { class: 'howMany' }, `${items.length} 项`),
-      cards.length === items.length && h('button', { type: 'button', class: 'quiet', 'data-key': 'status', 'aria-haspopup': 'menu', on: { click: event => openStatusMenu(event.currentTarget, cards) } }, cards.every(card => card.status === cards[0].status) && cards[0].status ? STATUS_NAME[cards[0].status] : '标状态', icon('down')),
-      colors, items.length === 1 && cards.length === 1 && iconButton('child', '接一张下级', () => addChild(cards[0])),
+      cards.length === items.length && h('button', { type: 'button', class: 'quiet', disabled: locked, 'data-key': 'status', 'aria-haspopup': 'menu', on: { click: event => openStatusMenu(event.currentTarget, cards) } }, cards.every(card => card.status === cards[0].status) && cards[0].status ? STATUS_NAME[cards[0].status] : '标状态', icon('down')),
+      colors, items.length === 1 && cards.length === 1 && iconButton('child', '接一张下级', () => addChild(cards[0]), { disabled: locked }),
       items.length > 1 && iconButton('align', '对齐', event => openAlign(event.currentTarget, items), { 'aria-haspopup': 'menu' }),
       items.length === 1 && iconButton('details', '详情', () => openRight('details')),
       iconButton('more', '更多', event => openItemMenu(event.currentTarget), { 'aria-haspopup': 'menu', 'data-more': true, 'data-tip': `更多　${keyName(keysOf(COMMANDS.find(one => one.id === 'menu')))}` }), iconButton('trash', '删除', removePicked)
@@ -106,34 +136,48 @@ function openItemMenu(at) {
     { label: '复制为 Markdown', icon: 'copy', run: () => copyMarkdown(new Set(collect(items).cards.map(card => card.id).concat(items.filter(item => !item.kind).map(item => item.id))), '') },
     { label: '原地再来一份', icon: 'plus', hint: key('duplicate'), run: duplicatePicked },
     cards.length > 0 && cards.every(card => card.kind !== 'todo') && { label: '加到待办清单', icon: 'todo', run: () => addToTodo(cards) },
-    only && ['card', 'note'].includes(only.kind) && { label: only.kind === 'card' ? '改成便签' : '改成卡片', icon: only.kind === 'card' ? 'note' : 'card', disabled: only.kind === 'card' && (childrenOf(app.board, only.id).length > 0 || !!only.parentId || !!only.decision), run: () => swapKind(only) },
+    only && !only.locked && ['card', 'note'].includes(only.kind) && { label: only.kind === 'card' ? '改成便签' : '改成卡片', icon: only.kind === 'card' ? 'note' : 'card', disabled: only.kind === 'card' && (childrenOf(app.board, only.id).length > 0 || !!only.parentId || !!only.decision), run: () => swapKind(only) },
     ...cards.length === 2 && items.length === 2 ? [
       { label: '从前一项连到后一项', icon: 'link', hint: key('tool-link'), run: () => connect(...cards) },
       canJoin(cards[1], cards[0]) && { label: `接到「${shortName(cards[0])}」下面`, icon: 'child', run: () => joinTo(cards[1], cards[0]) }
     ] : [],
-    cards.some(card => card.parentId) && { label: '从上级脱开', icon: 'child', run: () => setAll(cards.filter(card => card.parentId), 'parentId', '') },
+    cards.some(card => !card.locked && card.parentId) && { label: '从上级脱开', icon: 'child', run: () => setAll(cards.filter(card => card.parentId), 'parentId', '') },
     (items.length > 1 || cards.some(card => childrenOf(app.board, card.id).length)) && { label: '理齐', icon: 'align', hint: key('tidy'), run: () => tidy(items) },
     cards.length > 0 && { label: '框进新分区', icon: 'section', run: () => sectionAround(items) },
-    '-', { label: '移到最前', run: () => reorder(true) }, { label: '移到最后', run: () => reorder(false) },
+    '-', { label: '移到最前', disabled: items.every(item => item.locked), run: () => reorder(true) }, { label: '移到最后', disabled: items.every(item => item.locked), run: () => reorder(false) },
     { label: items.every(item => item.locked) ? '解锁' : '锁定', icon: items.every(item => item.locked) ? 'unlock' : 'lock', hint: key('lock'), run: () => COMMANDS.find(one => one.id === 'lock').run() },
     '-', { label: '删除', icon: 'trash', danger: true, hint: key('delete'), run: removePicked }
   ].filter(Boolean), { label: '选中的内容' })
 }
 
 function swapKind(item) {
+  if (item.locked || cardOf(item.id) !== item) return
+  if (editing?.id === item.id) finishEditing()
+  const at = app.board.cards.indexOf(item)
+  if (at < 0) return
   change(() => {
-    const at = app.board.cards.indexOf(item), note = item.kind === 'card'
+    const note = item.kind === 'card'
     const next = cleanCard({ ...item, kind: note ? 'note' : 'card', body: note && item.title ? `**${asLine(item.title)}**${item.body ? `\n\n${item.body}` : ''}` : item.body })
     app.board.cards[at] = { ...next, id: item.id }
     forget(item.id)
   })
+  drawNow()
 }
 
-function cellMoves(card, { row, col }) {
-  const swap = (list, a, b) => { [list[a], list[b]] = [list[b], list[a]] }, run = work => () => change(work)
-  const addCol = at => run(() => { card.cols.splice(at, 0, ''); card.rows.forEach(one => one.splice(at, 0, '')) }), blank = () => card.cols.map(() => '')
+function cellMoves(card, cell) {
+  const { row, col } = cell
+  const swap = (list, a, b) => { [list[a], list[b]] = [list[b], list[a]] }
+  // S-2、A-14。菜单关闭时焦点可能回到旧格。先结束编辑，否则画布会跳过这张表，旧格也会继续按原坐标写入。
+  const run = work => () => {
+    if (card.locked || cardOf(card.id) !== card || cellIn(card) !== cell) return
+    finishEditing()
+    change(work)
+    drawNow()
+  }
+  const addCol = at => run(() => { card.cols.splice(at, 0, ''); card.rows.forEach(one => one.splice(at, 0, '')); if (at <= col) cell.col++ })
+  const addRow = at => run(() => { card.rows.splice(at, 0, card.cols.map(() => '')); if (at <= row) cell.row++ })
   return [
-    row >= 0 && card.rows.length < SHOWN.rows && ['在上面加一行', run(() => card.rows.splice(row, 0, blank()))], card.rows.length < SHOWN.rows && ['在下面加一行', run(() => card.rows.splice(row + 1, 0, blank()))],
+    row >= 0 && card.rows.length < SHOWN.rows && ['在上面加一行', addRow(row)], card.rows.length < SHOWN.rows && ['在下面加一行', addRow(row + 1)],
     card.cols.length < SHOWN.cols && ['在左边加一列', addCol(col)], card.cols.length < SHOWN.cols && ['在右边加一列', addCol(col + 1)],
     row > 0 && ['这一行往上', run(() => { swap(card.rows, row, row - 1); lastCell.row-- })], row >= 0 && row < card.rows.length - 1 && ['这一行往下', run(() => { swap(card.rows, row, row + 1); lastCell.row++ })],
     col > 0 && ['这一列往左', run(() => { swap(card.cols, col, col - 1); card.rows.forEach(one => swap(one, col, col - 1)); lastCell.col-- })],
@@ -257,8 +301,8 @@ function detailsPanel(body) {
     if (item.kind === 'text') rows.push(labeled('样子', pickOne(item, 'style', TEXT_STYLES, '样子')), labeled('大小', pickOne(item, 'size', SIZES, '大小')))
     if (item.kind === 'timeline') rows.push(labeled('方向', choice(item.vertical ? 'v' : 'h', [['h', '横着排'], ['v', '竖着排']], value => { setAll([item], 'vertical', value === 'v' ? true : undefined); paintPanels(true) }, { label: '方向' })))
     rows.push(labeled('颜色', pickOne(item, 'color', COLORS, '颜色', { swatches: true })))
-    rows.push(labeled('宽', numberField(item, 'w', '宽', MIN_W, item.kind ? MAX_W : 2e4)))
-    if (!item.kind) rows.push(labeled('高', numberField(item, 'h', '高', 80, 2e4)))
+    rows.push(labeled('宽', numberField(item, 'w', '宽', item.kind === 'surface' ? 280 : MIN_W, item.kind ? MAX_W : 2e4)))
+    if (!item.kind || item.kind === 'surface') rows.push(labeled('高', numberField(item, 'h', '高', item.kind === 'surface' ? 140 : 80, 2e4)))
     if (item.kind === 'card') rows.push(decisionForm(item))
     if (item.kind === 'table') rows.push(tableTools(item))
     if (item.items) rows.push(entries(item))
@@ -337,7 +381,7 @@ function decidePanel(body) {
   const name = (card, key = 'name') => h('button', { type: 'button', class: 'line', 'data-key': key, on: { click: () => reveal(card.id) } }, h('span', { class: 'mini', 'data-status': card.status || null }), h('span', null, nameOf(card)))
   addTo(body, h('p', { class: 'listHead' }, `待定 ${open.length}`), ...open.length ? open.map(card => h('article', { 'data-item': card.id }, name(card), h('p', { class: 'small' }, [STATUS_NAME[card.status], card.owner && `负责人 ${card.owner}`].filter(Boolean).join(' · ')),
     questionsIn(card.body).slice(0, 3).map(question => h('p', { class: 'question' }, question)),
-    deciding === card.id ? decisionForm(card) : h('button', { type: 'button', 'data-key': 'write', on: { click: () => { deciding = card.id; paintPanels(true); byId('right').querySelector(`[data-key="${card.id}decide"]`)?.focus() } } }, '写结论'))) : [nothing('没有待确认或讨论中的卡片。')])
+    card.locked ? nothing('已锁定。') : deciding === card.id ? decisionForm(card) : h('button', { type: 'button', 'data-key': 'write', on: { click: () => { deciding = card.id; paintPanels(true); byId('right').querySelector(`[data-key="${card.id}decide"]`)?.focus() } } }, '写结论'))) : [nothing('没有待确认或讨论中的卡片。')])
   if (asked.length) addTo(body, h('p', { class: 'listHead' }, `带问号的句子 ${asked.length}`), ...asked.slice(0, 60).map(({ card, question }) => h('button', { type: 'button', class: 'line tall', 'data-item': card.id, 'data-key': question, on: { click: () => reveal(card.id) } }, h('span', null, question), asLine(card.title) !== question && h('small', null, nameOf(card)))))
   if (decided.length) addTo(body, h('p', { class: 'listHead' }, `已定 ${decided.length}`), ...decided.map(card => h('article', { 'data-item': card.id }, name(card, 'told'), h('p', null, card.decision.text), h('p', { class: 'small' }, [card.decision.by, shortDay(card.decision.at), card.decision.reopened && '重新讨论中'].filter(Boolean).join(' · ')))))
   if (open.length || decided.length) addTo(body, h('div', { class: 'actions' }, h('button', { type: 'button', 'data-key': 'copy', on: { click: () => say(copyText(minutes(open, decided)) ? '纪要复制好了，可以贴到聊天或文档里。' : '没能复制。') } }, icon('copy'), '复制纪要')))
@@ -345,7 +389,9 @@ function decidePanel(body) {
 
 function minutes(open, decided) {
   const told = card => `- **${nameOf(card)}**：${asLine(card.decision.text)}${card.decision.by || card.decision.at ? `（${[card.decision.by, shortDay(card.decision.at)].filter(Boolean).join('，')}）` : ''}`
-  return [`# ${app.name}：纪要`, decided.length && `## 已定\n\n${decided.map(told).join('\n')}`,
+  const final = decided.filter(card => !card.decision.reopened), reopened = decided.filter(card => card.decision.reopened)
+  return [`# ${app.name}：纪要`, final.length && `## 已定\n\n${final.map(told).join('\n')}`,
+    reopened.length && `## 重新讨论中\n\n${reopened.map(told).join('\n')}`,
     open.length && `## 待定\n\n${open.map(card => `- ${nameOf(card)}（${[STATUS_NAME[card.status], card.owner && `负责人 ${card.owner}`].filter(Boolean).join('，')}）`).join('\n')}`].filter(Boolean).join('\n\n') + '\n'
 }
 
@@ -376,7 +422,7 @@ function keysPanel(body) {
 }
 
 function exportPanel(body) {
-  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「思维白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
+  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
     h('ul', { class: 'plainList' }, h('li', null, h('code', null, 'files/text'), ' 里每块白板有一份 Markdown，能直接读'), h('li', null, h('code', null, 'files/assets'), ' 里是图片和文件的原件'), h('li', null, h('code', null, 'files/boards'), ' 里是白板本身。把其中一份拖进来，就成了一块新白板')),
     h('p', null, '只要一部分的话，选中以后复制，或者在「更多」里选「整块复制为 Markdown」。'))
 }
@@ -402,11 +448,12 @@ async function attempt(work) {
   try { return await work() } catch (error) { say(inWords(error)); return null }
 }
 
-async function newBoard(name, board) {
+async function newBoard(name, board, source) {
   closePop(false)
+  const turn = ++opening
   if (!await settled()) return say('这块白板还没存上，先不换。')
-  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard()))
-  if (row) await openBoard(row.id)
+  const row = await attempt(() => createBoard(cutName(name), board || emptyBoard(), source))
+  if (row && turn === opening && !showing) await openBoard(row.id)
 }
 
 function openBoards(at) {
@@ -419,11 +466,11 @@ function openBoards(at) {
   const main = () => {
     const list = h('div', { class: 'boardList' }), rows = [...app.boards].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     const fill = wanted => fillWith(list, ...rows.filter(row => row.name.toLowerCase().includes(wanted)).map(row => h('button', { type: 'button', class: 'line', 'aria-current': row.id === app.id ? 'true' : null, on: { click: async () => { closePop(false); if (row.id !== app.id || app.closed) await openBoard(row.id); stage.focus() } } },
-      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), h('small', null, whenText(row.updatedAt)))))
+      icon(row.id === app.id ? 'check' : 'board'), h('span', null, row.name || '读不出名字的白板'), row.sensitivity === 'secret' && h('small', { class: 'localTag' }, '仅本机'), h('small', null, whenText(row.updatedAt)))))
     fill('')
     return [rows.length > 8 && h('input', { type: 'text', class: 'field', placeholder: '找一块白板', 'aria-label': '找一块白板', on: { input: event => fill(event.target.value.trim().toLowerCase()) } }), list, h('hr'),
       item('plus', '新建空白白板', () => newBoard(nextName())), item('gantt', '从项目计划开始', () => newBoard(freeName('项目计划'), planBoard())), item('show', '看看示例', () => newBoard(freeName('示例'), exampleBoard())), h('hr'),
-      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board)), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
+      !app.closed && item('edit', '改名', () => show(rename)), !app.closed && item('copy', '再来一份', () => newBoard(freeName(app.name, ' 副本'), app.board, copySource())), app.id && item('clock', '每日副本', () => showCopies()), app.id && app.boards.some(row => row.id === app.id) && item('trash', '删除这块白板', removeBoard),
       app.deleted.length > 0 && [h('hr'), item('restore', `最近删除 ${app.deleted.length}`, () => show(deleted))]]
   }
   const rename = () => {
@@ -432,21 +479,24 @@ function openBoards(at) {
       const name = input.value.trim()
       if (name === app.name) return closePop()
       const answer = await attempt(() => ask('renameBoard', { boardId: app.id, name }))
-      if (answer) { putRow(answer.board); app.name = answer.board.name; showName(); closePop() }
+      if (!answer) return
+      // R-1、R-3。改名的答复到达时，可能已经切到另一块白板或另一个菜单。
+      putRow(answer.board)
+      if (app.id === answer.board.id) { app.name = answer.board.name; showName() }
+      if (input.isConnected) closePop()
     }
     input.addEventListener('keydown', event => { if (event.key === 'Enter' && !composing(event)) { event.preventDefault(); done() } })
     return [back('改名'), input, h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', on: { click: done } }, '改成这个'))]
   }
-  const removeBoard = async () => {
+  const removeBoard = () => replaceCurrent('delete', async () => {
     const { id, name } = app
-    closePop(false)
-    if (!await settled() && saver.problem?.code !== 'missing') return say('这块白板还没存上，先不删。')
+    if (!await settled()) return say('这块白板还没存上，先不删。')
     const state = await attempt(() => ask('deleteBoard', { boardId: id }))
     if (!state) return
     takeState(state)
     say(`「${name}」放进了「最近删除」，三十天内能放回来。`, { label: '放回来', run: () => putBack(id) })
     state.active ? await openBoard(state.active) : await start()
-  }
+  })
   const putBack = async id => { closePop(false); const state = await attempt(() => ask('restoreBoard', { boardId: id })); if (state) { takeState(state); await openBoard(id) } }
   const deleted = () => [back('最近删除'), h('p', { class: 'nothing' }, '留三十天，最多三十块。'), h('div', { class: 'boardList' }, app.deleted.map(row => h('div', { class: 'kept' }, h('span', null, row.name || '读不出名字的白板', h('small', null, `${whenText(row.deletedAt)} 删除`)),
     h('button', { type: 'button', on: { click: () => putBack(row.id) } }, '放回来'), h('button', { type: 'button', class: 'danger', on: { click: async event => {
@@ -497,10 +547,20 @@ function showClosed(error) {
 
 function showConflict(code) {
   const notice = byId('notice'), gone = code === 'missing'
-  const done = async id => { letGo(notice); notice.hidden = true; Object.assign(saver, { dirty: false, problem: null }); await (id ? openBoard(id) : start()) }
+  const resolve = copy => replaceCurrent('resolve', async () => {
+    let id = gone ? null : app.id
+    if (copy) {
+      const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board, copySource()))
+      if (!row) return
+      id = row.id
+    }
+    notice.hidden = true
+    Object.assign(saver, { dirty: false, problem: null })
+    await (id ? openBoard(id) : start())
+  })
   fillWith(notice, icon('warn'), h('span', null, gone ? '这块白板在别处删掉了，这里的改动没有地方存。' : '这块白板在别处改过，这里的改动还没存。'),
-    h('button', { type: 'button', on: { click: () => done(gone ? null : app.id) } }, gone ? '不要这些改动' : '用那边的'),
-    h('button', { type: 'button', class: 'primary', on: { click: async () => { const row = await attempt(() => createBoard(freeName(app.name.replace(/（这里改的）( \d+)?$/, ''), '（这里改的）'), app.board)); if (row) await done(row.id) } } }, '把我这份另存为新白板'))
+    h('button', { type: 'button', on: { click: () => resolve(false) } }, gone ? '不要这些改动' : '用那边的'),
+    h('button', { type: 'button', class: 'primary', on: { click: () => resolve(true) } }, '把我这份另存为新白板'))
   notice.hidden = false
 }
 
@@ -538,6 +598,7 @@ byId('viewer').addEventListener('keydown', event => {
 
 let showing = null
 function startShow() {
+  cancelOp()
   finishEditing()
   const steps = inReadingOrder(app.board.frames).map(frame => ({ id: frame.id, name: nameOf(frame), box: boxOf(frame) })), all = everything()
   if (!all) return say('白板还是空的，没有可以放映的。')
@@ -545,6 +606,8 @@ function startShow() {
   closePop(false)
   pick([])
   showing = { steps, at: 0, back: { ...view } }
+  // S-3。放映时仍可平移，但卡片内按钮不接收点击或键盘焦点。
+  world.inert = true
   document.body.classList.add('showing')
   byId('showBar').hidden = false
   goShow(0)
@@ -566,6 +629,7 @@ function goShow(at) {
 function endShow() {
   const { back } = showing
   showing = null
+  world.inert = false
   document.body.classList.remove('showing')
   byId('showBar').hidden = true
   for (const { el } of nodes.values()) el.classList.remove('aside')

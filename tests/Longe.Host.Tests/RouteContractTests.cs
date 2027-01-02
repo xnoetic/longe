@@ -23,6 +23,10 @@ namespace Longe.Host.Tests;
 // route: GET /fragment-sanitizer.js
 // route: GET /relay-e2e.js
 // route: GET /remote.js
+// route: GET /remote-daemon-panel.js
+// route: GET /remote-workbench
+// route: GET /remote-workbench.css
+// route: GET /remote-client.js
 // route: GET /team
 // route: GET /team-ledger.js
 // route: GET /team-thread-state-ledger.js
@@ -37,6 +41,8 @@ namespace Longe.Host.Tests;
 // route: GET /models.css
 // route: GET /usage.js
 // route: GET /usage.css
+// route: GET /agent-access.js
+// route: GET /agent-access.css
 // route: GET /files.js
 // route: GET /files.css
 // route: GET /highlight.js
@@ -57,6 +63,7 @@ namespace Longe.Host.Tests;
 // route: GET /connection.js
 // route: GET /wiring.js
 // route: GET /wirings.js
+// route: GET /layout-recovery.js
 // route: GET /detached.js
 // route: GET /storage.js
 // route: GET /shell.js
@@ -64,6 +71,8 @@ namespace Longe.Host.Tests;
 // route: GET /settings.css
 // route: GET /workspace.js
 // route: GET /season.js
+// route: GET /kept-ui.js
+// route: GET /baici.generated.js
 // route: GET /deskband.js
 // route: GET /deskband.css
 // route: GET /deskart.js
@@ -75,6 +84,8 @@ namespace Longe.Host.Tests;
 // route: GET /terminal.css
 // route: GET /rightpanel.js
 // route: GET /rightpanel.css
+// route: GET /tracepanel.js
+// route: GET /tracepanel.css
 // route: GET /vendor/xterm/xterm.mjs
 // route: GET /vendor/xterm/xterm.css
 // route: GET /vendor/xterm/addon-fit.mjs
@@ -110,6 +121,36 @@ namespace Longe.Host.Tests;
 // route: POST /api/remote/emergency-disconnect
 // route: POST /api/remote/cards/{cardId}/confirm
 // route: POST /api/remote/cards/{cardId}/reject
+// route: GET /api/daemon
+// route: POST /api/daemon/enable
+// route: POST /api/daemon/disable
+// route: POST /api/daemon/pair
+// route: POST /api/daemon/pair/{id}/cancel
+// route: POST /api/daemon/pair/{id}/confirm
+// route: POST /api/daemon/devices/{deviceId}/update
+// route: GET /api/daemon/devices/{deviceId}/revoke-preview
+// route: POST /api/daemon/devices/{deviceId}/revoke
+// route: POST /api/daemon/disconnect-all
+// route: POST /api/daemon/notices/{id}/dismiss
+// route: GET /api/daemon/preserved-commands
+// route: POST /api/daemon/preserved-commands/{id}/stop
+// route: GET /api/projects
+// route: POST /api/projects
+// route: POST /api/projects/remove
+// route: GET /api/models/providers
+// route: POST /api/models/key/set
+// route: POST /api/models/key/clear
+// route: GET /api/remote-bridge/hosts
+// route: POST /api/remote-bridge/pair
+// route: POST /api/remote-bridge/hosts/{hostId}/address
+// route: POST /api/remote-bridge/hosts/{hostId}/remove
+// route: POST /api/remote-bridge/hosts/{hostId}/connect
+// route: GET /api/remote-bridge/hosts/{hostId}/projects
+// route: POST /api/remote-bridge/hosts/{hostId}/query
+// route: POST /api/remote-bridge/hosts/{hostId}/command
+// route: GET /api/remote-bridge/hosts/{hostId}/pending
+// route: POST /api/remote-bridge/hosts/{hostId}/approve
+// route: POST /api/remote-bridge/hosts/{hostId}/events
 // route: GET /api/team/status
 // route: GET /api/team/snapshot
 // route: POST /api/team/connect
@@ -131,10 +172,9 @@ namespace Longe.Host.Tests;
 // route: POST /api/picker
 // route: GET /api/receipt/{key}/{requestId}
 // route: POST /api/preview
-// route: GET /api/developer
-// route: POST /api/developer
-// route: POST /api/developer/folder
-// route: POST /api/developer/pack
+// route: GET /api/pack
+// route: POST /api/pack/folder
+// route: POST /api/pack
 // route: POST /api/trial
 // route: POST /api/actions
 // route: POST /api/void
@@ -142,6 +182,14 @@ namespace Longe.Host.Tests;
 // route: POST /api/call
 // route: GET /api/export/{key}
 // route: GET /api/previous
+// route: GET /api/layout
+// route: POST /api/layout
+// route: GET /api/layout/apps/{key}
+// route: POST /api/layout/apps/{key}
+// route: POST /api/layout/restore
+// route: POST /api/windows/register
+// route: POST /api/windows/close
+// route: GET /api/windows/leave-summary
 // route: GET /api/views
 // route: GET /api/views/{viewId}
 // route: POST /api/views
@@ -166,6 +214,7 @@ namespace Longe.Host.Tests;
 // route: GET /api/command-environment
 // route: GET /api/shelf
 // route: POST /api/shelf
+// route: POST /api/surfaces
 // route: GET /api/source/{key}
 // route: POST /api/source/{key}
 //
@@ -208,6 +257,9 @@ namespace Longe.Host.Tests;
 // route: POST /api/shiye/typeset/consent
 // route: POST /api/shiye/typeset/revoke
 // route: POST /api/shiye/typeset
+// route: GET /api/shiye/suban/agents
+// route: POST /api/shiye/suban/agent-preference
+// route: POST /api/shiye/suban/typeset
 // route: POST /api/publish/preflight
 // route: POST /api/publish/execute
 // route: POST /api/publish/reconcile
@@ -216,6 +268,10 @@ namespace Longe.Host.Tests;
 // route: POST /api/publish/groups/execute
 // route: POST /api/publish/withdraw/prepare
 // route: POST /api/publish/withdraw/execute
+// route: GET /api/agent-access
+// route: POST /api/agent-access/mode
+// route: POST /api/agent-access/container
+// route: POST /api/agent-access/turn-off-unused
 public sealed class RouteContractTests : IDisposable
 {
     private readonly string home;
@@ -285,16 +341,22 @@ public sealed class RouteContractTests : IDisposable
         var p when p.StartsWith("/api/preferences", StringComparison.Ordinal) ||
             p is "/api/rail" or "/api/rail/groups" => "Preferences & Rail",
         var p when p.StartsWith("/api/team/", StringComparison.Ordinal) => "Team (D-104)",
+        var p when p.StartsWith("/api/remote-bridge/", StringComparison.Ordinal) => "Remote Client Bridge (D-141)",
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
+        var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) ||
+            p.StartsWith("/api/projects", StringComparison.Ordinal) ||
+            p.StartsWith("/api/models/", StringComparison.Ordinal) => "Remote Daemon (D-141)",
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",
-        var p when p.StartsWith("/api/developer", StringComparison.Ordinal) => "Developer Mode (R-22..R-24)",
+        var p when p.StartsWith("/api/pack", StringComparison.Ordinal) => "Local packaging (R-22..R-24)",
+        var p when p.StartsWith("/api/layout", StringComparison.Ordinal) => "Window Layout (S-11)",
+        var p when p.StartsWith("/api/windows/", StringComparison.Ordinal) => "Window Presence (S-32)",
         var p when p.StartsWith("/api/views", StringComparison.Ordinal) => "System Views (S-10)",
         var p when p.StartsWith("/api/accounts", StringComparison.Ordinal) => "Remote Accounts (R-82..R-86)",
         var p when p.StartsWith("/api/network", StringComparison.Ordinal) => "App Network (R-77..R-81)",
         var p when p.StartsWith("/api/publish", StringComparison.Ordinal) => "External Publish (R-95..R-97)",
-        var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) ||
+        var p when p == "/api/command-environment" || p.StartsWith("/api/shelf", StringComparison.Ordinal) || p == "/api/surfaces" ||
             p.StartsWith("/api/source", StringComparison.Ordinal) => "Desk (D-101)",
         var p when p.StartsWith("/api/", StringComparison.Ordinal) => "Host & Apps",
         _ => "Static Asset",
@@ -420,8 +482,13 @@ public sealed class RouteContractTests : IDisposable
         using var rearview = new RearviewLedger(home, health);
         var remoteStore = new RemoteAccessStore(home, TimeProvider.System, health);
         await using var remoteTunnel = new RemoteTunnelService(remoteStore, center, TimeProvider.System);
+        var daemonStore = new RemoteDaemonStore(home, TimeProvider.System, health);
+        var daemonMem = new RemoteHostIdentityManager.InMemoryDeviceSecretStore();
+        await using var remoteDaemon = new RemoteDaemonService(
+            daemonStore, new RemoteHostIdentityManager(home, TimeProvider.System, daemonMem.Open), TimeProvider.System);
+        using var remoteBridge = new RemoteClientBridge(home, TimeProvider.System, daemonMem.Open);
         await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
-        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams);
+        HostRoutes.MapAll(app, access, center, terminals, settings, rail, health, cleaner, rearview, remoteStore, remoteTunnel, teams, remoteDaemon: remoteDaemon, remoteBridge: remoteBridge);
 
         await app.StartAsync();
         (string Method, string Path)[] live;

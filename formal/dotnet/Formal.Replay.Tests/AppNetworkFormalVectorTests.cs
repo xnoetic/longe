@@ -55,6 +55,7 @@ public sealed class AppNetworkFormalVectorTests
     private static NetworkIpClass ParseIpClass(string name) => name switch
     {
         "public" => NetworkIpClass.Public,
+        "tunFakeIp" => NetworkIpClass.TunFakeIp,
         "loopback" => NetworkIpClass.Loopback,
         "private" => NetworkIpClass.Private,
         "linkLocal" => NetworkIpClass.LinkLocal,
@@ -101,7 +102,6 @@ public sealed class AppNetworkFormalVectorTests
                     v.Get("callerGen").GetInt64(),
                     v.GetBoolean("isWorker"),
                     v.GetBoolean("isTrial"),
-                    v.GetBoolean("devMode"),
                     ParseSigner(v.GetString("signer")),
                     Strings(v.Get("allowedLoopback")),
                     v.Get("manifest").EnumerateArray().Select(ParseDest).ToArray(),

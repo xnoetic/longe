@@ -26,6 +26,7 @@ def routeName : RouteKind → String
 
 def ipClassName : IpClass → String
   | .publicIp => "public"
+  | .tunFakeIp => "tunFakeIp"
   | .loopbackIp => "loopback"
   | .privateIp => "private"
   | .linkLocalIp => "linkLocal"
@@ -85,7 +86,7 @@ def loopbackTlsDest : NetworkDest :=
 
 def baseReq : RequestCheck :=
   { appState := .active, appGen := 3, callerGen := 3, isWorker := false, isTrial := false,
-    devMode := true, signer := .localKey, allowedLoopback := ["http://127.0.0.1:17399"],
+    signer := .localKey, allowedLoopback := ["http://127.0.0.1:17399"],
     manifest := [dengxiaDest, loopbackDest, guardedPublishDest], recentCount := 0,
     destId := "dengxia", rawPath := "/open/v1/books", method := "GET", bodyBytes := 0 }
 
@@ -105,7 +106,8 @@ def admitCases : List (String × RequestCheck) :=
     ("stale-gen-cancelled", { baseReq with callerGen := 2 }),
     ("empty-manifest", { baseReq with manifest := [] }),
     ("undeclared-dest", { baseReq with destId := "other" }),
-    ("loopback-dev-off", { baseReq with destId := "mock", devMode := false }),
+    ("loopback-other-port", { baseReq with destId := "mock", allowedLoopback := ["http://127.0.0.1:17398"] }),
+    ("loopback-unknown", { baseReq with destId := "mock", signer := .unknown }),
     ("loopback-bundled", { baseReq with destId := "mock", signer := .bundled }),
     ("loopback-unlisted", { baseReq with destId := "mock", allowedLoopback := [] }),
     ("path-outside-prefix", { baseReq with rawPath := "/admin/secret" }),
@@ -144,7 +146,7 @@ def admitVectors : List String :=
       [("appState", strJson (appStateName r.appState)),
        ("appGen", natJson r.appGen), ("callerGen", natJson r.callerGen),
        ("isWorker", boolJson r.isWorker), ("isTrial", boolJson r.isTrial),
-       ("devMode", boolJson r.devMode), ("signer", strJson (match r.signer with | .bundled => "bundled" | .localKey => "local" | .unknown => "unknown")),
+       ("signer", strJson (match r.signer with | .bundled => "bundled" | .localKey => "local" | .unknown => "unknown")),
        ("allowedLoopback", listJson strJson r.allowedLoopback),
        ("manifest", listJson destJson r.manifest),
        ("recentCount", natJson r.recentCount),
@@ -155,6 +157,12 @@ def admitVectors : List String :=
 def transportCases : List (String × NetworkDest × Bool × List IpClass × Bool × Bool) :=
   [ ("https-direct-public-ok", dengxiaDest, false, [.publicIp], false, true),
     ("https-direct-multi-public-ok", dengxiaDest, false, [.publicIp, .publicIp], false, true),
+    ("https-direct-tun-fakeip-ok", dengxiaDest, false, [.tunFakeIp], false, true),
+    ("https-direct-dualstack-tun-fakeip-ok", dengxiaDest, false, [.tunFakeIp, .tunFakeIp], false, true),
+    ("https-direct-public-and-tun-fakeip-ok", dengxiaDest, false, [.publicIp, .tunFakeIp], false, true),
+    ("https-direct-tun-fakeip-mixed-private-refused", dengxiaDest, false, [.tunFakeIp, .privateIp], false, true),
+    ("https-direct-tun-fakeip-mixed-reserved-refused", dengxiaDest, false, [.tunFakeIp, .reservedIp], false, true),
+    ("https-direct-tun-fakeip-bad-cert", dengxiaDest, false, [.tunFakeIp], false, false),
     ("https-direct-empty-dns", dengxiaDest, false, [], false, true),
     ("https-direct-loopback-refused", dengxiaDest, false, [.loopbackIp], false, true),
     ("https-direct-private-refused", dengxiaDest, false, [.privateIp], false, true),
@@ -167,8 +175,10 @@ def transportCases : List (String × NetworkDest × Bool × List IpClass × Bool
     ("https-proxy-bad-cert", dengxiaDest, true, [], true, false),
     ("loopback-http-ignores-proxy", loopbackDest, true, [.loopbackIp], false, false),
     ("loopback-http-nonloopback-ip-refused", loopbackDest, false, [.privateIp], false, false),
+    ("loopback-http-tun-fakeip-refused", loopbackDest, false, [.tunFakeIp], false, false),
     ("loopback-tls-valid-cert", loopbackTlsDest, true, [.loopbackIp], false, true),
-    ("loopback-tls-bad-cert", loopbackTlsDest, true, [.loopbackIp], false, false) ]
+    ("loopback-tls-bad-cert", loopbackTlsDest, true, [.loopbackIp], false, false),
+    ("loopback-tls-tun-fakeip-refused", loopbackTlsDest, false, [.tunFakeIp], false, true) ]
 
 def transportVectors : List String :=
   transportCases.map fun (name, dest, sysProxy, ips, proxyOk, certOk) =>

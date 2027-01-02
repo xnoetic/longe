@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Longe.Agent.Core.AgUi;
 
 namespace Longe.Agent;
@@ -49,7 +50,7 @@ public sealed partial class AgentDesk
     {
         var transcripts = string.IsNullOrWhiteSpace(input.Session)
             ? []
-            : externalAgUi.ListTranscripts(Wire.RequireId(input.Session)).ToArray();
+            : externalAgUi.ListTranscripts(log.Read(Wire.RequireId(input.Session)).Id).ToArray();
         // Mask any bearer token header on read responses.
         var endpoints = externalAgUi.ListEndpoints()
             .Select(e => e with { BearerTokenHeader = null })
@@ -70,6 +71,9 @@ public sealed partial class AgentDesk
         if (!string.Equals(input.Action, "register", StringComparison.OrdinalIgnoreCase))
             throw new DeskError("BAD_INPUT");
 
+        // R-69/R-70. The UI cannot make a third party a trusted Longe renderer or attach credentials.
+        if (input.TrustedLongeSource || input.BearerTokenHeader != null || input.Interview || input.Recovery || !input.Streaming)
+            throw new DeskError("DENIED");
         var ep = new ExternalAgUiEndpoint(
             Id: input.Id,
             Name: input.Name ?? string.Empty,
@@ -90,9 +94,39 @@ public sealed partial class AgentDesk
         return saved with { BearerTokenHeader = null };
     }
 
-    private ExternalAgUiDisplayRecord ExternalAgUiSend(ExternalAgUiSendInput input)
+    public async Task<object> ExternalAgUiHostAsync(string operation, JsonElement input, CancellationToken token)
+    {
+        if (operation is not ("externalAgUiSend" or "externalAgUiStop")) throw new DeskError("DENIED");
+        AuthorizeOperation(operation, true);
+        Task<object> pending;
+        lock (sync)
+        {
+            if (closed) throw new DeskError("DENIED");
+            token.ThrowIfCancellationRequested();
+            pending = DispatchExternalAsync(operation, input, token);
+            workers.Add(pending);
+        }
+        try { return await pending.ConfigureAwait(false); }
+        finally { lock (sync) workers.Remove(pending); }
+    }
+
+    private async Task<object> DispatchExternalAsync(string operation, JsonElement input, CancellationToken token)
+    {
+        object result = operation == "externalAgUiSend"
+            ? await ExternalAgUiSendAsync(input.Input<ExternalAgUiSendInput>(), token).ConfigureAwait(false)
+            : await ExternalAgUiStopAsync(input.Input<ExternalAgUiStopInput>(), token).ConfigureAwait(false);
+        return JsonSerializer.SerializeToElement(result, AgentJsonContext.GetStrictTypeInfo(result.GetType()));
+    }
+
+    private Task<ExternalAgUiDisplayRecord> ExternalAgUiSendAsync(ExternalAgUiSendInput input, CancellationToken token)
     {
         var sessionId = Wire.RequireId(input.Session);
+        var session = log.Read(sessionId);
+        if (session.Tutorial || session.ReadOnly || session.Archived || input.RemoteThreadId != null)
+            throw new DeskError("DENIED");
+        if (string.IsNullOrWhiteSpace(input.RunId) || input.RunId.Length > 128 || input.RunId.Contains(':') ||
+            string.IsNullOrWhiteSpace(input.SelectedText) || input.SelectedText.Length > 32_768)
+            throw new DeskError("BAD_INPUT");
         var req = new ExternalAgUiSendRequest(
             SessionId: sessionId,
             EndpointId: input.EndpointId,
@@ -106,13 +140,12 @@ public sealed partial class AgentDesk
                 ConfirmedTextSha256: input.ConfirmedTextSha256),
             IncludesExtraUnconfirmedMaterial: input.IncludesExtraUnconfirmedMaterial,
             RemoteThreadId: input.RemoteThreadId);
-        return externalAgUi.SendAsync(req, CancellationToken.None).GetAwaiter().GetResult();
+        return externalAgUi.SendAsync(req, token);
     }
 
-    private ExternalAgUiStopOutcome ExternalAgUiStop(ExternalAgUiStopInput input)
+    private Task<ExternalAgUiStopOutcome> ExternalAgUiStopAsync(ExternalAgUiStopInput input, CancellationToken token)
     {
         var sessionId = Wire.RequireId(input.Session);
-        return externalAgUi.StopRunAsync(sessionId, input.RunId, fromTrustedSurface: true, CancellationToken.None)
-            .GetAwaiter().GetResult();
+        return externalAgUi.StopRunAsync(sessionId, input.RunId, fromTrustedSurface: true, token);
     }
 }

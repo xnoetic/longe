@@ -89,6 +89,7 @@ public sealed class AgUiStreamingAndRecoveryTests
 
         using var resp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-stream-1",
             messages = new[] { new { id = "u1", role = "user", content = "对比 v1 和 v2" } }
@@ -122,6 +123,7 @@ public sealed class AgUiStreamingAndRecoveryTests
         host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse(string.Empty, [], new CoreModelUsage(5, 0))));
         using var emptyResp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-empty-2",
             messages = new[] { new { id = "u2", role = "user", content = "空回复测试" } }
@@ -168,6 +170,7 @@ public sealed class AgUiStreamingAndRecoveryTests
         });
         using var blockedResp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-blocked-1",
             messages = new[] { new { id = "u1", role = "user", content = "触发策略拦截" } }
@@ -183,6 +186,7 @@ public sealed class AgUiStreamingAndRecoveryTests
             new CoreModelResponse(string.Empty, [new CoreToolCall("c1", "read_contract", "{}")], new CoreModelUsage(10, 5))));
         using var reauthResp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-reauth-2",
             messages = new[] { new { id = "u2", role = "user", content = "读受限合同" } }
@@ -195,6 +199,7 @@ public sealed class AgUiStreamingAndRecoveryTests
         host.ModelClient.SetHandler((_, _, _) => throw new AgentCoreException("MODEL_UPSTREAM_ERROR", "模型上游超时"));
         using var failResp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-fail-3",
             messages = new[] { new { id = "u3", role = "user", content = "触发失败" } }
@@ -233,6 +238,7 @@ public sealed class AgUiStreamingAndRecoveryTests
 
         var body = new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-disconnect-1",
             messages = new[] { new { id = "u1", role = "user", content = "长耗时合同对比" } }
@@ -253,9 +259,10 @@ public sealed class AgUiStreamingAndRecoveryTests
 
         // Background turn MUST keep running and finish cleanly after disconnect!
         finish.SetResult();
+        var observed = false;
         for (var i = 0; i < 60; i++)
         {
-            var check = await host.SendAsync(HttpMethod.Get, $"/v1/ag-ui/runs/{sessionId}/run-disconnect-1", token);
+            using var check = await host.SendAsync(HttpMethod.Get, $"/v1/ag-ui/runs/{sessionId}/run-disconnect-1", token);
             Assert.Equal(HttpStatusCode.OK, check.StatusCode);
             using var doc = JsonDocument.Parse(await check.Content.ReadAsStringAsync());
             if (doc.RootElement.GetProperty("agUiOutcome").GetString() == "completed")
@@ -264,10 +271,13 @@ public sealed class AgUiStreamingAndRecoveryTests
                 Assert.Equal("第一段：第二段：第三段：最终结论条款二+15天。", doc.RootElement.GetProperty("assistantText").GetString());
                 Assert.True(doc.RootElement.GetProperty("finalSeq").GetInt64() >= 2);
                 Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("eventEpoch").GetString()));
+                observed = true;
                 break;
             }
             await Task.Delay(25);
         }
+
+        Assert.True(observed, "No completed receipt after disconnect");
 
         // Replaying the SAME runId after disconnect + evicted buffer recovers original result with ZERO duplicate run!
         using var replayResp = await PostAgUiAsync(host, token, body);
@@ -276,6 +286,44 @@ public sealed class AgUiStreamingAndRecoveryTests
         Assert.Contains(replayFrames, f => f.EventType == "RUN_FINISHED");
         Assert.Contains(replayFrames, f => f.DataJson.Contains("最终结论条款二+15天。", StringComparison.Ordinal));
         Assert.Equal(1, Volatile.Read(ref modelCalls));
+    }
+
+    [Fact]
+    public async Task R16_InFlightReplayAfterEvictionWaitsForTheCompleteAnswer()
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await WorkerTestHost.StartAsync(maxBufferedEventsPerSession: 2,
+            configure: o => o.AgUi.Enabled = true);
+        host.ModelClient.SetHandler(async (_, delta, ct) =>
+        {
+            foreach (var part in new[] { "开头", "，", "中间" }) await delta(part, ct);
+            ready.SetResult();
+            await finish.Task.WaitAsync(ct);
+            await delta("和结尾。", ct);
+            return new CoreModelResponse("开头，中间和结尾。", [], new(4, 6));
+        });
+        await host.SeedAccountAsync("tenant-a", "emp-1");
+        var token = host.IssueDataToken("tenant-a", "client-contract", "emp-1");
+        var sid = await CreateAgUiSessionAsync(host, token);
+        var body = new
+        {
+            protocolVersion = "1.0", threadId = sid, runId = "eviction",
+            messages = new[] { new { id = "u1", role = "user", content = "进度" } }
+        };
+        using var initial = await PostAgUiAsync(host, token, body);
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        using var resumed = await PostAgUiAsync(host, token, body);
+        finish.SetResult();
+        foreach (var response in new[] { initial, resumed })
+        {
+            var frames = await ReadAllFramesAsync(response);
+            var text = string.Concat(frames.Where(f => f.EventType == "TEXT_MESSAGE_CONTENT")
+                .Select(f => JsonSerializer.Deserialize<JsonElement>(f.DataJson).GetProperty("delta").GetString()));
+            Assert.Equal("开头，中间和结尾。", text);
+            Assert.Single(frames, f => f.EventType == "RUN_FINISHED");
+        }
+        Assert.Single(host.ModelClient.CapturedRequests);
     }
 
     [Fact]
@@ -340,6 +388,7 @@ public sealed class AgUiStreamingAndRecoveryTests
             // Replaying the same runId emits RUN_ERROR OUTCOME_UNKNOWN and ZERO model execution!
             using var replayResp = await PostAgUiAsync(host2, token2, new
             {
+                protocolVersion = "1.0",
                 threadId = sessionId,
                 runId = "run-crash-1",
                 messages = new[] { new { id = "u1", role = "user", content = "崩溃前对比" } }
@@ -383,6 +432,7 @@ public sealed class AgUiStreamingAndRecoveryTests
 
         using var resp = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-revoke-1",
             messages = new[] { new { id = "u1", role = "user", content = "流中撤权测试" } }
@@ -418,6 +468,7 @@ public sealed class AgUiStreamingAndRecoveryTests
         });
         using var respA = await PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-A",
             messages = new[] { new { id = "u1", role = "user", content = "回合A" } }
@@ -438,6 +489,7 @@ public sealed class AgUiStreamingAndRecoveryTests
 
         var runBResponseTask = PostAgUiAsync(host, token, new
         {
+            protocolVersion = "1.0",
             threadId = sessionId,
             runId = "run-B",
             messages = new[] { new { id = "u2", role = "user", content = "回合B" } }
