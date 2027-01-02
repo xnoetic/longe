@@ -873,6 +873,7 @@ export async function startDetachedWindow({
         return
       }
       // R-87. Applications open in the main window; a window on its own has no place to show one.
+      if (operation === 'previewSkill' || operation === 'openReviewedSkill') return reply({ error: 'DETACHED_WINDOW' })
       if (operation === 'openReference')
         return reply({ value: { ok: false, code: 'DETACHED_WINDOW', message: '请回到主窗口点击这个指针。' } })
       if (operation === 'surfaceCopy') {

@@ -14,7 +14,11 @@
     <button type="button" role="tab" id="tabLibrary" aria-controls="side" aria-selected="false">技能库<small id="count"></small></button>
     <button type="button" role="tab" id="tabDiscover" aria-controls="side" aria-selected="false">发现</button>
   </div>
-  <button type="button" id="rescan" class="quiet" hidden></button>
+  <div id="actions">
+    <button type="button" id="rescan" class="quiet" aria-label="重新扫描" hidden></button>
+    <button type="button" id="addSkill" class="quiet">添加技能</button>
+    <button type="button" id="createSkill" class="main">创建技能</button>
+  </div>
 </header>
 <main>
   <section id="side" role="tabpanel">
@@ -30,6 +34,8 @@
 <script>
 'use strict'
 /* @compare.js */
+/* @markdown.js */
+/* @locations.js */
 /* @skills.js */
 </script>
 </body>

@@ -89,9 +89,7 @@ internal static class BundledLibrarySkills
             var fullText = Encoding.UTF8.GetString(bytes);
             var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
             var (name, description, version, body) = ParseFrontmatter(fullText);
-            var slug = resourceName.Contains("dengxia-typeset", StringComparison.OrdinalIgnoreCase)
-                ? "dengxia-typeset"
-                : name;
+            var slug = resourceName.Split('.')[^3];
             var id = BundledIdForSlug(slug);
             list.Add(new BundledLibrarySkill(id, slug, name, description, version, digest, fullText, body));
         }

@@ -105,6 +105,7 @@ async function startSession(request={}){
   try{
     await flush()
     if(dirty&&!spacePaused()||conflict||pending){if(pending)unsure();return}
+    if(request.creatorProvider){await startSkillCreation(request.creatorProvider);return}
     const rows=await list()
     const workspace=projectSession?rows.find(r=>r.session===projectSession)?.workspace:''
     if(projectSession&&!workspace)throw Error('STALE')
@@ -800,6 +801,13 @@ async function workspaceAction(selection){
       // Opening is reading. The mark that it was read is a write, and it can wait.
       if(!spacePaused())await changeSession({...selection,verb:'read'}).catch(e=>{if(e.message!=='STORAGE_PAUSED')throw e})
     return
+  }
+  // Skills R-10. Queue while an earlier navigation or send is settling, including cold boot.
+  if(selection.action==='createSkill'){
+    if(unsettled()){queuedOpen=selection;return}
+    if(presenting||composing){toast('请先完成当前操作，再点「创建技能」。');return}
+    if(/^ai[.]longe[.]jineng@[a-f0-9]{64}$/.test(selection.provider))return startSession({creatorProvider:selection.provider})
+    return alertBox('技能库身份已变，请重新打开技能库。')
   }
   if(selection.action==='new'){
     if(unsettled()){ queuedOpen=selection; return }

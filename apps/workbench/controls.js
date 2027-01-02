@@ -269,6 +269,7 @@ function addOptions(){
     {label:'授权外部资料…',icon:'shield',action:()=>present('resourceGrant')},
     {label:'授权外部资料写入…',icon:'edit',action:()=>present('resourceWriteGrant')},
     {label:'使用技能或指令 (/)',icon:'sparkle',action:()=>beginTrigger('/')},
+    ...(reviewAllowed()?[{label:'审查本机技能',icon:'check',action:()=>requestSkillReview()}]:[]),
     null,
     {label:'会话详情',icon:'panel',action:()=>openPanel()},
     {label:'查看文件',icon:'folder',action:()=>openPanel('files')},

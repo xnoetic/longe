@@ -11,10 +11,9 @@ namespace Longe.Skill.Worker;
 
 /// <summary>
 /// R-1..R-3, R-5, R-7. Answers for the library. Its own page may look around on this computer and change what is kept.
-/// An application that is wired to it reads two things and nothing else: which skills are enabled, and the text of one
-/// of them. The moved engine (Longe.Skill.Library.Local) keeps the files; what is said here is what D-100 added to it.
+/// Wired pages may read enabled skills. Only the trusted Host proxy may request local references (R-11).
 /// </summary>
-internal sealed class SkillShelf
+internal sealed partial class SkillShelf
 {
     // R-1. The skills that come with the workbench, by identifier and by the name people see. Kept in step by
     // tests/Longe.Skill.Worker.Tests.
@@ -61,6 +60,8 @@ internal sealed class SkillShelf
         if (request.Interface != null)
             return Answer(request.Operation switch
             {
+                "localList" when request.CallerTrustedProxy => await LocalListAsync(from,stop),
+                "localRead" when request.CallerTrustedProxy => await LocalReadAsync(Text("id"),Text("digest"),from,stop),
                 "list" => await OfferAsync(from,stop),
                 "read" => await HandOverAsync(Text("id"),Text("digest"),Revision(),from,stop),
                 _ => throw new InvalidOperationException(request.Operation),
@@ -69,8 +70,15 @@ internal sealed class SkillShelf
         {
             return Answer(request.Operation switch
             {
+                "summary" => Summary(await KeptAsync(stop),BundledLibrarySkills.ReadState(home)),
                 "state" => await StateAsync(from,stop),
+                "previewDraft" => await PreviewDraftAsync(Text("markdown"),stop),
+                "importDraft" => await ChangeAsync(Revision(),state => ImportDraftAsync(state,Text("markdown"),Text("digest"),input.GetProperty("enable").GetBoolean(),stop),stop),
                 "scan" => await ScanAsync(from,stop),
+                "locations" => await AtLocationsAsync(() => LocationsAsync(from,stop),stop),
+                "install" => await AtLocationsAsync(() => InstallAsync(Text("id"),Text("digest"),Revision(),Text("target"),Text("alias"),stop),stop),
+                "uninstall" => await AtLocationsAsync(() => UninstallAsync(Text("id"),Text("digest"),stop),stop),
+                "reinstall" => await AtLocationsAsync(() => ReinstallAsync(Text("id"),Text("digest"),stop),stop),
                 "look" => await LookAsync(Text("path"),stop),
                 "text" => await TextAsync(Text("digest"),from,stop),
                 "check" => await CheckAsync(Text("id"),stop),
@@ -140,6 +148,11 @@ internal sealed class SkillShelf
 
     // ---- What its own page sees ----
 
+    private static int Count(SkillLibrarySnapshot state) => state.Entries.Count(e => !e.Removed);
+
+    private object Summary(SkillLibrarySnapshot state, BundledSkillStateDoc bundled) =>
+        new { revision=EffectiveRevision(state,bundled),count=Count(state) };
+
     private async Task<object> StateAsync(int from, CancellationToken stop)
     {
         var state = await KeptAsync(stop);
@@ -154,7 +167,8 @@ internal sealed class SkillShelf
             {
                 id=entry.Identity,name=current?.Name ?? before?.Name ?? Path.GetFileName(entry.Source.Location),
                 description=Short(current?.Description ?? ""),version=current?.Version,digest=entry.Current.Digest,
-                source=entry.Source.Location,place=Shown(entry.Source.Location),acquired=entry.Current.AcquiredAt.ToUnixTimeMilliseconds(),
+                source=entry.Source.Location,place=Origin(entry),draft=entry.Source.Kind == SkillSourceKind.Workbench,
+                acquired=entry.Current.AcquiredAt.ToUnixTimeMilliseconds(),
                 others=current?.Files.Count ?? 0,enabled=on.Contains(entry.Identity),removed=entry.Removed,broken=current == null,
                 previous=entry.Previous == null ? null : new { digest=entry.Previous.Digest,version=before?.Version,
                     acquired=entry.Previous.AcquiredAt.ToUnixTimeMilliseconds(),broken=before == null }
@@ -165,7 +179,7 @@ internal sealed class SkillShelf
             id=b.Id,name=b.Name,description=Short(b.Description),version=b.Version,digest=b.Digest,
             enabled=!disabled.Contains(b.Id),bundled=true,others=0
         }).ToArray() : null;
-        return new { revision=EffectiveRevision(state,bundledState),skills,bundled,next };
+        return new { revision=EffectiveRevision(state,bundledState),count=Count(state),skills,bundled,next };
     }
 
     private async Task<object> ScanAsync(int from, CancellationToken stop)
@@ -173,23 +187,61 @@ internal sealed class SkillShelf
         if (from == 0) found = await lookout.DiscoverAsync(stop);
         var (seen,state) = (found,await KeptAsync(stop));
         var names = await NamesAsync(state,stop);
-        var (skills,next) = await PageAsync(seen.Skills,from,skill =>
+        var checkedLocations = CheckedLocations(seen);
+        var inventory = InventoryId(seen);
+        List<object>? issues = null;
+        if (from == 0)
         {
+            issues = [];
+            var issueRoom = 20 * 1024;
+            foreach (var i in seen.Issues.Take(Listed))
+            {
+                var issue = new { place=Shown(i.Location),kind=i.Kind.ToString().ToLowerInvariant() };
+                issueRoom -= JsonSize(issue) + 1;
+                if (issueRoom < 0) break;
+                issues.Add(issue);
+            }
+        }
+
+        // R-9. A single skill can have hundreds of aliases. Count locations, not rows, so even
+        // that skill can span pages. Adjacent fragments retain the same source and document id.
+        var skills = new List<object>();
+        var (at,room) = (0,RowRoom);
+        foreach (var skill in seen.Skills)
+        {
+            var first = Math.Max(0,from - at);
+            if (first >= skill.Installations.Count) { at += skill.Installations.Count; continue; }
+            at += first;
             var name = skill.Declared ?? skill.Name;
             var known = Known(state,skill.Location);
-            return ValueTask.FromResult<object?>(new
+            var places = new List<string>();
+            var installations = new List<object>();
+            var row = new
             {
-                source=skill.Location,name,description=Short(skill.Description),known,
+                source=skill.Location,id=skill.Identity,documentDigest=skill.DocumentDigest,
+                name=name.Length <= 256 ? name : Short(name,256),description=Short(skill.Description),known,
                 taken=known == null && Taken(names,name,null) is var (code,_) ? code : null,
-                tools=skill.Installations.Select(i => i.Provider).Distinct().ToArray(),
-                places=skill.Installations.Select(i => Shown(i.Location)).Distinct().ToArray()
-            });
-        });
-        return new
-        {
-            skills,next,
-            issues=from > 0 ? null : seen.Issues.Take(Listed).Select(i => new { place=Shown(i.Location),kind=i.Kind.ToString().ToLowerInvariant() }).ToArray()
-        };
+                tools=skill.Installations.Select(i => i.Provider).Distinct().ToArray(),places,installations
+            };
+            room -= JsonSize(row) + 1;
+            for (var i = first; i < skill.Installations.Count; i++)
+            {
+                var entry = skill.Installations[i];
+                var place = Shown(entry.Location);
+                var location = InstallationRow(skill,entry,checkedLocations);
+                room -= JsonSize(location) + JsonSize(place) + 2;
+                if (room < 0)
+                {
+                    if (skills.Count == 0) throw new Refusal("size");
+                    return new { skills,next=at,issues,inventory };
+                }
+                if (i == first) skills.Add(row);
+                places.Add(place);
+                installations.Add(location);
+                at++;
+            }
+        }
+        return new { skills,issues,inventory };
     }
 
     private async Task<object> LookAsync(string typed, CancellationToken stop)
@@ -201,7 +253,7 @@ internal sealed class SkillShelf
         var taken = known == null ? Taken(await NamesAsync(state,stop),reading.Name,null) : null;
         return new
         {
-            source,place=Shown(source),name=reading.Name,description=Short(reading.Description,2000),version=reading.Version,digest=reading.Digest,
+            source,place=Shown(source),documentDigest=reading.DocumentDigest,name=reading.Name,description=Short(reading.Description,2000),version=reading.Version,digest=reading.Digest,
             others=reading.Files.Count,size=reading.Bytes,known,taken=taken?.Code,detail=taken?.Detail
         };
     }
@@ -227,6 +279,7 @@ internal sealed class SkillShelf
     private async Task<object> CheckAsync(string id, CancellationToken stop)
     {
         var entry = Entry(await KeptAsync(stop),id);
+        if (entry.Source.Kind == SkillSourceKind.Workbench) throw new Refusal("draft");
         var there = await LookAtAsync(entry.Source.Location,stop);
         var here = await StoredAsync(entry,entry.Current,stop);
         // A damaged one cannot be compared. It can only be taken again.
@@ -253,7 +306,7 @@ internal sealed class SkillShelf
             var state = await KeptAsync(stop);
             var bundledState = BundledLibrarySkills.ReadState(home);
             if (EffectiveRevision(state,bundledState) != revision) throw new Refusal("stale");
-            return new { revision=EffectiveRevision(await change(state),bundledState) };
+            return Summary(await change(state),bundledState);
         }
         catch (SkillLibraryConflictException) { throw new Refusal("changed"); }
         finally { changing.Release(); }
@@ -270,7 +323,7 @@ internal sealed class SkillShelf
             var bundledState = BundledLibrarySkills.ReadState(home);
             if (EffectiveRevision(state,bundledState) != revision) throw new Refusal("stale");
             var nextBundled = BundledLibrarySkills.SaveToggle(home,bundledState,id,on);
-            return new { revision=EffectiveRevision(state,nextBundled) };
+            return Summary(state,nextBundled);
         }
         finally { changing.Release(); }
     }
@@ -296,6 +349,7 @@ internal sealed class SkillShelf
     private async Task<SkillLibrarySnapshot> UpdateAsync(SkillLibrarySnapshot state, string id, string digest, CancellationToken stop)
     {
         var entry = Entry(state,id);
+        if (entry.Source.Kind == SkillSourceKind.Workbench) throw new Refusal("draft");
         var reading = await LookAtAsync(entry.Source.Location,stop);
         if (reading.Digest != digest) throw new Refusal("changed");
         await FreeAsync(state,reading.Name,id,stop);
@@ -357,7 +411,7 @@ internal sealed class SkillShelf
     {
         var names = new List<(string,string,string)>();
         foreach (var entry in state.Entries.Where(e => !e.Removed))
-            if (await StoredAsync(entry,entry.Current,stop) is { } reading) names.Add((entry.Identity,reading.Name,Shown(entry.Source.Location)));
+            if (await StoredAsync(entry,entry.Current,stop) is { } reading) names.Add((entry.Identity,reading.Name,Origin(entry)));
         return [..names];
     }
 
@@ -394,6 +448,8 @@ internal sealed class SkillShelf
         catch (Exception error) when (error is WorkspaceException or ArgumentException) { return null; }
     }
 
+    private string Origin(LibraryEntry entry) => entry.Source.Kind == SkillSourceKind.Workbench ? "工作台创建" : Shown(entry.Source.Location);
+
     private string Shown(string path) => homes.FirstOrDefault(home => path.StartsWith(home + Path.DirectorySeparatorChar,StringComparison.Ordinal)) is { } home ?
         "~" + path[home.Length..] : path;
 
@@ -408,6 +464,8 @@ internal sealed class SkillShelf
 
     private static JsonElement Answer(object value) => JsonSerializer.SerializeToElement(value,value.GetType(),Json);
 
+    private static int JsonSize(object value) => JsonSerializer.SerializeToUtf8Bytes(value,value.GetType(),Json).Length;
+
     /// <summary>Rows from here on, as many as fit, and where to go on. Null rows are left out.</summary>
     private static async Task<(object[] Rows,int? Next)> PageAsync<T>(IReadOnlyList<T> items, int from, Func<T,ValueTask<object?>> show)
     {
@@ -415,7 +473,7 @@ internal sealed class SkillShelf
         for (var i = from; i < items.Count; i++)
         {
             if (await show(items[i]) is not { } row) continue;
-            room -= JsonSerializer.SerializeToUtf8Bytes(row,row.GetType(),Json).Length + 1;
+            room -= JsonSize(row) + 1;
             if (room < 0 && rows.Count > 0) return ([..rows],i);
             rows.Add(row);
         }

@@ -118,7 +118,7 @@
 - [向量](vectors/host-vectors.json)覆盖 7 项启动判定、240 项状态与操作者组合、32 项准入证据组合、32 项请求判定和 36 项随附应用要不要自动装。回放直接调用 [Lifecycle](../host/Longe.Core/Lifecycle.cs) 的函数。独立验收数据另由 [SemanticExamples](../tests/Longe.Host.Tests/SemanticExamples.cs) 读取。
 - 证明的前提是 Host 正确提供了身份、签名、摘要、兼容性、就绪和记录事实。密码学实现、原子换文件、并发互斥和跨进程行为需要[集成证据](../docs/m1-verification.md)。R-6 的只读性质通过副作用计数验证。
 
-技能库 R-5 的选择失效与一次受理由 `Formal.LibrarySkill` 建模。32 个受理组合和 8 个目录展示组合在工作台的纯判定上回放；接线序号、代次不复用和工作进程文件校验由真实 Host 和后台程序测试核对。
+技能库 R-5 的选择失效与一次受理、R-11 的本机资料交付由 `Formal.LibrarySkill` 建模。32 个受理组合、8 个目录展示组合和 8 个查阅交付组合在工作台的纯判定上回放；接线序号、代次不复用和工作进程文件校验由真实 Host 和后台程序测试核对。
 
 ## 工作台回答里的白瓷（R-68）
 

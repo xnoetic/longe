@@ -6,7 +6,7 @@ using Longe.Agent.Core.Ports;
 namespace Longe.Agent;
 
 // Only the composition root can provide this port. The model and the page never get a loader.
-public sealed record LibraryLink(string Provider,long Generation,long Serial,long Barrier);
+public sealed record LibraryLink(string Provider,long Generation,long Serial,long Barrier,bool LocalAccess=false);
 public interface ILibrarySource
 {
     LibraryLink? Current();
@@ -19,6 +19,8 @@ internal static class LibrarySkillRules
     internal static bool Admit(bool sameWire,bool sameRevision,bool currentDigest,bool issued,bool unused)=>
         sameWire && sameRevision && currentDigest && issued && unused;
     internal static bool Publish(bool sameWire,bool sameRevision,bool latest)=>sameWire && sameRevision && latest;
+    // Skills R-11, Formal.LibrarySkill.deliverReference. Reading a reference never issues a SkillChoice.
+    internal static bool DeliverReference(bool sameWire,bool sameDigest,bool permitted)=>permitted && sameWire && sameDigest;
 }
 
 internal sealed record LibraryOffer(string Id,string Label,string Version,string Digest,string Description,

@@ -178,7 +178,7 @@ summary{cursor:pointer;overflow-wrap:anywhere}
 .skillChip #clearSkill:hover:not(:disabled),.skillChip #clearResource:hover:not(:disabled),.skillChip #clearResourceWrite:hover:not(:disabled){color:var(--ink);background:var(--hover)}
 .skillNote{display:block;margin-top:6px;font-size:var(--text-xs);color:var(--muted)}
 #skillSuggestions{margin-top:14px;display:flex;flex-direction:column;gap:2px}
-.skillHead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:0 10px 4px;font-size:var(--text-xs);color:var(--muted)}
+.skillHead{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;padding:0 10px 4px;font-size:var(--text-xs);color:var(--muted)}
 .skillList{display:flex;flex-direction:column;gap:1px}
 .skillRow{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;min-height:38px;padding:7px 10px;
   border-radius:9px;background:transparent;border:1px solid transparent;text-align:left;white-space:nowrap;
@@ -696,6 +696,43 @@ dialog textarea{min-height:130px}
 .rwMsg{font-size:var(--text-xs);color:var(--ink);line-height:var(--leading-ui);overflow-wrap:anywhere}
 .rwActions{justify-content:space-between;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--hair)}
 .rwOpenBtn{min-height:30px;padding:0 12px;font-size:var(--text-xs)}
+/* Skills R-10. The proposal stays in the conversation until the owner chooses to preview it. */
+/* D-134. A report belongs to the conversation; actions remain separate from the recommendation. */
+.skillHead .reviewStart{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 8px;color:var(--ink);font-size:var(--text-sm);font-weight:var(--weight-medium)}
+.reviewStart svg{width:16px;height:16px}
+#record .skillReview{display:grid;gap:8px;min-width:0;max-width:100%;margin:12px 0;padding:16px 20px;border:1px solid var(--line);border-radius:12px;background:var(--sheet);color:var(--ink);font-size:var(--text-base);line-height:var(--leading-ui);overflow-wrap:anywhere}
+#record .skillReview :is(h3,h4,p,ol,li){margin:0}
+.skillReview header,.reviewHeading,.reviewActions,.reviewFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.skillReview header{justify-content:space-between}
+.skillReview h3{font-size:var(--text-md)}
+.skillReview h4{font-size:var(--text-base)}
+.skillReview .skillLibraryLink{display:inline-flex;align-items:center;min-height:40px;font-size:var(--text-sm);color:var(--accent);text-underline-offset:4px}
+.skillReview .reviewMeta,.reviewFilters{font-size:var(--text-sm);color:var(--muted);font-variant-numeric:tabular-nums}
+.skillReview .reviewWarning,.reviewFindings [data-action=delete] .reviewCategory{color:var(--warning)}
+.skillReview .reviewSummary{max-width:72ch;white-space:pre-wrap}
+.skillReview button{min-height:40px;padding-inline:12px;font-size:var(--text-sm)}
+.reviewFilters{margin-top:8px;gap:4px}
+.reviewFilters button[aria-pressed=true]{background:var(--soft);color:var(--ink);font-weight:var(--weight-semibold)}
+#record .reviewFindings{padding:0;list-style:none;counter-reset:review}
+#record .reviewFindings li{display:grid;gap:6px;padding-block:16px;border-top:1px solid var(--line)}
+.reviewCategory{font-size:var(--text-sm);font-weight:var(--weight-medium);color:var(--positive)}
+.reviewActions{padding-top:4px}
+.reviewActions button{border:1px solid var(--line)}
+.reviewActions .reviewImprove{background:var(--soft);font-weight:var(--weight-medium)}
+.reviewActions .reviewImprove:hover:not(:disabled){background:var(--hover)}
+@media(max-width:480px){
+  #record .skillReview{padding:12px}
+  .skillReview button{padding-inline:8px}
+  .reviewFilters button{padding-inline:6px}
+  .skillHead{gap:4px;padding-inline:0}
+}
+.skillProposal{padding:16px;gap:8px}
+#record .skillProposal h3{margin:0}
+.skillProposal summary{padding-block:8px;cursor:pointer;color:var(--muted)}
+.skillProposal pre{padding:12px;max-height:20em;overflow:auto;background:var(--sunken);border-radius:8px;font-family:var(--font-mono);line-height:var(--leading-reading)}
+.skillProposal .secondary:empty{display:none}
+.skillProposal .row{gap:8px;flex-wrap:wrap}
+.skillProposal button{min-height:40px}
 .refLink{display:inline-flex;align-items:center;min-height:22px;padding:0 6px;margin:0 1px;border:1px solid var(--hair);border-radius:5px;background:var(--soft);color:var(--accent);font-family:var(--font-mono);font-size:var(--text-xs);line-height:var(--leading-tight);vertical-align:baseline}
 .refLink:hover:not(:disabled){background:var(--tint);border-color:var(--accent)}
 @media(max-width:495px){

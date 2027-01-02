@@ -17,12 +17,13 @@ public sealed class LibrarySkillFormalVectorTests
     {
         var v=FormalVectors.Load(FileName,op).Single(x=>x.Name==name);
         var connected=v.GetBoolean("sameWire");
-        var revision=v.GetBoolean("sameRevision");
+        bool Revision() => v.GetBoolean("sameRevision");
         var actual=op switch
         {
-            "acceptSelection"=>LibrarySkillRules.Admit(connected,revision,v.GetBoolean("currentDigest"),
+            "acceptSelection"=>LibrarySkillRules.Admit(connected,Revision(),v.GetBoolean("currentDigest"),
                 v.GetBoolean("issued"),v.GetBoolean("unused")),
-            "publish"=>LibrarySkillRules.Publish(connected,revision,v.GetBoolean("latest")),
+            "publish"=>LibrarySkillRules.Publish(connected,Revision(),v.GetBoolean("latest")),
+            "deliverReference"=>LibrarySkillRules.DeliverReference(connected,v.GetBoolean("sameDigest"),v.GetBoolean("permitted")),
             _=>throw new InvalidDataException(op)
         };
         Assert.Equal(v.GetBoolean("expected"),actual);

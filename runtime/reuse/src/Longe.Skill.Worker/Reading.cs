@@ -14,7 +14,7 @@ internal sealed class Refusal(string code, string? detail = null) : Exception
 
 /// <summary>One skill folder, read as a whole: what the library shows of it and what it hands on. The other files
 /// are kept as digests, which is all a comparison needs.</summary>
-internal sealed record Reading(string Digest, string Name, string Description, string? Version, string Text, string Body,
+internal sealed record Reading(string Digest, string DocumentDigest, string Name, string Description, string? Version, string Text, string Body,
     long Bytes, IReadOnlyDictionary<string,string> Files)
 {
     internal const string Document = "SKILL.md";
@@ -42,6 +42,11 @@ internal sealed record Reading(string Digest, string Name, string Description, s
         catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException) { throw new Refusal("gone"); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new Refusal("unreadable"); }
 
+        return Validate(content);
+    }
+
+    internal static Reading Validate(LocalContentSnapshot content)
+    {
         if (!content.Paths.Contains(Document)) throw new Refusal("absent");
         if (content.ReadBytes(Document).Length > MaxDocument) throw new Refusal("long");
         var reading = Of(content) ?? throw new Refusal("malformed");
@@ -60,7 +65,7 @@ internal sealed record Reading(string Digest, string Name, string Description, s
             var document = SkillDocument.Parse(text);
             // The engine refuses to store what this refuses.
             document.Summarize("skill","library");
-            return new Reading(content.Digest,document.Name ?? "",document.Description ?? "",document.Version,text,document.Body,content.TotalBytes,
+            return new Reading(content.Digest,Convert.ToHexStringLower(SHA256.HashData(content.ReadBytes(Document))),document.Name ?? "",document.Description ?? "",document.Version,text,document.Body,content.TotalBytes,
                 content.Paths.Where(path => path != Document).ToDictionary(path => path,
                     path => Convert.ToHexStringLower(SHA256.HashData(content.ReadBytes(path))),StringComparer.Ordinal));
         }

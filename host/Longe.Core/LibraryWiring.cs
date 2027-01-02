@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Longe.Core;
 
-public sealed record LibraryWire(string Provider, long ProviderGeneration, long Serial, long Barrier);
+public sealed record LibraryWire(string Provider, long ProviderGeneration, long Serial, long Barrier, bool LocalAccess=false);
 
 public sealed partial class ApplicationCenter
 {
@@ -24,7 +24,13 @@ public sealed partial class ApplicationCenter
         var provider = Side(pair.Provider,provider:true);
         if (Wiring.Begin(user,provider,wiring,consent) is not { } call ||
             Worker(Key(provider.Id),provider.Generation) is not { } target) return null;
-        return (new(provider.Id,provider.Generation,consent.Serial,libraryBarrier),call,target.Worker,target.Lease);
+        // Skills R-11. A pre-existing list/read consent never authorizes scanning local directories.
+        var use = user.Use(LibraryInterface)!;
+        var offer = target.Lease.Provides.FirstOrDefault(x => x.Interface == LibraryInterface);
+        bool CanRead(string operation) => consent.Scope.Contains(operation) && use.Scope.Contains(operation) &&
+            offer?.Operations.Any(x => x.Name == operation && x.Effect == "read") == true;
+        var local = CanRead("localList") && CanRead("localRead");
+        return (new(provider.Id,provider.Generation,consent.Serial,libraryBarrier,local),call,target.Worker,target.Lease);
     }
 
     public LibraryWire? LibraryFor(string key, long generation)
@@ -43,11 +49,13 @@ public sealed partial class ApplicationCenter
         Flight flight;
         lock (crossApp)
         {
-            if (operation is not ("list" or "read") || Library(key,generation) is not { } now ||
+            var local = operation is "localList" or "localRead";
+            if (operation is not ("list" or "read") && !(local && wire.LocalAccess) ||
+                Library(key,generation) is not { } now ||
                 now.Wire != wire || now.Lease.Provides.FirstOrDefault(x => x.Interface == LibraryInterface)?
                     .Operations.FirstOrDefault(x => x.Name == operation && x.Effect == "read") is not { } spec)
                 throw new HostError("REVOKED",403);
-            flight = Fly(null,now.Call.Consent.User,null,now.Worker,now.Call,LibraryInterface,spec,input);
+            flight = Fly(null,now.Call.Consent.User,null,now.Worker,now.Call,LibraryInterface,spec,input,callerTrustedProxy:local);
         }
         return LandAsync(flight);
     }

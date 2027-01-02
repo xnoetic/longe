@@ -19,7 +19,15 @@ def publicationVectors : List String :=
 example : admissionVectors.length = exhaustiveCard ((Bool × Bool) × (Bool × Bool) × Bool) := exhaustiveVectors_length _
 example : publicationVectors.length = exhaustiveCard (Bool × Bool × Bool) := exhaustiveVectors_length _
 
+def referenceVectors : List String :=
+  exhaustiveVectors (α := Bool × Bool × Bool) fun (w, d, p) =>
+    vec "deliverReference" (String.intercalate "-" ([w, d, p].map boolJson))
+      [("sameWire", boolJson w), ("sameDigest", boolJson d), ("permitted", boolJson p)]
+      (boolJson (deliverReference w d p))
+
+example : referenceVectors.length = exhaustiveCard (Bool × Bool × Bool) := exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
-  { fileName := "library-skill-vectors.json", vectors := admissionVectors ++ publicationVectors }
+  { fileName := "library-skill-vectors.json", vectors := admissionVectors ++ publicationVectors ++ referenceVectors }
 
 end Formal.LibrarySkill

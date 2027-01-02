@@ -36,7 +36,7 @@ async Task WorkbenchAsync()
 {
     const string file = "apps/development-catalog.json";
     var (snapshot,manifest) = await AssembleAsync("apps/workbench",["workbench.css","trajectory.css","liupei.css","files.css","attachments.css","memory.css","taskboard.css","collaboration.css","thread-state-ledger.js","render.js","projection.js","trajectory.js",
-    "baici.generated.js","generated-ui.js","conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
+    "baici.generated.js","generated-ui.js","conversation.js","dialogue.js","project.js","attachments.js","navigation.js","controls.js","files.js","skills.js","skill-review.js","liupei.js","memory.js","taskboard.js","collaboration.js","workbench.js"]);
     var editor = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes("runtime/workbench/Longe.Agent/DocumentService.cs")));
     var descriptor = Encoding.UTF8.GetBytes("documents@1/" + editor);
     if (write)
@@ -67,7 +67,7 @@ async Task SkillLibraryAsync()
     const string project = "runtime/reuse/src/Longe.Skill.Worker/Longe.Skill.Worker.csproj";
     string[] wanted = ["Longe.AppWorker.dll","Longe.Core.Contracts.dll","Longe.Http.dll","Longe.LocalStorage.dll","Longe.Skill.dll","Longe.Skill.Library.dll",
         "Longe.Skill.Library.Local.dll","Longe.Skill.Worker.dll","Longe.Subprocess.dll","Longe.Workspace.Contracts.dll","Microsoft.Extensions.AI.Abstractions.dll","YamlDotNet.dll"];
-    await WorkerBundledAsync("skill library","apps/skills",["skills.css","compare.js","skills.js"],
+    await WorkerBundledAsync("skill library","apps/skills",["skills.css","compare.js","markdown.js","locations.js","skills.js"],
         file,archive,"apps/retired-skills-identities.json",project,wanted);
 }
 

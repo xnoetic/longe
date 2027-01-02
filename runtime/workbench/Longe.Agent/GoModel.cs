@@ -55,6 +55,7 @@ internal sealed class GoModel(GoClient client,string id) : IModel
         if (BundledAppTools.Schema(name) is { } bundledTool) return bundledTool;
         if (Longe.Agent.Memory.DesktopMemoryTools.Schema(name) is { } memTool) return memTool;
         if (CalendarTools.Schema(name) is { } calTool) return calTool;
+        if (LocalSkillTools.Known(name)) return LocalSkillTools.Schema(name);
         if (LeadTools.Known(name)) return LeadTools.Schema(name);
         if (WebTools.Known(name)) return WebTools.Schema(name);
         if (ProjectTools.Schema(name) is { } project) return project;

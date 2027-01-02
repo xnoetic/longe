@@ -314,7 +314,7 @@ def formal():
     m4 = {}
     # Host F-12 (D-99), M15 #330 (R-77..R-81), M15 #331 (R-82..R-86, D-118, D-119), and M15 #340 (R-95..R-97).
     for file, cls, expected in (("admission-vectors.json", "AdmissionFormalVectorTests", 587),
-                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 93),
+                                ("app-network-vectors.json", "AppNetworkFormalVectorTests", 101),
                                 ("app-accounts-vectors.json", "AppAccountsFormalVectorTests", 57),
                                 ("external-publish-vectors.json", "ExternalPublishFormalVectorTests", 65),
                                 ("memory-selection-vectors.json", "MemorySelectionFormalVectorTests", 40),
@@ -324,7 +324,7 @@ def formal():
                                 ("memory-delivery-vectors.json", "MemoryDeliveryFormalVectorTests", 64),
                                 ("wiring-vectors.json", "WiringFormalVectorTests", 285),
                                 ("references-vectors.json", "ReferencesFormalVectorTests", 374),
-                                ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
+                                ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 48),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
                                 ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
@@ -685,11 +685,14 @@ def browser():
         raise ValueError("Missing bundled application checks in real pages")
     # semantics/skills F-1, F-2. The signed skill library that comes with this build, in the product's own Host. The
     # home folder it looks into is a throwaway one.
-    run(["node","--test","--test-reporter=junit",
-         "--test-reporter-destination=" + str(OUT / "skills.xml"),"tests/browser/skills.test.mjs"],
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "skills.xml"),"tests/browser/skills.test.mjs",
+         "tests/browser/skills-creator.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","skills.xml"])
-    if len(list(ET.parse(output("skills.xml")).iter("testcase"))) < 6:
+    skill_cases = [case.attrib.get("name", "") for case in ET.parse(output("skills.xml")).iter("testcase")]
+    if len(skill_cases) < 11 or any(not any(case.startswith(scenario) for case in skill_cases)
+                                    for scenario in ("S-7, A-25", "S-8 A-29 A-30", "S-8 A-29 /", "S-9 A-32")):
         raise ValueError("Missing skill library checks in real pages")
     # semantics/whiteboard F-1 to F-3 (D-128). The signed whiteboard in the product's own Host: long boards, two windows
     # and a save that fails. Then its page without a Host, so that single calls can be held back, and what it shows of

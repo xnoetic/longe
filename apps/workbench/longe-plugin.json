@@ -68,7 +68,7 @@
   "consumes": [
     {
       "interface": "ai.longe.skills.library@1",
-      "scope": ["list", "read"],
+      "scope": ["list", "read", "localList", "localRead"],
       "providers": "one"
     },
     {

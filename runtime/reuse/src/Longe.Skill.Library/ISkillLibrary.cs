@@ -23,11 +23,13 @@ public enum SkillSourceKind
     Local,
     /// <summary>明确仓库、ref 与子目录的 Git 来源。</summary>
     Git,
+    /// <summary>用户确认的工作台草稿。以内容摘要为来源，无外部目录。</summary>
+    Workbench,
 }
 
 /// <summary>来源身份；名称不作为来源的替代。</summary>
 /// <param name="Kind">来源类型。</param>
-/// <param name="Location">本地绝对目录或 Git 仓库地址。</param>
+/// <param name="Location">本地绝对目录、Git 仓库地址或工作台草稿的内容摘要。</param>
 /// <param name="Subdirectory">Git 仓库内的相对技能目录。</param>
 /// <param name="RequestedRef">Git 的明确 branch/tag/commit。</param>
 public sealed record SkillSource(SkillSourceKind Kind, string Location, string Subdirectory = "", string? RequestedRef = null);

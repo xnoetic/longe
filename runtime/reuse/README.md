@@ -32,7 +32,7 @@ Longe.Llm 是旧的模型客户端抽象，写作的生成模型和传记提取�
 
 远征的 Definitions 原样整包迁入，账本、哨兵和扩展来源的接口一并带来，这里只有营地存储有实现。哨兵配方的 `GrantId` 指向旧 Credentials 的授权，解析它的哨兵实现没有迁入，接入前要按 R-8 重定凭据来源。哨兵配方里有两种不随类型一起接进来：定时运行命令的 `SensorRecipe.Command` 在 D-51 的拒绝名单里，带凭据授权外发的配方（如带 `GrantId` 的 `HttpJson`）也还没有规则，两种都要先定规则再接。
 
-技能库的引擎照 D-72 放在技能库应用自己的后台程序 `Longe.Skill.Worker` 里（[技能库规则](../../semantics/skills/03-rules.md) R-7），Longe 的进程里没有它。迁入时按 #122 收紧了三处：库目录和导出记录目录只收绝对路径，本机发现在取不到绝对的用户主目录时不留相对路径的根。本机发现仍照旧仓读 `XDG_CONFIG_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`，后台程序拿不到这几个变量，所以应用里只看默认位置。外部副本和 Git 来源的代码留在引擎里，后台程序没有接：副本是第二期的事，Git 来源照旧仓直接起 git 子进程，要等出站请求改经 Longe 发出（D-78 第④点）。
+技能库的引擎照 D-72 放在技能库应用自己的后台程序 `Longe.Skill.Worker` 里（[技能库规则](../../semantics/skills/03-rules.md) R-7），Longe 的进程里没有它。迁入时按 #122 收紧了三处：库目录和导出记录目录只收绝对路径，本机发现在取不到绝对的用户主目录时不留相对路径的根。本机发现仍照旧仓读 `XDG_CONFIG_HOME`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`，后台程序拿不到这几个变量，所以应用里只看默认位置。按 D-133，用户级副本由技能库后台程序按安装位置管理，删除先移入私有目录，可恢复。原来的项目外部副本和 Git 来源的代码留在引擎里，后台程序没有接：副本是第二期的事，Git 来源照旧仓直接起 git 子进程，要等出站请求改经 Longe 发出（D-78 第④点）。
 
 `OfficeToPdf` 迁入时按 #122 收紧了私有临时目录：`OfficeToPdfOptions` 新增显式 `ScratchBaseDirectory`，`OfficeToPdfProvider` 只接受宿主显式传入的绝对路径，拒绝空值、空白和相对路径，去掉旧实现里回退到 `LONGE_HOME`、`~/.longe` 与系统临时目录的路径。`Longe.Sandbox.Local` 只在 Linux 本机或显式指定 `LongeLinuxCc` 编译 `linux-*` 目标时构建 `longe-landlock-run`，macOS 上不会混入宿主产物。两批代码均未接入宿主和工作台。
 
@@ -109,7 +109,8 @@ D-72 第一点要用搬来的会议代码证明三件事，做法见宿主的[�
 | `src/Longe.Skill/SkillDocument.cs`、`src/Longe.Skill.Library/SkillDiscovery.cs`、`ISkillLibrary.cs` | D-78、D-100：给技能库应用加的，旧方法和旧测试不变。读出文档声明的名称、说明和版本；没列出来的条目带上原因的种类；登记多一个「已移出」标记 |
 | `src/Longe.Skill.Library.Local/LocalSkillLibrary.cs`、`LocalSkillExports.cs` | #122：库目录、导出记录目录只收宿主显式传入的绝对路径，空白和相对路径会跟着进程的当前工作目录走，一律拒绝。新增 `tests/Longe.Skill.Library.Local.Tests/ExplicitRootTests.cs` 覆盖，换回旧仓原文件时其中 4 条失败，并在当前目录下建出目录。D-100：`LocalSkillLibrary.cs` 另加四处，旧方法的行为不变：收进来时核对用户看过的摘要并可同时启用，移出和恢复，清掉登记里不再引用的旧内容，存坏了重新存一份；由 `LibraryApplicationTests.cs` 覆盖 |
 | `src/Longe.Skill.Library.Local/LocalSkillDiscovery.cs` | 只留绝对路径的扫描根：取不到绝对的用户主目录时，旧实现拼出相对路径，扫描会跟着当前工作目录走进项目里的技能目录，与技能库 R-1「不扫项目」冲突。同由 `ExplicitRootTests.cs` 覆盖 |
-| `src/Longe.Skill.Worker/`、`tests/Longe.Skill.Worker.Tests/`（新增） | D-72、D-78、D-99：技能库应用的后台程序，和用真实宿主核心、签名包、进程走的验收样例 |
+| `src/Longe.Skill.Worker/`、`tests/Longe.Skill.Worker.Tests/`（新增） | D-72、D-78、D-99。技能库应用的后台程序，以及使用真实宿主核心、签名包和进程的验收样例。#389 增加用户级目录复制、可恢复删除、本机查阅、随附创作技能和草稿确认。 |
+| #389 本机发现、草稿来源与审查分析 | D-133、D-134。发现时记录目录身份和文档摘要，区分共享入口。用户确认草稿后以内容摘要标记来源。`SkillReviewAnalysis.cs` 只在本机统计文档特征。测试覆盖原始换行变化、同文档副本和重复指令。 |
 | `src/Longe.Fs.Local/Longe.Fs.Local.csproj`、`src/Longe.Sandbox.Local/Longe.Sandbox.Local.csproj`、`formal/lean/LongeFormal/Sandbox/WritableRoots.lean` | 去掉旧市场展示元数据与指向未迁入 `Longe.Experimental.Worktree.Tests` 的友元声明；`WritableRoots.lean` 注释指向旧仓 `formal/lean/findings/`（不搬缺陷记录，同 #124） |
 | `tests/Longe.Fs.Local.Tests/Longe.Fs.Local.Tests.csproj`、`tests/Longe.Sandbox.Local.Tests/`（工程文件、`LandlockAndProbeTests.cs`、`SandboxTests.cs`） | 去掉未迁入的工具与会话审批依赖（只留 3 份纯本地文件系统测试与 8 份独立沙箱测试）；仅 Linux Landlock 与仅 macOS Seatbelt 的 3 条用例改为 `LinuxLandlockFact` / `MacOSOnlyFact` 显式登记跳过，不再静默 `return` |
 | `src/Longe.OfficeToPdf/`（工程文件、`OfficeToPdfOptions.cs`、`OfficeToPdfProvider.cs`）与 `tests/Longe.OfficeToPdf.Tests/`（`OfficeToPdfProviderTests.cs`、新增 `ExplicitScratchRootTests.cs`） | 去掉旧市场展示元数据；按 #122 新增显式 `ScratchBaseDirectory` 选项并要求宿主传入绝对路径，拒绝空值、空白与相对路径，去掉 `LONGE_HOME`、`~/.longe` 与系统临时目录回退；现有测试显式传入测试隔离目录，并新增 9 条显式临时根回归用例 |

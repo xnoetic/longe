@@ -18,7 +18,7 @@ namespace Longe.Skill.Worker.Tests;
 /// what an application reads that the user wired to it. How starts, stops and failures are handled in general is in
 /// tests/Longe.Host.Tests/AppWorkerScenarios.cs, the moved engine is in tests/Longe.Skill.Library.Local.Tests.
 /// </summary>
-public sealed class SkillLibraryTests : IAsyncLifetime
+public sealed partial class SkillLibraryTests : IAsyncLifetime
 {
     private const string Library = "ai.longe.skills.library@1", Text = "把这周的提交整理成周报。\n";
 
@@ -149,7 +149,7 @@ public sealed class SkillLibraryTests : IAsyncLifetime
     // What the workbench would list (excluding bundled library skills for existing user-import assertions).
     private async Task<string[]> Offered() =>
         (await Wired("list",new { from=0 })).GetProperty("skills").EnumerateArray()
-            .Where(s => !string.Equals(Said(s,"name"),"灯下排版",StringComparison.Ordinal))
+            .Where(s => Said(s,"name") is not ("灯下排版" or "skills-creator"))
             .Select(s => Said(s,"name") + " " + Said(s,"version")).ToArray();
 
     private async Task<JsonElement[]> OfferedAll() =>
@@ -551,7 +551,7 @@ public sealed class SkillLibraryTests : IAsyncLifetime
             offered.AddRange(page.GetProperty("skills").EnumerateArray().Select(s => Said(s,"name")));
             from = page.TryGetProperty("next",out var next) ? next.GetInt32() : null;
         }
-        Assert.Equal(93,offered.Distinct().Count());
+        Assert.Equal(94,offered.Distinct().Count());
     }
 
     [Fact]
@@ -560,7 +560,7 @@ public sealed class SkillLibraryTests : IAsyncLifetime
         // Fresh library offers bundled 灯下排版 without writing any files into its private directory.
         Assert.False(Directory.Exists(Private));
         var state = await Own("state",new { from=0 });
-        var bundled = Assert.Single(state.GetProperty("bundled").EnumerateArray());
+        var bundled = Assert.Single(state.GetProperty("bundled").EnumerateArray(),b => Said(b,"name") == "灯下排版");
         var id = Said(bundled,"id")!;
         var digest = Said(bundled,"digest")!;
         Assert.Equal(64,id.Length);
@@ -568,7 +568,7 @@ public sealed class SkillLibraryTests : IAsyncLifetime
         Assert.Equal("灯下排版",Said(bundled,"name"));
         Assert.True(bundled.GetProperty("enabled").GetBoolean());
 
-        var offered = Assert.Single(await OfferedAll());
+        var offered = Assert.Single(await OfferedAll(),b => Said(b,"id") == id);
         Assert.Equal((id,"灯下排版",digest),(Said(offered,"id"),Said(offered,"name"),Said(offered,"digest")));
 
         var rev0 = state.GetProperty("revision").GetInt64();
@@ -589,12 +589,30 @@ public sealed class SkillLibraryTests : IAsyncLifetime
 
         // Disabling removes it from Workbench list and invalidates prior revision; re-enabling restores it.
         Assert.Null(await Change("disable",id,revision:rev0));
-        Assert.Empty(await OfferedAll());
+        Assert.Equal("skills-creator",Said(Assert.Single(await OfferedAll()),"name"));
         Assert.False((await Wired("read",new { id,digest,revision=rev0,from=0 })).GetProperty("current").GetBoolean());
 
         var rev1 = (await Own("state",new { from=0 })).GetProperty("revision").GetInt64();
         Assert.Equal(rev0 + 1,rev1);
         Assert.Null(await Change("enable",id,revision:rev1));
-        Assert.Single(await OfferedAll());
+        Assert.Equal(2,(await OfferedAll()).Length);
+    }
+
+    [Fact]
+    public async Task A30_Only_an_explicit_confirmation_keeps_the_previewed_skill()
+    {
+        const string markdown = "---\nname: weekly-log\ndescription: Collect a weekly log\n---\n# Weekly log\n";
+        var summary = await Own("summary",new {});
+        var revision = summary.GetProperty("revision").GetInt64();
+        var preview = await Own("previewDraft",new { markdown });
+        var digest = Said(preview,"digest")!;
+        Assert.Empty((await Kept()).Skills);
+        Assert.Equal("changed",Said(await Own("importDraft",new { markdown=markdown+"changed",digest,enable=true,revision }),"refused"));
+        Assert.Empty((await Kept()).Skills);
+        var kept = await Own("importDraft",new { markdown,digest,enable=true,revision });
+        Assert.Equal(1,kept.GetProperty("count").GetInt32());
+        Assert.True((await Kept("weekly-log")).GetProperty("draft").GetBoolean());
+        Assert.Contains(await OfferedAll(),s => Said(s,"name") == "weekly-log");
+        Assert.Equal("known",Said(await Own("previewDraft",new { markdown }),"known"));
     }
 }

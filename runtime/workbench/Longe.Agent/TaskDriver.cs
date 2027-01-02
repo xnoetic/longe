@@ -183,6 +183,13 @@ public sealed partial class AgentDesk
         internal bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
         internal ExternalResourceProvider[] BundledReadApps=bundledReadApps ?? [];
         internal readonly Dictionary<ExternalResourceProvider, AppReadBinding> AppReads = new();
+        internal LibraryLink? SkillLink { get; init; }
+        internal readonly Dictionary<(string Source,string Id),(string Digest,long Revision)> SkillReferences=new();
+        internal bool HasSkillData;
+        internal bool ProposedSkill;
+        internal SkillReviewIntent? ReviewIntent { get; init; }
+        internal SkillReviewSession? Review;
+        internal SkillReviewFinding? ImprovementTarget { get; init; }
         internal bool LeadMode { get; init; }
         // CR-31. What the owner's grant leaves this child, over every turn its Lead started.
         internal (int Requests,long Tokens)? LeadCap { get; init; }
@@ -273,7 +280,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,BundledReadApps,OffersUi && Correction==null,LeadMode);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,BundledReadApps,OffersUi && Correction==null,LeadMode);
             if (Correction!=null) baseText+="\n这一步只允许单独调用 draw_ui 修正上一次的界面，或直接用文字作答。";
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
@@ -294,7 +301,7 @@ public sealed partial class AgentDesk
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,BundledReadApps,OffersUi,LeadMode),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,SkillLink!=null,ReviewIntent,BundledReadApps,OffersUi,LeadMode),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources));
 
         // R-40. Only the tools of the move the program allows this round.
@@ -681,8 +688,7 @@ public sealed partial class AgentDesk
                     ResourceGrantPolicy.IsReadTool(c.Name) ||
                     BundledAppTools.Known(c.Name) ||
                     Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name) ||
-                    CalendarTools.Known(c.Name) ||
-                    LeadTools.Known(c.Name)))
+                    CalendarTools.Known(c.Name) || LocalSkillTools.Known(c.Name) || LeadTools.Known(c.Name)))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -823,6 +829,15 @@ public sealed partial class AgentDesk
                                     Generation:binding.Generation));
                                 continue;
                             }
+                        }
+                        // Skills R-13. A text claim alone cannot complete a requested report or draft.
+                        if (job.ReviewIntent!=null && (job.ImprovementTarget==null ? job.Review?.Published!=true : !job.ProposedSkill))
+                        {
+                            var detail=job.ImprovementTarget==null ? "未生成审查报告。请检查技能库连接后重新审查。" :
+                                job.Review==null ? "未能核对原技能。请重新审查后再改进。" : "未生成改进草稿。请核对原技能后重试。";
+                            binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Failed);
+                            Move(job,JobSignal.Fail,"failed",detail,"SKILL_REVIEW_INCOMPLETE",detail:detail);
+                            return;
                         }
                         // R-3, T-94, #277 Tier A. Mark normal tool-less answers that announced a next step
                         // without calling any tool; never trigger automatic follow-up requests.
@@ -1174,7 +1189,7 @@ public sealed partial class AgentDesk
     private RuntimeCapabilitySnapshot RefreshSnapshot(Job job) =>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
             job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
-            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.BundledReadApps,job.Session,job.LeadMode);
+            job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.SkillLink!=null,job.ReviewIntent,job.BundledReadApps,job.Session,job.LeadMode);
 
     private bool ApplyHandover(Job job)
     {
@@ -1539,6 +1554,7 @@ public sealed partial class AgentDesk
                         {
                             CacheRetryWatermark=Longe.Agent.Core.Ports.SensitivityPolicy.Raise(
                                 prior,job.MemoryProjection?.HighestInjectedSensitivity ?? prior),
+                            SkillDataLink=job.HasSkillData ? job.SkillLink : null,
                             OnResponseIds=OnResponseIds,
                             EffectiveMaxTokens=job.Snapshot.DynamicOutputCeiling ? budget.EffectiveMaxTokens : null
                         };
@@ -1572,6 +1588,7 @@ public sealed partial class AgentDesk
                         started=time.GetTimestamp();
                         CheckResourceDelivery(job, allowStopped: job.ResourceStoppedNotified);
                         CheckReferences(job);
+                        CheckSkillDelivery(job);
                         job.Streaming=true;
                         pending=job.Model.BeginAsync(turn,OnText,token);
                         phase=AttemptPhase.Dispatched;
@@ -1849,9 +1866,11 @@ public sealed partial class AgentDesk
         var typesetCalls=all.Where(c=>c.Call.Name==ManuscriptTypesetTool.ToolName).ToArray();
         var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
         var calCalls=all.Where(c=>CalendarTools.Known(c.Call.Name)).ToArray();
+        var skillCalls=all.Where(c=>LocalSkillTools.Known(c.Call.Name)).ToArray();
         var leadCalls=all.Where(c=>LeadTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !LiupeiGateText.Known(c.Call.Name) && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && !BundledAppTools.Known(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name) && !LeadTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name is Contracts.Read or Contracts.Graph or Contracts.Harness)
+            .Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         Longe.Agent.Core.RepeatedCallHit? repeatedHit=null;
         lock (sync)
@@ -1942,6 +1961,13 @@ public sealed partial class AgentDesk
                 var label = cc.Call.Name == CalendarTools.ProposeReminder ? "提议日历提醒" : "检索日历日志";
                 log.Append(job.Session,new Note("tool",label,job.Id,Step:cc.Key,Code:cc.Call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(cc.Key);
+            }
+            foreach (var skill in skillCalls)
+            {
+                log.Append(job.Session,new Note("tool",LocalSkillTools.Label(skill.Call.Name),job.Id,
+                    Step:skill.Key,Code:skill.Call.Name,Generation:binding.Generation));
+                job.PendingTools.Add(skill.Key);
+                if (skill.Call.Name!=LocalSkillTools.Propose) job.TurnHadExternalOrToolOutput=true;
             }
             foreach (var lc in leadCalls)
             {
@@ -2087,6 +2113,20 @@ public sealed partial class AgentDesk
                 Check(job);
                 job.Messages.Add(new("tool",calResult,Correlation:cc.Call.Id));
                 repeatedHit??=job.RepeatedCalls.Observe(cc.Key,cc.Call.Name,cc.Call.Arguments,true,null,calResult);
+            }
+        }
+        foreach (var skill in skillCalls)
+        {
+            StartSequential(skill.Key);
+            var result=await ExecuteSkillToolAsync(job,skill.Call,skill.Key).ConfigureAwait(false);
+            lock (sync)
+            {
+                Check(job);
+                log.Append(job.Session,new Note("toolResult",result.Summary,job.Id,Step:skill.Key,
+                    Code:result.Failed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                job.PendingTools.Remove(skill.Key);
+                job.Messages.Add(new("tool",result.Output,Correlation:skill.Call.Id));
+                repeatedHit??=job.RepeatedCalls.Observe(skill.Key,skill.Call.Name,skill.Call.Arguments,!result.Failed,null,result.Output);
             }
         }
         foreach (var lc in leadCalls)

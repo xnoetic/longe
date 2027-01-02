@@ -1,8 +1,11 @@
 // R-13, D-40. Skills are chosen for the next send via new-session recommendations or /.
 // Listing the catalogue is app wide and writes nothing (D-27); the choice drops on switch or send.
 let catalog=null,skill=null,loadingSkills=null,skillsEpoch=0
+// Skills R-8, R-10. Stable id of the signed skills-creator resource, independent of its label.
+const creatorId='f72c4bf062e09f63bc4721b75c9ccb647fecda52030d6cf3ce7497da3353e815'
 // D-48. What to type once a skill is picked. Any other skill falls back to the general wording.
 const skillHints={
+  [creatorId]:'说说想做什么技能、什么时候用，以及你希望得到的结果',
   'longe-define-requirements':'说一句想要什么，或者哪里不对劲',
   'longe-find-holes':'贴上方案，或用 @ 选一个文件',
   'longe-verify-result':'说要验收哪件事，可用 @ 带上当初的要求'
@@ -29,6 +32,24 @@ async function libraryRows(history=false){
   const view=history?(historyView??=id()):(libraryView??=id())
   const result=await call('skills',{library:true,view})
   return result.library||[]
+}
+// S-8 / A-29. Called under the same navigation lock as a new conversation. Use the
+// live catalogue just like the slash menu, never a name match or a cached ticket.
+async function startSkillCreation(provider){
+  const prior=session
+  nextSeat='longe'
+  await choose(null)
+  if(aborted||queuedOpen||pending||conflict||!session||session===prior)return
+  const owner=session
+  const items=await libraryRows().catch(()=>[])
+  if(aborted||session!==owner||queuedOpen||skill||state?.readOnly||state?.hasTurns||activeAgentId()!=='longe')return
+  const creator=items.find(item=>item.id===creatorId&&item.library?.provider===provider)
+  if(!creator){
+    alertBox('未选中 skills-creator。请在技能库启用这个随附技能，并在应用管理中检查工作台与技能库的接线。')
+    return
+  }
+  pick(creator)
+  takeFocus()
 }
 function forgetLibrary(){libraryMenu=null}
 function slashLibrary(){
@@ -82,6 +103,7 @@ function renderSkillSuggestions(){
     })
     list.append(row)
   }
+  if(reviewAllowed())head.replaceChildren(node('span','推荐技能 · 语义化软件设计'),reviewStartButton())
   host.replaceChildren(head,list)
 }
 function syncActiveTags(){

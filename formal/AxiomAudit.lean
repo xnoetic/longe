@@ -903,6 +903,7 @@ import Formal
 #print axioms Formal.LibrarySkill.selection_used_once
 #print axioms Formal.LibrarySkill.late_refresh_never_visible
 #print axioms Formal.LibrarySkill.disconnected_never_visible
+#print axioms Formal.LibrarySkill.reference_requires_all
 #print axioms Formal.RemoteAccess.disabled_remote_always_denied
 #print axioms Formal.RemoteAccess.remote_forbidden_caps_never_allowed
 #print axioms Formal.RemoteAccess.remote_never_exceeds_ceiling

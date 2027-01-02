@@ -731,6 +731,9 @@ public sealed partial class AgentDesk
         var s = log.Read(Wire.RequireId(input.Session));
         RequireRemoteSessionVisibleLocked(s, caller);
         if (!retire) RequireRemoteExecutor(s);
+        // Skills R-11 / R-13, Workbench R-73 (Q7): device-global local skills live outside allowedWorkspaces.
+        if (input.SkillReview != null)
+            throw new DeskError("REMOTE_CONTENT_FORBIDDEN");
         return LibrarySubmit(input, retire, null, null);
     }
 

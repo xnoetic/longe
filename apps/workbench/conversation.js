@@ -245,8 +245,52 @@ function renderTypesetEvent(entry){
   }
   $('record').append(block)
 }
+// Skills S-8 / R-10. Only a journalled proposal gets an action. Model prose, links and
+// fenced code are never treated as a request to install a skill. Preview is read-only.
+function renderSkillProposal(entry){
+  const {item,seq}=entry,owner=session,source=item.skillProposal?.markdown
+  if(typeof source!=='string'||!source||$('event-'+seq))return
+  const block=node('article',null,'rwCard skillProposal')
+  block.id='event-'+seq
+  block.dataset.kind=item.kind
+  if(item.task)block.dataset.task=item.task
+  block.tabIndex=-1
+  const heading=node('h3','把这个技能导入 Longe 工作台？')
+  const draft=node('details')
+  draft.append(node('summary','技能草稿 · SKILL.md'),node('pre',source))
+  const status=node('p',null,'secondary')
+  status.setAttribute('role','status')
+  const actions=node('div',null,'row')
+  const preview=button('查看并导入',async()=>{
+    if(owner!==session||aborted||preview.disabled)return
+    preview.disabled=skip.disabled=true
+    status.textContent='正在打开技能库…'
+    try{
+      await Longe.previewSkill(owner,seq)
+      status.textContent=''
+    }catch(error){
+      status.textContent=error.message==='DETACHED_WINDOW'?'请回到主窗口查看并导入技能。':
+        error.message==='REVOKED'?'请先在应用管理中连接工作台和技能库。':
+        error.message==='UNAVAILABLE'?'请先在应用管理中启用技能库。':'无法打开这份草稿。请回到原会话再试一次。'
+    }finally{if(!aborted)preview.disabled=skip.disabled=false}
+  },'primary')
+  const skip=button('暂不导入',()=>{
+    heading.hidden=actions.hidden=true
+    draft.open=false
+    status.textContent='暂不导入，草稿保留在这段对话里。'
+    draft.querySelector('summary').focus({preventScroll:true})
+  })
+  draft.ontoggle=()=>{
+    if(draft.open&&actions.hidden){heading.hidden=actions.hidden=false;status.textContent=''}
+  }
+  actions.append(preview,skip)
+  block.append(heading,draft,status,actions)
+  $('record').append(block)
+}
 function renderEvent(entry,replay=false){
   const e=entry.item,doc=e.document
+  if(e.kind==='skillReviewed')return renderSkillReview(entry)
+  if(e.kind==='skillProposed')return renderSkillProposal(entry)
   if(e.kind==='steerDelivered'||e.kind==='steerNotDelivered')return updateSteerStatus(e)
   if(e.kind==='toolResult'&&e.finding)return renderFinding(entry,replay)
   if(e.kind==='toolResult'&&e.typeset)return renderTypesetEvent(entry)
@@ -386,7 +430,8 @@ function renderEvent(entry,replay=false){
       block.append(list)
     } else block.append(node('p',e.text,'receiptSkip'))
   } else if(e.kind==='failed'){
-    const text=e.text&&e.text!=='执行中断。'?e.text:(e.detail||msg(e.code))
+    const text=e.code==='SKILL_REVIEW_INCOMPLETE'?e.detail||msg(e.code):
+      e.text&&e.text!=='执行中断。'?e.text:(e.detail||msg(e.code))
     block.append(node('pre',text))
     if(e.code==='UNREACHABLE'){
       const act=node('div',null,'row original')

@@ -58,4 +58,14 @@ theorem late_refresh_never_visible (wire rev : Bool) : publish wire rev false = 
 
 theorem disconnected_never_visible (rev latest : Bool) : publish false rev latest = false := rfl
 
+-- R-11. A document is reference material only. Reading it never issues a selection.
+def deliverReference (sameWire sameDigest permitted : Bool) : Bool :=
+  permitted && sameWire && sameDigest
+
+theorem reference_requires_all (wire digest permitted : Bool)
+    (h : deliverReference wire digest permitted = true) :
+    wire = true ∧ digest = true ∧ permitted = true := by
+  simp only [deliverReference, Bool.and_eq_true] at h
+  exact ⟨h.1.2, h.2, h.1.1⟩
+
 end Formal.LibrarySkill

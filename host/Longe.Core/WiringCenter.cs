@@ -685,6 +685,8 @@ public sealed partial class ApplicationCenter
         // M6 #136, R-4, M15 #338, D-121. Sandboxed app pages may never invoke resource/calendar Host-mediated interfaces directly;
         // every call must enter via the trusted Host bridge after scope & confirmation verification.
         if (name is Admission.ResourceReadInterface or Admission.ResourceWriteInterface or Admission.CalendarReminderInterface) throw new HostError("DENIED",403);
+        // Skills R-11. Local references are available only via the signed workbench host bridge.
+        if (name == LibraryInterface && operation is "localList" or "localRead") throw new HostError("DENIED",403);
         var user = Caller(page);
         if (page.Lease.Consumes.FirstOrDefault(c => c.Interface == name) is not { } use || !use.Scope.Contains(operation))
             throw new HostError("INTERFACE_NOT_DECLARED");

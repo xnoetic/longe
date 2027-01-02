@@ -2399,8 +2399,8 @@ async function scoped(target,payload,data) {
   if (op==='submit' && typeof input.request==='string') {
     const pending=JSON.parse(sessionStorage.getItem(key)||'null')
     if (pending && pending.request!==input.request) throw failure('PENDING')
-    const {request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq}=input
-    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq}))
+    const {request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq,skillReview,executor}=input
+    sessionStorage.setItem(key,JSON.stringify({session,request,expected,draftVersion,revision,model,write,skill,attachments,continuePlanSeq,skillReview,executor}))
   }
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
@@ -2510,7 +2510,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.active === true || data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -2611,6 +2611,10 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // M15 #333. User-triggered one-click capture of one Workbench Q&A answer into Shiye Notes via trusted Host flow.
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
+        // Skills S-8. No caller-supplied prompt, target, path or document crosses this bridge.
+        createSkill:()=>call('createSkill'),
+        previewSkill:(session,seq)=>call('previewSkill',{session,seq}),
+        openReviewedSkill:(session,seq,index)=>call('openReviewedSkill',{session,seq,index}),
         copyGeneratedUi:(action,session,answerSeq,state)=>call('surfaceCopy',{action,session,answerSeq,state}),
         // D-121, D-138. Host-trusted Calendar <-> Memory, Footprint, Vibe Coding Traces, Session & Reminder confirmation bridges.
         calendarFootprint:date=>call('calendarFootprint',{date}),
@@ -3158,7 +3162,11 @@ function renderPages() {
   opened.hidden = !tabs
   el('workbar').classList.toggle('has-tabs',tabs)
   for (const page of pages) {
-    page.pane.hidden = page!==active && page!==side
+    // Skills R-12. Hiding an iframe does not change its document.visibilityState.
+    const hidden = page!==active && page!==side
+    if (page.pane.hidden && !hidden && !page.expired && usable.some(a => a.key===page.key && a.id==='ai.longe.jineng'))
+      page.port?.postMessage({active:true})
+    page.pane.hidden = hidden
     page.pane.dataset.slot = page===side?'side':'main'
   }
   // A background status refresh must not replace focused controls or scroll a tab list.
@@ -3412,6 +3420,15 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       if (relayWiring(target.wiring,data,reply)) return
       if (!Number.isSafeInteger(data?.id)) return
       const operation = data.operation
+      if (operation==='createSkill' || operation==='previewSkill' || operation==='openReviewedSkill') {
+        if ((target!==active && target!==companion) || target.pane.hidden || !userActed() || document.querySelector('dialog[open]'))
+          return reply({error:'DENIED'})
+        try {
+          await openSkillView(target,operation,data.text)
+          reply({value:{ok:true}})
+        } catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+        return
+      }
       if (operation==='storage') {
         if (target !== homePage()) return reply({error:'DENIED'})
         if (data.text==='recheck') {
@@ -3767,6 +3784,54 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
 }
+// Skills R-10. Only the signed pair can open these views. The workbench gets its own
+// live selection ticket. A return trip reads the exact proposal from the owner journal.
+async function openSkillView(source,operation,input) {
+  const library = snapshot.applications.find(a => a.id==='ai.longe.jineng' && snapshot.bundled.some(b => b.key===a.key))
+  const creating = operation==='createSkill'
+  if (creating ? !library || source.key!==library.key || source.generation!==library.installation.generation : source!==homePage())
+    throw failure('DENIED')
+  if (!library || !activeEntry(library)) throw failure('UNAVAILABLE')
+  let destination,selection
+  if (creating) {
+    if (!homeApp() && snapshot.home?.action==='prepare') await launchHome()
+    destination = homeApp()
+    if (!destination) throw failure('UNAVAILABLE')
+    selection = {action:'createSkill',provider:library.id+'@'+library.installation.fingerprint}
+  } else {
+    const {session,seq} = input || {}
+    if (typeof session!=='string' || !/^[a-f0-9]{32}$/.test(session) || session!==source.selected || !Number.isSafeInteger(seq) || seq<=0)
+      throw failure('BAD_INPUT')
+    const journal = await api('service',{...source.lease,operation:'snapshot',input:{session,after:seq-1}})
+    const entry = journal.history?.[0]
+    if (entry?.seq!==seq) throw failure('BAD_INPUT')
+    if (operation==='openReviewedSkill') {
+      // R-13. The page can point only to a finding in this session. Never resolve caller-supplied paths.
+      const index = input.index
+      if (entry.item.kind!=='skillReviewed' || !Number.isSafeInteger(index) || index<0) throw failure('BAD_INPUT')
+      const row = entry.item.skillReview?.findings?.[index]
+      if (!row || !/^[a-f0-9]{64}$/.test(row.id) || !/^[a-f0-9]{64}$/.test(row.digest)) throw failure('BAD_INPUT')
+      selection = {action:'locateSkill',id:row.id,digest:row.digest}
+    } else {
+      const markdown = entry.item.skillProposal?.markdown
+      if (entry.item.kind!=='skillProposed' || typeof markdown!=='string' || !markdown || new TextEncoder().encode(markdown).length>12*1024)
+        throw failure('BAD_INPUT')
+      selection = {action:'previewSkill',markdown}
+    }
+    const wiring = await api('wiring')
+    if (!wiring.rows.some(r => r.interface==='ai.longe.skills.library@1' && r.user.key===source.key && r.provider?.key===library.key && r.code==='OK'))
+      throw failure('REVOKED')
+    if (source.selected!==session || source!==homePage() || source.pane.hidden) throw failure('STALE')
+    destination = library
+  }
+  if (!pages.has(source) || source.expired) throw failure('STALE')
+  await openApp(destination)
+  const page = active
+  if (!page || page.expired || page.key!==destination.key || page.generation!==destination.installation.generation || source.expired || !pages.has(source))
+    throw failure('UNAVAILABLE')
+  if (page.port) page.port.postMessage({selection})
+  else page.pendingSelection = selection
+}
 // M15 #334 (S-82, R-56, R-87, A-143). Dispatch pointer clicks through the kind registry,
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
@@ -3802,6 +3867,11 @@ async function handleOpenReference(uri,sourcePage) {
     matched = apps.find(a =>
       a.id === spec.owner.packageId &&
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
+  } else if (ref.kind === 'app' && (ref.id === 'ai.longe.jineng' || ref.id === 'ai.longe.skills')) {
+    // Skills R-13. This URL is navigation only, never a general package launcher or a write.
+    requiredPkg = 'ai.longe.jineng'
+    requiredName = '技能'
+    matched = apps.find(a => a.id === requiredPkg && snapshot.bundled.some(b => b.key === a.key))
   } else if (ref.kind === 'note') {
     requiredPkg = 'ai.longe.biji'
     requiredName = '笔记'

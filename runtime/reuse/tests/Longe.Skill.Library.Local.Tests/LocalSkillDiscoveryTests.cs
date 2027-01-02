@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Longe.LocalStorage;
 using Longe.Workspace;
 
@@ -14,6 +15,21 @@ public sealed class LocalSkillDiscoveryTests : IDisposable
     private async Task<string> Skill(string relative, string text = "---\nname: Review\ndescription: Inspect changes\n---\nBody")
     {
         var directory = DirectoryAt(relative); await File.WriteAllTextAsync(Path.Combine(directory, "SKILL.md"), text); return directory;
+    }
+
+    [Fact]
+    public async Task R11_Discovery_binds_the_raw_document_including_metadata_and_line_endings()
+    {
+        var root = DirectoryAt("skills");
+        var source = await Skill("skills/example","---\r\nname: Demo\r\ndescription: First\r\n---\r\nText\r\n");
+        var path = Path.Combine(source,"SKILL.md");
+        async Task<DiscoveredSkill> Read() => Assert.Single((await LocalSkillDiscovery.ScanAsync([new("Test",root)])).Skills);
+        var existing = await Read();
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(path))),existing.DocumentDigest);
+        await File.WriteAllTextAsync(path,"---\nname: Demo\ndescription: First\n---\nText\n");
+        var after = await Read();
+        Assert.Equal(existing.Identity,after.Identity);
+        Assert.NotEqual(existing.DocumentDigest,after.DocumentDigest);
     }
 
     [Fact]

@@ -334,6 +334,8 @@ def norm_json(obj, route_path: str = ""):
                 out[k] = "<POS_INT>" if (type(v) is int and v > 0) else v
             elif k == "operationGeneration" and route_path in ("/api/storage", "/api/storage/recheck"):
                 out[k] = "<POS_INT>" if (type(v) is int and v > 0) else v
+            elif k == "snapshotRevision" and route_path in ("/api/storage", "/api/storage/recheck"):
+                out[k] = "<REV_GE_2>" if (type(v) is int and v >= 2) else v
             elif k == "generation" and route_path == "/api/storage/scan":
                 out[k] = "<POS_INT>" if (type(v) is int and v > 0) else v
             elif k == "scanId" and route_path == "/api/storage/scan":

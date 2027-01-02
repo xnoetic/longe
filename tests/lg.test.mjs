@@ -222,6 +222,13 @@ test('skills seed previews by default and writes only to a fresh folder', t => {
   assert.deepEqual(readdirSync(dir),[])
   assert.equal(dirname(result.folder),resolve(tmpdir()))
   assert.equal(result.installed,0)
+  const {home,sources,draft} = result.review
+  assert.equal(home,join(result.folder,'review-home'))
+  assert.deepEqual(sources,['.claude','.codex'].map(agent => join(home,agent,'skills','meeting-notes','SKILL.md')))
+  const text = file => readFileSync(file,'utf8')
+  assert.equal(text(sources[0]),text(sources[1]))
+  assert.equal(text(sources[0]).match(/只列原文/g).length,3)
+  assert.equal(text(join(draft,'SKILL.md')).match(/只列原文/g).length,1)
   assert.equal(new Set(result.samples.map(s => s.sample)).size,result.samples.length)
   for (const { sample,folder,says } of result.samples) {
     assert.equal(folder,join(result.folder,sample))

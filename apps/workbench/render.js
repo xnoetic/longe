@@ -313,7 +313,7 @@ function markdown(source){
   }
   const inline=(target,text)=>{
     let start=0,n=0
-    for(const m of text.matchAll(/\x60([^\x60\r\n]+)\x60|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|@\[([^\]\r\n]{1,200})\]\((longe:\/\/[a-z][a-z0-9-]{0,31}\/[A-Za-z0-9._:/-]+)\)|(longe:\/\/(?:dengxia|note)\/[A-Za-z0-9._:/-]*[A-Za-z0-9_])/g)){
+    for(const m of text.matchAll(/\x60([^\x60\r\n]+)\x60|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|@\[([^\]\r\n]{1,200})\]\((longe:\/\/[a-z][a-z0-9-]{0,31}\/[A-Za-z0-9._:/-]+)\)|(longe:\/\/app\/ai\.longe\.(?:jineng|skills)(?![A-Za-z0-9._:/-])|longe:\/\/(?:dengxia|note)\/[A-Za-z0-9._:/-]*[A-Za-z0-9_])/g)){
       if(++n>90)break
       target.append(text.slice(start,m.index))
       if(m[1])target.append(node('code',m[1]))

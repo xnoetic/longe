@@ -37,4 +37,12 @@
 {"op":"publish","name":"true-false-false","sameWire":true,"sameRevision":false,"latest":false,"expected":false},
 {"op":"publish","name":"true-false-true","sameWire":true,"sameRevision":false,"latest":true,"expected":false},
 {"op":"publish","name":"true-true-false","sameWire":true,"sameRevision":true,"latest":false,"expected":false},
-{"op":"publish","name":"true-true-true","sameWire":true,"sameRevision":true,"latest":true,"expected":true}]}
+{"op":"publish","name":"true-true-true","sameWire":true,"sameRevision":true,"latest":true,"expected":true},
+{"op":"deliverReference","name":"false-false-false","sameWire":false,"sameDigest":false,"permitted":false,"expected":false},
+{"op":"deliverReference","name":"false-false-true","sameWire":false,"sameDigest":false,"permitted":true,"expected":false},
+{"op":"deliverReference","name":"false-true-false","sameWire":false,"sameDigest":true,"permitted":false,"expected":false},
+{"op":"deliverReference","name":"false-true-true","sameWire":false,"sameDigest":true,"permitted":true,"expected":false},
+{"op":"deliverReference","name":"true-false-false","sameWire":true,"sameDigest":false,"permitted":false,"expected":false},
+{"op":"deliverReference","name":"true-false-true","sameWire":true,"sameDigest":false,"permitted":true,"expected":false},
+{"op":"deliverReference","name":"true-true-false","sameWire":true,"sameDigest":true,"permitted":false,"expected":false},
+{"op":"deliverReference","name":"true-true-true","sameWire":true,"sameDigest":true,"permitted":true,"expected":true}]}
