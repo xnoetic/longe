@@ -756,6 +756,44 @@ public sealed class CalendarVibeTests : IDisposable
         Assert.Empty(second.Warnings);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A12_Query_DiffSizes_AreReadApartFromTheSearch(bool fail)
+    {
+        var clock = new FakeClock(new DateTimeOffset(2027, 1, 2, 4, 0, 0, TimeSpan.Zero));
+        var prs = string.Join(",", Enumerable.Range(1, 45).Select(n => $$"""
+            { "__typename": "PullRequest", "id": "PR_{{n}}", "number": {{n}}, "title": "t", "state": "OPEN", "url": "https://github.com/a/b/pull/{{n}}",
+              "createdAt": "2027-01-01T04:00:00Z", "isDraft": false, "repository": { "nameWithOwner": "a/b", "isPrivate": false } }
+            """));
+        var created = $$"""{ "issueCount": 45, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [{{prs}}] }""";
+        var batches = new ConcurrentQueue<int>();
+        var runner = new StubGhRunner(args =>
+        {
+            if (!IsGraphQl(args)) return Task.FromResult(new GhCommandResult(0, NoCommits, ""));
+            var ids = args.Where(x => x.StartsWith("ids[]=", StringComparison.Ordinal)).Select(x => x[6..]).ToArray();
+            if (ids.Length == 0)
+            {
+                // GitHub answers a busy day with 502 when the search itself asks for diff sizes.
+                Assert.DoesNotContain("additions", ArgValue(args, "query=")!, StringComparison.Ordinal);
+                return Task.FromResult(new GhCommandResult(0, FirstAnswer(created: created), ""));
+            }
+            batches.Enqueue(ids.Length);
+            if (fail && ids.Contains("PR_1")) return Task.FromResult(new GhCommandResult(1, "", "gh: HTTP 502"));
+            var nodes = string.Join(",", ids.Select(id => $$"""{ "id": "{{id}}", "additions": 2, "deletions": 1, "changedFiles": 1 }"""));
+            return Task.FromResult(new GhCommandResult(0, $$"""{ "data": { "nodes": [{{nodes}}] } }""", ""));
+        });
+        var svc = new CalendarVibeService(home, null, runner, clock: clock);
+
+        var result = await svc.QueryAsync(AliceOn("2027-01-01"), CancellationToken.None);
+
+        Assert.Equal([20, 20, 5], batches);
+        Assert.Equal(45, result.Summary.PrOpenedCount);
+        Assert.Equal(fail ? 50 : 90, result.Summary.Additions);
+        Assert.Equal(fail, result.Warnings.Any());
+        Assert.Equal(!fail, (await svc.QueryAsync(AliceOn("2027-01-01"), CancellationToken.None)).FromCache);
+    }
+
     [Fact]
     public async Task A12_Query_PrCommits_SurviveLaterUpdates_AndFollowPages()
     {

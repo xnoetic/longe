@@ -703,18 +703,26 @@ process.exit(1)
   await frame.locator('#vibeKindSeg button[data-kind="all"]').click()
   assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
 
+  // A closing popup stays in the page for its animation; opening the next one before that finds both.
+  const popupGone = async () => {
+    for (let i = 0; i < 100 && await frame.locator('[role="option"], [role="dialog"][aria-label="选择日期"]').count(); i++) await page.waitForTimeout(50)
+  }
   await frame.locator('#vibeAccountFilter').click()
   await frame.getByRole('option', { name: 'Yiqi', exact: true }).click()
+  await popupGone()
   assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
   await frame.locator('#vibeAccountFilter').click()
   await frame.getByRole('option', { name: '全部账号' }).click()
+  await popupGone()
   assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
 
   await frame.locator('#vibeVisFilter').click()
   await frame.getByRole('option', { name: '私有仓库' }).click()
+  await popupGone()
   assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 3)
   await frame.locator('#vibeVisFilter').click()
   await frame.getByRole('option', { name: '全部仓库' }).click()
+  await popupGone()
   assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 7)
 
   await frame.locator('#vibeHideMerges').check()
@@ -753,6 +761,7 @@ process.exit(1)
   // Date picker popup switches back to 2027-05-05
   await frame.locator('#vibeDateBtn').click()
   await frame.getByRole('dialog', { name: '选择日期' }).locator('button[data-date="2027-05-05"]').click()
+  await popupGone()
   await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
   assert.equal(await frame.locator('#vibeWarnings').isHidden(), true)
 
@@ -760,6 +769,7 @@ process.exit(1)
   const pickVibeDay = async date => {
     await frame.locator('#vibeDateBtn').click()
     await frame.getByRole('dialog', { name: '选择日期' }).locator(`button[data-date="${date}"]`).click()
+    await popupGone()
   }
   await pickVibeDay('2027-05-03')
   await frame.locator('#vibeFeed .vibeEmpty').filter({ hasText: '没能读全 2027-05-03' }).waitFor()

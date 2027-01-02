@@ -71,9 +71,7 @@ internal sealed class CalendarVibeService
                 closedAt
                 updatedAt
                 isDraft
-                additions
-                deletions
-                changedFiles
+                id
                 repository { nameWithOwner isPrivate }
               }
             }
@@ -93,9 +91,7 @@ internal sealed class CalendarVibeService
                 closedAt
                 updatedAt
                 isDraft
-                additions
-                deletions
-                changedFiles
+                id
                 repository { nameWithOwner isPrivate }
               }
             }
@@ -209,15 +205,24 @@ internal sealed class CalendarVibeService
                 closedAt
                 updatedAt
                 isDraft
-                additions
-                deletions
-                changedFiles
+                id
                 repository { nameWithOwner isPrivate }
               }
             }
           }
         }
         """;
+
+    // GitHub computes diff sizes on demand. Asking for a busy day's worth inside the searches above runs into its
+    // ten-second limit and loses the whole answer (HTTP 502), so they are read afterwards in small batches.
+    private const string DiffStatsGraphQlQuery = """
+        query($ids: [ID!]!) {
+          nodes(ids: $ids) {
+            ... on PullRequest { id additions deletions changedFiles }
+          }
+        }
+        """;
+    private const int DiffStatsBatchSize = 20;
 
     private sealed record AccountFetchOutcome(
         string Login,
@@ -241,6 +246,7 @@ internal sealed class CalendarVibeService
         public string Url { get; set; } = "";
         public string State { get; set; } = "";
         public bool IsDraft { get; set; }
+        public string? NodeId { get; set; }
         public int? Additions { get; set; }
         public int? Deletions { get; set; }
         public int? ChangedFiles { get; set; }
@@ -730,6 +736,8 @@ internal sealed class CalendarVibeService
                         }
                     }
 
+                    await FetchDiffStatsAsync(issuesAndPrs.Values, warnings).ConfigureAwait(false);
+
                     if (includePrBranchCommits)
                     {
                         if (data.TryGetProperty("updatedPrs", out var prsEl) && prsEl.ValueKind == JsonValueKind.Object)
@@ -844,6 +852,7 @@ internal sealed class CalendarVibeService
         }
     }
 
+    private const string DiffStatsWarning = "部分 PR 的增删行数没能读取，行数合计可能偏少。";
     private const string PartialPagesWarning = "部分 PR 与 Issue 查询失败，结果可能不完整。";
 
     // Returns whether the result is known to be cut short. Failures also add a warning, which keeps it out of the cache.
@@ -900,6 +909,58 @@ internal sealed class CalendarVibeService
         return true;
     }
 
+    private async Task FetchDiffStatsAsync(IEnumerable<MutableIssueOrPr> items, List<string> warnings)
+    {
+        var pending = items.Where(x => x.Kind == "pr" && x.NodeId is not null && x.Additions is null).ToArray();
+        foreach (var batch in pending.Chunk(DiffStatsBatchSize))
+        {
+            var args = new List<string> { "api", "graphql", "-f", $"query={DiffStatsGraphQlQuery}" };
+            foreach (var item in batch)
+            {
+                args.Add("-f");
+                args.Add($"ids[]={item.NodeId}");
+            }
+            var res = await runner.RunAsync(args, CommandTimeout, CancellationToken.None).ConfigureAwait(false);
+            string? resetAt = null;
+            using var doc = res.TimedOut ? null : TryParseJson(res.Stdout);
+            var limited = res.ExitCode != 0 && IsRateLimited(res.Stderr, res.Stdout, out resetAt);
+            if (!limited && doc is not null && HasGraphQlRateLimit(doc.RootElement))
+            {
+                limited = true;
+                resetAt = FormatDefaultReset();
+            }
+            if (limited)
+            {
+                RecordRateLimit(resetAt);
+                warnings.Add(DiffStatsWarning);
+                return;
+            }
+            if (doc is not null && doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
+                data.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array)
+            {
+                var byId = batch.ToDictionary(x => x.NodeId!, StringComparer.Ordinal);
+                foreach (var node in nodes.EnumerateArray())
+                {
+                    if (OptStr(node, "id") is { } id && byId.TryGetValue(id, out var item))
+                        CollectDiffStats(node, item);
+                }
+            }
+            if (batch.Any(x => x.Additions is null))
+                warnings.Add(DiffStatsWarning);
+        }
+    }
+
+    private static void CollectDiffStats(JsonElement node, MutableIssueOrPr item)
+    {
+        if (node.TryGetProperty("additions", out var addEl) && addEl.TryGetInt32(out var add))
+            item.Additions = add;
+        if (node.TryGetProperty("deletions", out var delEl) && delEl.TryGetInt32(out var del))
+            item.Deletions = del;
+        if (node.TryGetProperty("changedFiles", out var cfEl) && cfEl.TryGetInt32(out var cf))
+            item.ChangedFiles = cf;
+    }
+
     private static void CollectGraphQlIssuesAndPrs(JsonElement bucket, Dictionary<string, MutableIssueOrPr> target)
     {
         if (!bucket.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array)
@@ -934,12 +995,8 @@ internal sealed class CalendarVibeService
             item.State = (OptStr(node, "state") ?? item.State).ToLowerInvariant();
             if (node.TryGetProperty("isDraft", out var draftEl) && draftEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 item.IsDraft = draftEl.GetBoolean();
-            if (node.TryGetProperty("additions", out var addEl) && addEl.TryGetInt32(out var add))
-                item.Additions = add;
-            if (node.TryGetProperty("deletions", out var delEl) && delEl.TryGetInt32(out var del))
-                item.Deletions = del;
-            if (node.TryGetProperty("changedFiles", out var cfEl) && cfEl.TryGetInt32(out var cf))
-                item.ChangedFiles = cf;
+            item.NodeId = OptStr(node, "id") ?? item.NodeId;
+            CollectDiffStats(node, item);
 
             if (TryParseIso(OptStr(node, "createdAt"), out var created)) item.CreatedAtUtc = created;
             if (TryParseIso(OptStr(node, "mergedAt"), out var merged)) item.MergedAtUtc = merged;
