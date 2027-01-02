@@ -176,7 +176,7 @@ flowchart LR
    - 参考 Cindy `pi-manager` 建立按会话绑定的 NDJSON RPC 通道、输出流凭据正则脱敏与空闲超时自动回收；
    - **失控帧 fail-closed 铁律**：若在窗口重连或通道暂离期间检测到权限控制帧（如 `extension_ui_request`）未能送达受信审批桥，立即以 `SIGKILL` 终止该 pi 子进程并报中断回执，绝不让子进程悬空挂起或失控越权。
 
-### 5.2 四档访问模式统一映射（结案工作台待裁定 #34）
+### 5.2 四档访问模式统一映射（落实工作台待裁定第 34 项裁定）
 
 受管 Harness 不再特立独行锁死「只看不写」，而是与内置 `Longe Agent` 及 `六辔 Agent` 共用同一套工作台四档访问模式（[工作台 R-22](../semantics/workbench/03-rules.md)、[D-45](../semantics/decisions.md)）及宿主受信审批卡（支持 [M18 远程操作设备审批](remote-daemon.md)）：
 
@@ -225,7 +225,7 @@ flowchart LR
 
 | 模块 / 文件路径 | 现状（`f81e4961`） | M21 复用与扩展方式 |
 | --- | --- | --- |
-| `host/Longe.Core/Harness/`（新增） & `StorageCleaner` | 已有单写者档案持久化（`DevelopmentProfile`）、跨进程锁与 `PackageFetcher` | 新增 `HarnessBinaryProvisioner`（双轨清单/上游源拉取、哈希校验、防越界解包、`.verified` 原子激活与在途版本租约）、`HarnessPreflightProbe`（1 秒无网预检探针）与 `HarnessIsolatedHome`（`0700` 私有目录与敏感环境剥离） |
+| `host/Longe.Core/Harness/`（新增） & `StorageCleaner` | 已有单写者档案持久化（`DevelopmentProfile`）与跨进程锁；应用商店的 `PackageFetcher` 由 [#476](https://github.com/xnoetic/longe/issues/476) 新建，尚未实现，且响应体硬锁 `720 KiB`，不能用来下载 Harness | 新增 `HarnessBinaryProvisioner`（自带大文件流式下载、双轨清单/上游源拉取、哈希校验、防越界解包、`.verified` 原子激活与在途版本租约）、`HarnessPreflightProbe`（1 秒无网预检探针）与 `HarnessIsolatedHome`（`0700` 私有目录与敏感环境剥离） |
 | `runtime/workbench/Longe.Agent/Gateway/`（新增） & `ModelProviders` | 已有 `connection/providers.json`、系统安全存储密钥、R-21 智能路由、D-107 水位门与 D-112 追踪号提取 | 新增仅绑 `127.0.0.1` 的 `HarnessModelGateway`：单回合 `LONGE_HARNESS_TURN_TOKEN` 租约表，`Responses API` ⇄ `Chat Completions` ⇄ `Anthropic Messages` 双向流式互译器，非 Anthropic 网关字段净化与纯文模型图像块降级 |
 | [`runtime/reuse/extensions/longe-plugin-agent-codex/`](../runtime/reuse/extensions/longe-plugin-agent-codex/CodexRuntime.cs)、[`longe-plugin-agent-claude/`](../runtime/reuse/extensions/longe-plugin-agent-claude/ClaudeRuntime.cs)、[`longe-plugin-agent-acp/`](../runtime/reuse/extensions/longe-plugin-agent-acp/AcpClientRuntime.cs) | 已有 `codex app-server`、`claude stream-json`、`acp` NDJSON 常驻骨架、审批桥接口与 `NativeMcpConfiguration` | 正式迁入工作台受管执行者运行时：补齐网关参数注入（含 Codex `compact` 与 Claude 子代理防旁路）、pi 常驻守护与失控帧 fail-closed 回收、四档权限动态映射（D-45）及隔离目录内官方订阅登录管理 |
 | [`runtime/workbench/Longe.Agent/LocalAgents.cs`](../runtime/workbench/Longe.Agent/LocalAgents.cs) & `AgentDesk.Suban.cs` | 现行系统 `$PATH` 查找与单轮只读 `exec/--print` | 切换为受管副本定位器与常驻会话调度；拾页一键素版排印（D-145）改为调用受管副本无工具纯文本通道并直走 `HarnessModelGateway` |
@@ -236,7 +236,7 @@ flowchart LR
 
 | 顺序 | 实施任务 | 前置 | 过关证据与硬指标 |
 | --- | --- | --- | --- |
-| **01** | [记入三项受管 Harness 裁定，修订 M7 语义包并结案工作台待裁定 #34 #482](https://github.com/xnoetic/longe/issues/482) | 可立即开始 | 三项裁定记入 `decisions.md`（`D-xx`），结案 `workbench/open-questions.md` #34；更新 `milestones.md`、`semantics/host/`、`semantics/workbench/`、`semantics/shiye/` 与 `contracts/errors.json`；`board.py check`、`check-docs.py`、`check-typography.py` 全通 |
+| **01** | [记入三项受管 Harness 裁定，修订 M7 语义包并结案工作台待裁定第 34 项 #482](https://github.com/xnoetic/longe/issues/482) | 可立即开始 | 三项裁定记入 `decisions.md`（`D-xx`），结案 `workbench/open-questions.md` 第 34 项；更新 `milestones.md`、`semantics/host/`、`semantics/workbench/`、`semantics/shiye/` 与 `contracts/errors.json`；`board.py check`、`check-docs.py`、`check-typography.py` 全通 |
 | **02** | [Lean 4 证明双轨版本门禁、单回合网关令牌吊销、四档审批桥与真实去向水位门 #483](https://github.com/xnoetic/longe/issues/483) | [#482](https://github.com/xnoetic/longe/issues/482) | `formal/Formal/` 新增/升级模型零 `sorry` 过公理审计；导出覆盖未验哈希禁激活、远端禁装二进制、探针降级钳制 `plan`、在途租约防误删、临时令牌即时失效、真实去向水位门与四档动态收紧的回放向量 |
 | **03** | [受管二进制供应器、双轨版本切换（官方推荐版 + 自选上游版风险自担）、预检探针与私有运行目录 #484](https://github.com/xnoetic/longe/issues/484) | [#482](https://github.com/xnoetic/longe/issues/482)、[#483](https://github.com/xnoetic/longe/issues/483) | `<profileHome>/harnesses/` 跨进程锁原子解包、防 Tar Slip、双轨拉取、1 秒无网预检探针、本地推荐版 0 秒秒退、`0700` 隔离主目录与 20 类敏感父环境变量 100% 剥离、`./lg why harness` 与向量回放全通 |
 | **04** | [宿主本机回环模型兼容网关（Responses / Messages / Chat 双向流式互译、单回合令牌与智能路由接线） #485](https://github.com/xnoetic/longe/issues/485) | [#482](https://github.com/xnoetic/longe/issues/482)、[#483](https://github.com/xnoetic/longe/issues/483)（可与 [#484](https://github.com/xnoetic/longe/issues/484) 并行） | `127.0.0.1` 安全高位端口绑定、单回合 `LONGE_HARNESS_TURN_TOKEN` 即时吊销、`Responses` ⇄ `Chat` ⇄ `Messages` 流式工具调用互译、非 Anthropic 字段剥离与纯文模型图像块降级、R-21 智能路由切源、D-107 水位拦截与 D-112 追踪号单测全通 |
