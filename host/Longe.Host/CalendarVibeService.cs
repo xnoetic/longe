@@ -679,7 +679,7 @@ internal sealed class CalendarVibeService
         return "github.com";
     }
 
-    /// <summary>M19 #441 (D-144 Q4, Host R-115). Reads closed-window activity snapshots from Longe.GitHub.Worker's
+    /// <summary>M19 #441 (D-144 Q4, Host R-116). Reads closed-window activity snapshots from Longe.GitHub.Worker's
     /// private partitions directory, strictly skipping any partition with a pending erase marker.</summary>
     private GitHubAppActivitySnapshot ReadGitHubAppActivitySnapshot(string? filterDate)
     {
@@ -727,7 +727,7 @@ internal sealed class CalendarVibeService
             {
                 var pid = Path.GetFileName(partDir);
                 if (string.IsNullOrEmpty(pid)) continue;
-                // R-115: never read a partition being erased!
+                // R-116: never read a partition being erased!
                 if (File.Exists(Path.Combine(markersDir, pid + ".erasing"))) continue;
 
                 var actPath = Path.Combine(partDir, "activity.json");

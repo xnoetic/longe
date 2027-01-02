@@ -1,4 +1,4 @@
-// M19 #443 (D-144, Host R-111..R-115, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
+// M19 #443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
 // Real Chromium verification covering:
 // 1. All 12 malicious GitHub Markdown / HTML payload classes against sanitizeGitHubFragment & renderGitHubMarkdown:
 //    zero script execution, zero bridge calls, zero automatic external requests, zero forbidden tags/attrs.

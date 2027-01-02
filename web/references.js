@@ -360,7 +360,7 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
     return { ok: false, reference: null, error: 'UNKNOWN_KIND' }
   }
 
-  // R-115: longe://github/<owner>/<repo>/(pull|issues)/<n>
+  // R-116: longe://github/<owner>/<repo>/(pull|issues)/<n>
   if (kind === 'github') {
     if (parts.length !== 5) return { ok: false, reference: null, error: 'INVALID_PATH' }
     const ownerErr = validateIdSegment(parts[1])

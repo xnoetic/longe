@@ -135,8 +135,8 @@
 | S-114 | 进行中 | #423、#425、#430　P-256 挑战重连、改角色不停配、即时吊销与失窃重置轮换主机身份/CLI 凭据已在 macOS arm64 实测（计数 5 `= 0`）；待完整 `build/verify.sh` 终验。 |
 | S-115 | 进行中 | #423、#428、#430　主机 CLI 管理身份、Seatbelt 沙箱拒读门禁、无头密库与 Linger 提示已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |
 | S-116 | 进行中 | #423、#429、#430　路径 A 直连桥防掉包、改地址免重配与路径 B/C 浏览器 `extractable: false` 密钥已在 macOS arm64 + 真实 Chrome 通过；真机 iOS Safari / Firefox 未验证。 |
-| S-117 | 进行中 | #437、#443　内置 GitHub 提供方目录、官方包独占绑定与 RFC 8628 设备流已在 macOS arm64 通过 Lean 回放、`GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 与线上官方 `clientId` 联调。 |
-| S-118 | 进行中 | #437、#443　单账户共享 `ghu_`、零密钥单次轮换刷新、失联保留与诚实退登已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 1 = 0）；待完整 `build/verify.sh` 终验。 |
-| S-119 | 进行中 | #438、#443　清单预置 `queryId` 只读 GraphQL、受控条件请求（`ifNoneMatch` / `304`）与分页限流响应头已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 2 = 0）；待完整 `build/verify.sh` 终验。 |
-| S-120 | 进行中 | #440、#443　宿主封闭七动作通道、Q1 分级确认、票据防漂移与 `unknownOutcome` 恢复已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3、4 = 0）；待完整 `build/verify.sh` 终验。 |
-| S-121 | 进行中 | #439、#441、#443　不透明账户分区退登擦除（含崩溃扫尾）与 `github` 扩展指针官方指纹绑定已在 macOS arm64 通过 `GitHubAppAndActionsTests`、`GitHubEcosystemTests`、`references.test.mjs` 与 `github.test.mjs`（计数 7 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-119 | 进行中 | #437、#443　内置 GitHub 提供方目录、官方包独占绑定与 RFC 8628 设备流已在 macOS arm64 通过 Lean 回放、`GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 与线上官方 `clientId` 联调。 |
+| S-120 | 进行中 | #437、#443　单账户共享 `ghu_`、零密钥单次轮换刷新、失联保留与诚实退登已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 1 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-121 | 进行中 | #438、#443　清单预置 `queryId` 只读 GraphQL、受控条件请求（`ifNoneMatch` / `304`）与分页限流响应头已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 2 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-122 | 进行中 | #440、#443　宿主封闭七动作通道、Q1 分级确认、票据防漂移与 `unknownOutcome` 恢复已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3、4 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-123 | 进行中 | #439、#441、#443　不透明账户分区退登擦除（含崩溃扫尾）与 `github` 扩展指针官方指纹绑定已在 macOS arm64 通过 `GitHubAppAndActionsTests`、`GitHubEcosystemTests`、`references.test.mjs` 与 `github.test.mjs`（计数 7 = 0）；待完整 `build/verify.sh` 终验。 |

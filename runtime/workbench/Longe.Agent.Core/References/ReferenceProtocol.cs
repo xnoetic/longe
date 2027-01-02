@@ -147,7 +147,7 @@ public sealed class ReferenceRegistry
 
     public static readonly ReferenceKindSpec DengxiaKind = CreateDengxiaKind("");
 
-    /// <summary>M19 #441 (R-87, R-115). Registered extension kind for GitHub PR/Issue pointers
+    /// <summary>M19 #441 (R-87, R-116). Registered extension kind for GitHub PR/Issue pointers
     /// <c>longe://github/&lt;owner&gt;/&lt;repo&gt;/(pull|issues)/&lt;n&gt;</c>. Bound strictly to official
     /// <c>ai.longe.github</c> + publisher fingerprint (empty fingerprint fails closed).</summary>
     public static ReferenceKindSpec CreateGitHubKind(string publisherFingerprint = "") => new(
@@ -327,7 +327,7 @@ public static class ReferenceParser
         if (!reg.TryGet(kind, out var spec) || spec is null)
             return new(false, null, "UNKNOWN_KIND");
 
-        // R-115: longe://github/<owner>/<repo>/(pull|issues)/<n> (strictly 5 segments, positive canonical integer)
+        // R-116: longe://github/<owner>/<repo>/(pull|issues)/<n> (strictly 5 segments, positive canonical integer)
         if (kind == "github")
         {
             if (parts.Length != 5) return new(false, null, "INVALID_PATH");

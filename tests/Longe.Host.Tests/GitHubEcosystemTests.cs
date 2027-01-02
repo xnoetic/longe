@@ -19,7 +19,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// M19 #441 (D-144 Q3/Q4/Q8, Calendar S-11 / R-9, Host R-115, Workbench S-120..S-122 / R-77).
+// M19 #441 (D-144 Q3/Q4/Q8, Calendar S-11 / R-9, Host R-116, Workbench S-120..S-122 / R-77).
 // Verifies:
 // 1. Calendar Vibe Coding dual-source coexistence: `gh` CLI primary, closed-window GitHub app cache fallback
 //    when `gh` is missing/unauthenticated, strict skip of pending-erase partitions, and (host,repo,sha) /
@@ -216,7 +216,7 @@ public sealed class GitHubEcosystemTests : IDisposable
         Assert.Single(dualQuery.Items, i => i.Kind == "commit" && i.Sha == "aaaa1111bbbb2222cccc3333dddd4444eeee5555");
     }
 
-    // ---- 2. `github` Pointer Registration & Official Fingerprint Binding (Host R-115, Workbench R-77) ----
+    // ---- 2. `github` Pointer Registration & Official Fingerprint Binding (Host R-116, Workbench R-77) ----
 
     [Fact]
     public void GitHubPointerRegistry_ValidatesFiveSegmentUriAndEnforcesOfficialPublisherFingerprint()

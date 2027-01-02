@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { home } from './client.mjs'
 
-// M19 #443 (D-144, Host R-111..R-115, GitHub S-1..S-8).
+// M19 #443 (D-144, Host R-112..R-116, GitHub S-1..S-8).
 // Idempotent synthetic GitHub demo dataset & deterministic loopback fake GitHub server
 // (RFC 8628 Device Flow, ETag 304, read-only GraphQL, tiered writes, public/private repos).
 // Zero real credentials, zero real github.com requests.

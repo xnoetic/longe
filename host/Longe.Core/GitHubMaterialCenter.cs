@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Longe.Core;
 
-// M19 #441 (Workbench R-77, D-144 Q3/Q8, Host R-115).
+// M19 #441 (Workbench R-77, D-144 Q3/Q8, Host R-116).
 // Host-authoritative repository visibility lookup & sensitivity watermark gate for workbench PR review,
 // bounded <= 64 KiB <referenced_objects authoritative="false"> fenced material pack,
 // and on-demand Q3 `gh` CLI availability & account-mismatch check (only probed on explicit click).

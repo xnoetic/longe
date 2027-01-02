@@ -6,17 +6,17 @@
     {
       "title": "内置 GitHub 提供方与 RFC 8628 设备流单账户登录",
       "lines": ["仅官方签名随附包 ai.longe.github 可绑定内置 GitHub App；用户码与校验地址只在宿主受信框展示", "ghu_ 仅驻留宿主内存、ghr_ 单次轮换存入系统钥匙串；未配官方 clientId 前正式包返回 GITHUB_APP_UNCONFIGURED"],
-      "tag": "R-111、R-112"
+      "tag": "R-112、R-113"
     },
     {
       "title": "只读 GraphQL、ETag 304 省额与零网络分区缓存",
       "lines": ["GraphQL 只许预置 queryId（mutation/多操作拒收），支持受控 If-None-Match 与分页限流响应头", "Longe.GitHub.Worker 零网络运行；私有、internal 与未知仓正文、评论与 Diff 绝不落盘，公开转私有清旧文"],
-      "tag": "R-113、Q8"
+      "tag": "R-114、Q8"
     },
     {
       "title": "封闭七动作写通道、分级确认与结果不明恢复",
       "lines": ["写入收口到七种结构化动作（不含 merge/push/delete），同一账号串行节流、未发草稿抗刷新留存", "超时或 5xx 落盘 unknownOutcome 零自动重发，重启后由用户单次只读核对"],
-      "tag": "R-114、Q1",
+      "tag": "R-115、Q1",
       "branches": [
         { "when": "第 1 级（评/关自提 Issue/表态/改标签）", "then": "单号应用内本人明示提交直发", "tone": "green" },
         { "when": "第 2 级（评审/关 PR 或他人 Issue/全部 Agent 提议）", "then": "宿主绑定摘要与 headSha 一次性弹窗确认", "tone": "red" }
@@ -25,7 +25,7 @@
     {
       "title": "日历双源去重共存与工作台密级水位门",
       "lines": ["日历有 gh 优先 gh，无 gh 自动读关窗活动缓存，双源按 (host, repo, sha) 与 (host, repo, number) 去重", "交工作台审 PR 由宿主现查仓库可见性定密级（绝不信页面降级），≤ 64 KiB 围栏；点击合并才探测 gh 且禁 --admin"],
-      "tag": "R-115、Q3/Q4"
+      "tag": "R-116、Q3/Q4"
     }
   ],
   "end": { "title": "退登或撤权先写待擦除标记再删分区目录并清钥匙串，崩溃重启自动扫尾且绝不误伤其他账号", "tone": "green" }

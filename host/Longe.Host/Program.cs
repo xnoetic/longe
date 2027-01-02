@@ -153,7 +153,7 @@ try
     services.LibrarySource=(key,generation)=>new HostLibrarySource(center,key,generation);
     services.ResourceBridge=(userKey,userGeneration)=>new HostResourceBridge(center,userKey,userGeneration);
     services.CalendarBridge=(userKey,userGeneration)=>new HostCalendarBridge(center,userKey,userGeneration);
-    // M15 #334 (R-56, R-87) & M19 #441 (R-115). Bind dengxia pointers to dev fingerprint when enabled,
+    // M15 #334 (R-56, R-87) & M19 #441 (R-116). Bind dengxia pointers to dev fingerprint when enabled,
     // and bind github pointers strictly to the official bundled ai.longe.github publisher fingerprint.
     var bundledGitHubFp = services.Included
         .Where(b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application?.PackageId == WellKnownAccountProviders.OfficialGitHubPackageId)

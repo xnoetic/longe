@@ -111,7 +111,7 @@ test('R-87 / A-142: JS parser and ownership check replay every Lean parse_uri an
   assert.equal(matchesReferenceOwner(spec, 'dev.fake.dengxia', fp), false)
   assert.equal(matchesReferenceOwner(createDengxiaKind(''), DENGXIA_PACKAGE_ID, fp), false)
 
-  // M19 #441 (Host R-115, Workbench R-77): github pointer 5-segment URI & official publisher fingerprint binding.
+  // M19 #441 (Host R-116, Workbench R-77): github pointer 5-segment URI & official publisher fingerprint binding.
   const ghFp = 'c'.repeat(64)
   const ghReg = createStandardRegistry({ dengxiaPublisherFingerprint: fp, githubPublisherFingerprint: ghFp })
   const ghSpec = ghReg.get('github')

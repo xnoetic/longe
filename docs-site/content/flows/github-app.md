@@ -25,7 +25,7 @@ order: 85
 
 ## 对应的规则
 
-宿主 R-111 至 R-115 规定内置 GitHub 提供方与 RFC 8628 设备流、零密钥轮换与诚实退登、只读 GraphQL 与受控条件请求、封闭七动作通道分级确认与 `unknownOutcome` 恢复，以及不透明账户分区擦除与 `github` 指针归属绑定；白瓷 GitHub 应用 R-1 至 R-12 规定收件箱、专注审阅、专用清洗白名单、私有仓正文不落盘与多号活动流；日历 R-9 规定 `ai.longe.github.activity@1` 无 `gh` 降级与双源去重；工作台 R-77 规定公私仓现查密级水位门、Agent 写提议确认与低调合并提示。全部八项关键取舍记于 [D-144](../../semantics/decisions.md)。
+宿主 R-112 至 R-116 规定内置 GitHub 提供方与 RFC 8628 设备流、零密钥轮换与诚实退登、只读 GraphQL 与受控条件请求、封闭七动作通道分级确认与 `unknownOutcome` 恢复，以及不透明账户分区擦除与 `github` 指针归属绑定；白瓷 GitHub 应用 R-1 至 R-12 规定收件箱、专注审阅、专用清洗白名单、私有仓正文不落盘与多号活动流；日历 R-9 规定 `ai.longe.github.activity@1` 无 `gh` 降级与双源去重；工作台 R-77 规定公私仓现查密级水位门、Agent 写提议确认与低调合并提示。全部八项关键取舍记于 [D-144](../../semantics/decisions.md)。
 
 ## 实现入口
 

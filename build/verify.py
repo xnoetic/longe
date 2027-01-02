@@ -840,7 +840,7 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
-    # M19 #435..#443 (D-144, Host R-111..R-115, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
+    # M19 #435..#443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
     # 12 malicious payload classes, dual-theme x 3-width zero horizontal overflow, and deterministic loopback fake GitHub E2E.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "github.xml"),"tests/browser/github.test.mjs"],
