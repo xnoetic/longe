@@ -2890,7 +2890,7 @@ async function reconfirm(key) {
     [node('p','原请求没有被受理，已作废。'+label+'尚未安装。')],
     [button('取消',close,'secondary'),button('选择安装包',() => { close(); choose(key) },'primary')])
 }
-// R-79..R-81, R-85, R-113. Proxied page network request helper shared by main shell and detached window.
+// R-79..R-81, R-85, R-114. Proxied page network request helper shared by main shell and detached window.
 const forbiddenNetworkKeys = new Set(['url','headers','origin','host','proxy','credentials','redirect'])
 const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account','ifNoneMatch','queryId','variables'])
 async function proxyNetworkCall(key, generation, leaseToken, data, signal) {

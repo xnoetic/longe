@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-// M19 #437 & #438 (R-111..R-113, D-144 Q2/Q5, A-204..A-210).
+// M19 #437 & #438 (R-112..R-114, D-144 Q2/Q5, A-208..A-214).
 // Real loopback Kestrel fake GitHub OAuth + API integration tests covering:
 // - Official package binding for https://github.com (third-party ACCOUNT_PROVIDER_APP_FORBIDDEN, unconfigured GITHUB_APP_UNCONFIGURED)
 // - RFC 8628 Device Flow (authorization_pending, slow_down monotonic interval, access_denied, expired_token,
@@ -99,7 +99,7 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         return (key, lease);
     }
 
-    // ---- R-111 Admission binding ----
+    // ---- R-112 Admission binding ----
 
     [Fact]
     public void BuiltInGitHubProviderRejectsNonOfficialAndThirdPartyPackagesAtAdmission()
@@ -138,7 +138,7 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         Assert.Equal("ai.longe.github", verified.Application!.PackageId);
     }
 
-    // ---- R-111 Device Flow: full lifecycle, slow_down, errors, phishing refusal, no secret leakage ----
+    // ---- R-112 Device Flow: full lifecycle, slow_down, errors, phishing refusal, no secret leakage ----
 
     [Fact]
     public async Task DeviceFlowHandlesSlowDownSuccessRenameHonestSignOutAndZeroSecretLeakage()
@@ -341,7 +341,7 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         Assert.Empty(vault.NonEmptyValues());
     }
 
-    // ---- R-112 Single-flight rotation, HTTP 200 bad_refresh_token, network/5xx/credentials preservation, vault failure ----
+    // ---- R-113 Single-flight rotation, HTTP 200 bad_refresh_token, network/5xx/credentials preservation, vault failure ----
 
     [Fact]
     public async Task SingleFlightRefreshDeduplicatesConcurrent401AndDistinguishesRotationErrors()
@@ -421,7 +421,7 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
         Assert.Empty(vault.NonEmptyValues());
     }
 
-    // ---- R-113 GraphQL parser, manifest rejection, runtime queryId-only assembly, If-None-Match/304 & headers ----
+    // ---- R-114 GraphQL parser, manifest rejection, runtime queryId-only assembly, If-None-Match/304 & headers ----
 
     [Theory]
     [InlineData("query Inbox { viewer { login } }", GraphQlOpKind.SingleQuery)]
