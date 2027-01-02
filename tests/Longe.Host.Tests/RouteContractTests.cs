@@ -256,6 +256,9 @@ namespace Longe.Host.Tests;
 // route: POST /api/shiye/typeset/consent
 // route: POST /api/shiye/typeset/revoke
 // route: POST /api/shiye/typeset
+// route: GET /api/shiye/suban/agents
+// route: POST /api/shiye/suban/agent-preference
+// route: POST /api/shiye/suban/typeset
 // route: POST /api/publish/preflight
 // route: POST /api/publish/execute
 // route: POST /api/publish/reconcile

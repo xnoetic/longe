@@ -60,6 +60,61 @@ const noteChars = el('noteChars')
 const noteUpdated = el('noteUpdated')
 const noteTitle = el('noteTitle')
 const noteBody = el('noteBody')
+const subanCacheFoot = el('subanCacheFoot')
+const openPickerFromFoot = el('openPickerFromFoot')
+const footLastAgent = el('footLastAgent')
+const footRecentAgents = el('footRecentAgents')
+const noteSubanBar = el('noteSubanBar')
+const viewRawBtn = el('viewRawBtn')
+const viewSubanBtn = el('viewSubanBtn')
+const viewSplitBtn = el('viewSplitBtn')
+const typesetSplit = el('typesetSplit')
+const typesetMainBtn = el('typesetMainBtn')
+const typesetMainLabel = el('typesetMainLabel')
+const typesetMainAgent = el('typesetMainAgent')
+const typesetPickBtn = el('typesetPickBtn')
+const subanRunStrip = el('subanRunStrip')
+const subanRunSteps = el('subanRunSteps')
+const cancelSubanRunBtn = el('cancelSubanRunBtn')
+const subanSubBar = el('subanSubBar')
+const sbProfileBadge = el('sbProfileBadge')
+const sbAgentUsed = el('sbAgentUsed')
+const sbZeroDiff = el('sbZeroDiff')
+const sbStaleBadge = el('sbStaleBadge')
+const scriptHansBtn = el('scriptHansBtn')
+const scriptHantBtn = el('scriptHantBtn')
+const notePopupBtn = el('notePopupBtn')
+const noteInlineBtn = el('noteInlineBtn')
+const palFiveBtn = el('palFiveBtn')
+const palMonoBtn = el('palMonoBtn')
+const sizeDownBtn = el('sizeDownBtn')
+const sizeUpBtn = el('sizeUpBtn')
+const indentBtn = el('indentBtn')
+const grainBtn = el('grainBtn')
+const receiptToggleBtn = el('receiptToggleBtn')
+const subanReceiptDrawer = el('subanReceiptDrawer')
+const noteWorkBody = el('noteWorkBody')
+const rawBottomCue = el('rawBottomCue')
+const rawCueText = el('rawCueText')
+const rawQuickTypesetBtn = el('rawQuickTypesetBtn')
+const rawQuickLabel = el('rawQuickLabel')
+const subanStage = el('subanStage')
+const subanPaper = el('subanPaper')
+const untypesetCard = el('untypesetCard')
+const emptyTypesetBtn = el('emptyTypesetBtn')
+const emptyPickAgentBtn = el('emptyPickAgentBtn')
+const emptyBackRawBtn = el('emptyBackRawBtn')
+const agentBackdrop = el('agentBackdrop')
+const agentPopover = el('agentPopover')
+const apSearch = el('apSearch')
+const apClearSearch = el('apClearSearch')
+const apBody = el('apBody')
+const autoRunOnPick = el('autoRunOnPick')
+const inotePopup = el('inotePopup')
+const inotePopupTitle = el('inotePopupTitle')
+const inotePopupClose = el('inotePopupClose')
+const inotePopupBody = el('inotePopupBody')
+const subanToast = el('subanToast')
 const highlightEditor = el('highlightEditor')
 const hlIdTag = el('hlIdTag')
 const hlColorTag = el('hlColorTag')
@@ -155,6 +210,20 @@ let migrationDismissed = false
 let legacyAvailable = false
 let loadSeq = 0
 
+// D-145, Shiye S-33 / S-34 / R-25 / R-26: per-note Suban reading view & global Agent cache state.
+let noteView = 'raw' // 'raw' | 'suban' | 'split'
+let subanAgentsState = null
+let activeNoteSuban = null
+let subanPrefs = { script: 'hans', noteMode: 'popup', palette: 'five', size: 3, indent: 'off', grain: 'grain' }
+let subanReceiptOpen = false
+let subanReceiptShowMd = false
+let subanRun = null // { token, bookId, noteId, agentId, agentLabel, step, timer }
+let subanRunSeq = 0
+let subanReadSeq = 0
+let agentPickerOpen = false
+let activeInotePin = null
+let subanToastTimer = 0
+
 const refusals = {
   stale: '内容刚在别处存过，请再试一次。',
   corrupted: '私有目录索引或数据文件损坏，未覆盖原文件。请先到应用管理导出数据。',
@@ -184,9 +253,20 @@ const hostErrors = {
   TYPESET_TOO_MANY_VOLUMES: '分卷太多，一次试排发不完，请先把较短的分卷并起来。',
   TYPESET_EMPTY: '这份书稿还没有分卷，没有可试排的内容。',
   TYPESET_UPSTREAM_FAILED: '灯下试排服务暂未返回有效结果，请稍后重试。',
+  SUBAN_AGENT_UNAVAILABLE: '所选 Agent 当前不可用，请换一位可用的 Agent 或先在工作台配置模型。',
+  SUBAN_NOTE_EMPTY: '笔记内容为空，先写下正文再排印。',
+  SUBAN_NOTE_TOO_LARGE: '单篇笔记过长，请分段后再素版排印。',
+  SUBAN_RESULT_TOO_LARGE: '素版排印结果超出保存上限，请精简后再试。',
+  SUBAN_BUSY: '这篇笔记还在排印，排完会自动保存，请稍候。',
+  SUBAN_TIMEOUT: '排印太久没有完成，已停止。可以重试或换一位 Agent。',
+  SUBAN_RENDER_FAILED: '这次的排版稿素版排不出来，没有保存。可以重试或换一位 Agent。',
   OFFLINE: '与宿主的连接已断开。'
 }
-const explain = err => err?.refused ? (refusals[err.message] || err.detail || '操作未完成。') : (hostErrors[err?.message] || '操作失败，请重试。')
+const explain = err => {
+  if (err?.refused) return refusals[err.message] || err.detail || '操作未完成。'
+  if (err?.message === 'SUBAN_AGENT_UNAVAILABLE' && err?.detail) return err.detail
+  return hostErrors[err?.message] || err?.detail || '操作失败，请重试。'
+}
 
 function setStatus(text, tone = '') {
   statusEl.textContent = text
@@ -356,10 +436,28 @@ function renderNotes() {
     title.className = 'rowTitle'
     title.textContent = (n.id === activeNote?.id ? activeNote.title : n.title) || '无标题'
     top.append(title)
+    const isRunningThis = !!(subanRun && subanRun.bookId === selectedBookId && subanRun.noteId === n.id)
+    const liveState = isRunningThis
+      ? 'running'
+      : (n.id === activeNote?.id && activeNoteSuban && activeNoteSuban.noteId === n.id)
+        ? (isActiveNoteSubanStale() ? 'stale' : 'ready')
+        : (n.subanState || 'none')
+    if (liveState !== 'none') {
+      const pill = document.createElement('span')
+      pill.className = 'notePill ' + liveState
+      pill.textContent = liveState === 'running' ? '排印中' : liveState === 'stale' ? '原文已改' : '素版'
+      top.append(pill)
+    }
+    const meta = document.createElement('div')
+    meta.className = 'rowMeta'
     const sub = document.createElement('span')
     sub.className = 'rowSub'
-    sub.textContent = n.id === activeNote?.id && activeNote.isNew ? '未保存草稿' : '#' + shortId(n.id)
-    btn.append(top, sub)
+    const agentLbl = (n.id === activeNote?.id && activeNoteSuban?.agentLabel) || n.subanAgentLabel || ''
+    sub.textContent = n.id === activeNote?.id && activeNote.isNew
+      ? '未保存草稿'
+      : '#' + shortId(n.id) + (agentLbl ? ' · ' + agentLbl : '')
+    meta.append(sub)
+    btn.append(top, meta)
     btn.onclick = () => goToNote(n.id)
     noteListEl.append(btn)
   }
@@ -465,7 +563,13 @@ function renderEditor() {
     rebindSourceForm.hidden = true
   }
   if (!book || !activeNote) {
+    noteSubanBar.hidden = true
+    subanRunStrip.hidden = true
+    subanSubBar.hidden = true
+    subanReceiptDrawer.hidden = true
+    noteWorkBody.hidden = true
     editorBody.hidden = true
+    subanStage.hidden = true
     highlightEditor.hidden = true
     emptyEditor.hidden = false
     emptyMessage.textContent = !book
@@ -473,11 +577,18 @@ function renderEditor() {
       : bookSubTab === 'highlights'
         ? (highlights.length ? '在左侧划线栏选择一条划线查看详情并写下自己的话。' : '这本笔记本还没有划线记录。')
         : '点击「新建」在这本笔记本中写入笔记。'
+    renderSubanCacheFoot()
     return
   }
   emptyEditor.hidden = true
   if (activeNote.kind === 'highlight') {
+    noteSubanBar.hidden = true
+    subanRunStrip.hidden = true
+    subanSubBar.hidden = true
+    subanReceiptDrawer.hidden = true
+    noteWorkBody.hidden = true
     editorBody.hidden = true
+    subanStage.hidden = true
     highlightEditor.hidden = false
     hlIdTag.textContent = activeNote.id
     if (activeNote.color) {
@@ -533,7 +644,11 @@ function renderEditor() {
     return
   }
   highlightEditor.hidden = true
-  editorBody.hidden = false
+  noteSubanBar.hidden = false
+  noteWorkBody.hidden = false
+  noteWorkBody.classList.toggle('split', noteView === 'split')
+  editorBody.hidden = noteView === 'suban'
+  subanStage.hidden = noteView === 'raw'
   noteIdTag.textContent = activeNote.isNew ? '保存后分配编号' : activeNote.id
   noteChars.textContent = `${activeNote.body.length.toLocaleString('zh-CN')} 字`
   noteUpdated.textContent = activeNote.updatedAt
@@ -541,6 +656,9 @@ function renderEditor() {
     : ''
   if (document.activeElement !== noteTitle) noteTitle.value = activeNote.title
   if (document.activeElement !== noteBody) noteBody.value = activeNote.body
+  renderSubanChrome()
+  renderSubanPaper()
+  renderSubanCacheFoot()
 }
 
 // ---- Manuscripts UI rendering (M15 #339 Part 1, S-23 / S-24 / R-16 / R-17) ----
@@ -1238,6 +1356,7 @@ function render() {
   updateMigrationChrome()
   renderModeChrome()
   renderBooks()
+  renderSubanCacheFoot()
   renderNotes()
   renderHighlights()
   renderEditor()
@@ -1340,6 +1459,9 @@ async function fetchNoteBody(bookId, noteId) {
       body,
       updatedAt: meta.updatedAt || '',
       digest: meta.digest,
+      subanState: meta.subanState || 'none',
+      subanAgentLabel: meta.subanAgentLabel || null,
+      subanProfileLabel: meta.subanProfileLabel || null,
       sourcePointers: meta.sourcePointers || [],
       sessionPointer: meta.sessionPointer || null,
       sourceDeleted: !!meta.sourceDeleted,
@@ -1596,6 +1718,10 @@ async function selectNote(noteId, parentSeq = null) {
   selectedNoteId = noteId
   noteDirty = false
   highlightNoteDirty = false
+  activeNoteSuban = null
+  subanReceiptOpen = false
+  subanReceiptShowMd = false
+  closeInotePopup()
   setStatus('正在读取笔记…')
   render()
   try {
@@ -1605,6 +1731,11 @@ async function selectNote(noteId, parentSeq = null) {
     activeNote = loaded
     if (loaded.kind === 'highlight') bookSubTab = 'highlights'
     else bookSubTab = 'notes'
+    // Pure local read from worker private storage: ZERO Agent calls and ZERO network on open (R-25).
+    if (loaded.kind !== 'highlight' && loaded.subanState && loaded.subanState !== 'none') {
+      await fetchNoteSuban(selectedBookId, noteId, subanPrefs.script).catch(() => {})
+      if (seq !== loadSeq || window.Longe.signal.aborted) return
+    }
     setStatus('已保存', 'ok')
     render()
   } catch (err) {
@@ -1735,6 +1866,7 @@ async function reloadAll(keepBookId = null, keepNoteId = null, keepMsId = null, 
   try {
     await fetchBooks()
     await fetchManuscripts()
+    await loadSubanAgentsState()
     if (seq !== loadSeq || window.Longe.signal.aborted) return
     // R-2: what was typed while this was loading is kept; the next refresh takes in the rest.
     if (!wasDirty && hasDirty()) {
@@ -1916,8 +2048,21 @@ async function saveAll() {
       const { title: typedTitle, body } = activeNote
       const saved = await sendNote(activeNote, typedTitle.slice(0, 120) || '无标题', body)
       const typedOn = activeNote.title !== typedTitle || activeNote.body !== body
-      activeNote = { id: saved.id, kind: 'note', title: typedOn ? activeNote.title : saved.title, body: activeNote.body,
-        updatedAt: saved.updatedAt, digest: saved.digest, isNew: false }
+      activeNote = {
+        id: saved.id,
+        kind: 'note',
+        title: typedOn ? activeNote.title : saved.title,
+        body: activeNote.body,
+        updatedAt: saved.updatedAt,
+        digest: saved.digest,
+        subanState: saved.subanState || 'none',
+        subanAgentLabel: saved.subanAgentLabel || null,
+        subanProfileLabel: saved.subanProfileLabel || null,
+        isNew: false
+      }
+      if (activeNoteSuban && activeNoteSuban.noteId === saved.id) {
+        activeNoteSuban.stale = saved.subanState === 'stale'
+      }
       selectedNoteId = saved.id
       noteDirty = typedOn
       await fetchBooks()
@@ -2458,7 +2603,12 @@ newNoteBtn.onclick = async () => {
   bookSubTab = 'notes'
   const draftId = 'draft_' + Date.now()
   loadSeq++ // A load still on its way must not replace this draft.
-  activeNote = { id: draftId, kind: 'note', title: '新笔记', body: '', updatedAt: '', isNew: true }
+  activeNote = { id: draftId, kind: 'note', title: '新笔记', body: '', updatedAt: '', subanState: 'none', isNew: true }
+  activeNoteSuban = null
+  subanReceiptOpen = false
+  subanReceiptShowMd = false
+  closeInotePopup()
+  if (noteView === 'suban') noteView = 'raw'
   selectedNoteId = draftId
   noteDirty = true
   setStatus('有修改未保存', 'dirty')
@@ -2512,6 +2662,7 @@ noteTitle.oninput = () => {
   noteDirty = true
   setStatus('有修改未保存', 'dirty')
   renderNotes()
+  renderSubanChrome()
   saveBtn.disabled = busy
 }
 
@@ -2521,6 +2672,8 @@ noteBody.oninput = () => {
   noteDirty = true
   noteChars.textContent = `${activeNote.body.length.toLocaleString('zh-CN')} 字`
   setStatus('有修改未保存', 'dirty')
+  renderNotes()
+  renderSubanChrome()
   saveBtn.disabled = busy
 }
 
@@ -2584,6 +2737,803 @@ document.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!saveBtn.disabled) saveBtn.click()
+  } else if (e.key === 'Escape') {
+    if (agentPickerOpen) closeAgentPicker()
+    if (!inotePopup.hidden) closeInotePopup()
+  }
+})
+
+// ---- D-145, Shiye S-33 / S-34 / R-25 / R-26: Suban one-click typesetting & global Agent cache ----
+
+function subanCatalog() {
+  return Array.isArray(subanAgentsState?.agents) ? subanAgentsState.agents : []
+}
+
+function subanCache() {
+  return subanAgentsState?.cache || { lastAgentId: 'longe', lastCount: 0, recentAgents: [], autoRunOnPick: true }
+}
+
+function effectiveSubanAgent() {
+  const catalog = subanCatalog()
+  const effId = subanAgentsState?.effectiveLastAgentId || subanCache().lastAgentId || 'longe'
+  return catalog.find(a => a.id === effId)
+    || catalog.find(a => a.ready)
+    || catalog[0]
+    || { id: 'longe', label: 'Longe Agent', shortMark: 'LG', glyphTone: '4', group: 'workbench', groupLabel: 'Longe 工作台', sourceTag: '默认路由', subtitle: '工作台默认执行者', ready: false, unavailableReason: '等待连接宿主' }
+}
+
+function findSubanAgent(id) {
+  return subanCatalog().find(a => a.id === id) || null
+}
+
+function isActiveNoteSubanStale() {
+  if (!activeNoteSuban || !activeNote || activeNoteSuban.noteId !== activeNote.id) return false
+  if (activeNoteSuban.stale || noteDirty) return true
+  if (activeNote.digest && activeNoteSuban.noteDigest && activeNote.digest !== activeNoteSuban.noteDigest) return true
+  return false
+}
+
+function showSubanToast(text) {
+  subanToast.textContent = text
+  subanToast.hidden = false
+  clearTimeout(subanToastTimer)
+  subanToastTimer = setTimeout(() => { subanToast.hidden = true }, 2800)
+}
+
+function makeAgentGlyph(agent, small = false) {
+  const g = document.createElement('span')
+  g.className = 'agentGlyph' + (small ? ' sm' : '')
+  g.dataset.gl = String(agent?.glyphTone ?? '4')
+  g.textContent = agent?.shortMark || 'AG'
+  return g
+}
+
+function formatRelativeAgo(iso) {
+  if (!iso) return ''
+  const ms = Date.now() - Date.parse(iso)
+  if (!Number.isFinite(ms) || ms < 0) return '刚刚'
+  const sec = Math.floor(ms / 1000)
+  if (sec < 60) return '刚刚'
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min} 分钟前`
+  const hr = Math.floor(min / 60)
+  if (hr < 24) return `${hr} 小时前`
+  return `${Math.floor(hr / 24)} 天前`
+}
+
+async function loadSubanAgentsState() {
+  if (typeof window.Longe?.noteSubanAgents !== 'function') return
+  try {
+    const state = await window.Longe.noteSubanAgents()
+    if (state && Array.isArray(state.agents)) {
+      subanAgentsState = state
+      renderSubanCacheFoot()
+      renderSubanChrome()
+      if (agentPickerOpen) renderAgentPopover()
+    }
+  } catch { /* Non-fatal in checking/fallback modes */ }
+}
+
+async function fetchNoteSuban(bookId, noteId, script = 'hans') {
+  const seq = ++subanReadSeq
+  let text = ''
+  let from = 0
+  let first = null
+  while (from != null) {
+    const part = await ask('noteSuban', { bookId, noteId, script, from })
+    if (seq !== subanReadSeq || bookId !== selectedBookId || noteId !== selectedNoteId) return null
+    if (!first) first = part
+    if (!part.hasResult) {
+      activeNoteSuban = null
+      return null
+    }
+    text += (script === 'markdown' ? part.markdown : part.html) || ''
+    from = part.next
+  }
+  const existing = (activeNoteSuban && activeNoteSuban.noteId === noteId && activeNoteSuban.noteDigest === first.noteDigest)
+    ? activeNoteSuban
+    : {
+        bookId,
+        noteId,
+        noteDigest: first.noteDigest || '',
+        stale: !!first.stale,
+        agentId: first.agentId || '',
+        agentLabel: first.agentLabel || '',
+        profile: first.profile || 'ModernProse',
+        profileLabel: first.profileLabel || '现代精排 · ModernProse',
+        bodyClass: first.bodyClass || 'text modern',
+        sourceChars: first.sourceChars || 0,
+        renderedChars: first.renderedChars || 0,
+        exactTextPreserved: !!first.exactTextPreserved,
+        features: Array.isArray(first.features) ? first.features : [],
+        typesetAt: first.typesetAt || '',
+        htmlHans: null,
+        htmlHant: null,
+        subanMarkdown: null
+      }
+  existing.stale = !!first.stale
+  if (script === 'hant') existing.htmlHant = text
+  else if (script === 'markdown') existing.subanMarkdown = text
+  else existing.htmlHans = text
+  activeNoteSuban = existing
+  return existing
+}
+
+function renderSubanCacheFoot() {
+  const agent = effectiveSubanAgent()
+  const cache = subanCache()
+  footLastAgent.textContent = ''
+  footLastAgent.append(makeAgentGlyph(agent, true))
+  const name = document.createElement('span')
+  name.className = 'cacheFootName'
+  name.textContent = agent.label
+  footLastAgent.append(name)
+  const recentLabels = (cache.recentAgents || [])
+    .map(r => findSubanAgent(r.agentId)?.label || r.agentId)
+    .filter(Boolean)
+  footRecentAgents.textContent = recentLabels.length
+    ? '最近：' + recentLabels.join(' · ')
+    : '最近使用会自动记住（最多 4 个）'
+}
+
+function renderSubanChrome() {
+  if (!activeNote || activeNote.kind === 'highlight') return
+  const agent = effectiveSubanAgent()
+  const hasSuban = !!(activeNoteSuban && activeNoteSuban.noteId === activeNote.id)
+  const stale = hasSuban && isActiveNoteSubanStale()
+  const running = !!(subanRun && subanRun.bookId === selectedBookId && subanRun.noteId === activeNote.id)
+
+  viewRawBtn.classList.toggle('active', noteView === 'raw')
+  viewRawBtn.setAttribute('aria-selected', noteView === 'raw' ? 'true' : 'false')
+  viewSubanBtn.classList.toggle('active', noteView === 'suban')
+  viewSubanBtn.setAttribute('aria-selected', noteView === 'suban' ? 'true' : 'false')
+  viewSplitBtn.classList.toggle('active', noteView === 'split')
+  viewSplitBtn.setAttribute('aria-selected', noteView === 'split' ? 'true' : 'false')
+
+  viewSubanBtn.textContent = '素版展示'
+  if (hasSuban) {
+    const dot = document.createElement('span')
+    dot.className = 'dot' + (stale ? ' stale' : '')
+    viewSubanBtn.append(dot)
+  }
+
+  typesetSplit.classList.toggle('needs-action', !running && (!hasSuban || stale))
+  typesetSplit.classList.toggle('is-running', running)
+  typesetMainBtn.disabled = busy || running
+  typesetPickBtn.disabled = busy || running
+  typesetMainLabel.textContent = running ? '排印中…' : stale ? '重新排印' : hasSuban ? '重新排印' : '素版排印'
+  typesetMainAgent.textContent = agent.label
+  typesetMainBtn.title = `使用「${agent.label}」一键转为素版排版`
+
+  rawQuickTypesetBtn.disabled = busy || running
+  rawQuickLabel.textContent = stale ? `用 ${agent.label} 重新排印` : hasSuban ? `用 ${agent.label} 更新素版` : `用 ${agent.label} 一键排印`
+  rawCueText.textContent = stale
+    ? '原文已修改，旧版素版展示仍保留；点击右侧按钮即可重新排印。'
+    : hasSuban
+      ? '已有素版排版，可随时切到「素版展示」或「对照」查看。'
+      : '写完不必手排，点击右侧按钮即可交给上次记住的 Agent 自动排版并展示。'
+
+  subanRunStrip.hidden = !running
+  if (running) {
+    const steps = [
+      '读取当前笔记原文',
+      `交由 ${subanRun.agentLabel} 转为素版结构`,
+      '素版引擎渲染纸页并与原文逐字比对'
+    ]
+    subanRunSteps.textContent = ''
+    steps.forEach((label, idx) => {
+      const span = document.createElement('span')
+      span.className = 'runStep' + (idx < subanRun.step ? ' done' : idx === subanRun.step ? ' current' : '')
+      span.textContent = (idx < subanRun.step ? '✓ ' : `${idx + 1}. `) + label
+      subanRunSteps.append(span)
+    })
+  }
+
+  const showSubBar = hasSuban && noteView !== 'raw'
+  subanSubBar.hidden = !showSubBar
+  if (showSubBar) {
+    sbProfileBadge.textContent = activeNoteSuban.profileLabel || activeNoteSuban.profile || '素版精排'
+    sbAgentUsed.textContent = activeNoteSuban.agentLabel ? `由 ${activeNoteSuban.agentLabel} 排印` : ''
+    sbZeroDiff.textContent = activeNoteSuban.exactTextPreserved
+      ? `与原文一致 · ${activeNoteSuban.sourceChars.toLocaleString('zh-CN')} 字`
+      : `与原文有出入 · 原文 ${activeNoteSuban.sourceChars} 字 / 素版 ${activeNoteSuban.renderedChars} 字`
+    sbStaleBadge.hidden = !stale
+    scriptHansBtn.classList.toggle('on', subanPrefs.script === 'hans')
+    scriptHantBtn.classList.toggle('on', subanPrefs.script === 'hant')
+    notePopupBtn.classList.toggle('on', subanPrefs.noteMode === 'popup')
+    noteInlineBtn.classList.toggle('on', subanPrefs.noteMode === 'inline')
+    palFiveBtn.classList.toggle('on', subanPrefs.palette === 'five')
+    palMonoBtn.classList.toggle('on', subanPrefs.palette === 'mono')
+    indentBtn.classList.toggle('on', subanPrefs.indent === 'indent')
+    grainBtn.classList.toggle('on', subanPrefs.grain === 'grain')
+    sizeDownBtn.disabled = subanPrefs.size <= 1
+    sizeUpBtn.disabled = subanPrefs.size >= 5
+    receiptToggleBtn.classList.toggle('on', subanReceiptOpen)
+  }
+
+  subanReceiptDrawer.hidden = !(showSubBar && subanReceiptOpen)
+  if (!subanReceiptDrawer.hidden) renderReceiptDrawer()
+}
+
+function renderReceiptDrawer() {
+  const res = activeNoteSuban
+  subanReceiptDrawer.textContent = ''
+  if (!res) return
+  const addItem = (k, v) => {
+    const box = document.createElement('div')
+    box.className = 'rdItem'
+    const key = document.createElement('span')
+    key.className = 'rdKey'
+    key.textContent = k
+    const val = document.createElement('span')
+    val.className = 'rdVal'
+    val.textContent = v
+    box.append(key, val)
+    subanReceiptDrawer.append(box)
+  }
+  addItem('排印 Agent', `${res.agentLabel || res.agentId}（${res.agentId}）`)
+  addItem('素版文体', res.profileLabel || res.profile)
+  addItem('原文比对', res.exactTextPreserved
+    ? `一致 · 原文 ${res.sourceChars} 字，除标题和引文标记外逐字相同`
+    : `有出入 · 原文 ${res.sourceChars} 字，素版 ${res.renderedChars} 字（你的原文没动，请对照中间稿）`)
+  addItem('已启用素版特性', (res.features && res.features.length) ? res.features.join('、') : '标准正文精排')
+  addItem('排印时间', res.typesetAt ? new Date(res.typesetAt).toLocaleString('zh-CN') : '—')
+
+  const mdWrap = document.createElement('div')
+  mdWrap.className = 'rdItem'
+  const mdBtn = document.createElement('button')
+  mdBtn.type = 'button'
+  mdBtn.className = 'miniBtn'
+  mdBtn.textContent = subanReceiptShowMd ? '收起素版中间稿' : '查看素版中间稿'
+  mdBtn.onclick = async () => {
+    subanReceiptShowMd = !subanReceiptShowMd
+    if (subanReceiptShowMd && activeNoteSuban && activeNoteSuban.subanMarkdown == null && selectedBookId && selectedNoteId) {
+      await fetchNoteSuban(selectedBookId, selectedNoteId, 'markdown').catch(() => {})
+    }
+    renderReceiptDrawer()
+  }
+  mdWrap.append(mdBtn)
+  subanReceiptDrawer.append(mdWrap)
+
+  if (subanReceiptShowMd) {
+    const pre = document.createElement('pre')
+    pre.className = 'rdMarkdownBox'
+    pre.textContent = res.subanMarkdown || '（无中间稿记录）'
+    subanReceiptDrawer.append(pre)
+  }
+}
+
+function applySubanStageAttrs() {
+  subanStage.dataset.readerPrefs = '1'
+  subanStage.dataset.noteMode = subanPrefs.noteMode
+  subanStage.dataset.noteFont = 'kaiti'
+  subanStage.dataset.palette = subanPrefs.palette
+  subanStage.dataset.size = String(subanPrefs.size)
+  subanStage.dataset.indent = subanPrefs.indent
+  subanStage.dataset.paper = subanPrefs.grain
+  subanStage.lang = subanPrefs.script === 'hant' ? 'zh-Hant' : 'zh-Hans'
+}
+
+function renderSubanPaper() {
+  if (!activeNote || activeNote.kind === 'highlight' || noteView === 'raw') return
+  applySubanStageAttrs()
+  const hasSuban = !!(activeNoteSuban && activeNoteSuban.noteId === activeNote.id)
+  if (!hasSuban) {
+    subanPaper.hidden = true
+    untypesetCard.hidden = false
+    const agent = effectiveSubanAgent()
+    emptyTypesetBtn.textContent = `用 ${agent.label} 一键排印`
+    emptyTypesetBtn.disabled = busy || !!subanRun
+    emptyPickAgentBtn.disabled = busy || !!subanRun
+    return
+  }
+
+  untypesetCard.hidden = true
+  subanPaper.hidden = false
+  subanPaper.textContent = ''
+
+  const book = currentBook()
+  const res = activeNoteSuban
+  const head = document.createElement('header')
+  head.className = 'sb-page-head'
+
+  const eyebrow = document.createElement('div')
+  eyebrow.className = 'sb-eyebrow'
+  const bSpan = document.createElement('span')
+  bSpan.textContent = book?.name || '拾页笔记'
+  const sep = document.createElement('span')
+  sep.className = 'sep'
+  sep.textContent = '·'
+  const pSpan = document.createElement('span')
+  pSpan.className = 'muted'
+  pSpan.textContent = res.profileLabel || res.profile || '素版精排'
+  eyebrow.append(bSpan, sep, pSpan)
+
+  const h1 = document.createElement('h1')
+  h1.textContent = activeNote.title || '无标题'
+
+  const meta = document.createElement('p')
+  meta.className = 'sb-meta'
+  const m1 = document.createElement('span')
+  m1.textContent = `由 ${res.agentLabel || res.agentId} 排印`
+  const m2 = document.createElement('span')
+  m2.textContent = subanPrefs.script === 'hant' ? '繁体字形' : '简体字形'
+  meta.append(m1, m2)
+  head.append(eyebrow, h1, meta)
+
+  const contentWrap = document.createElement('div')
+  contentWrap.className = res.bodyClass || 'text modern'
+  contentWrap.lang = subanPrefs.script === 'hant' ? 'zh-Hant' : 'zh-Hans'
+  const rawHtml = (subanPrefs.script === 'hant' ? (res.htmlHant || res.htmlHans) : res.htmlHans) || ''
+  if (Sanitizer && typeof Sanitizer.sanitizeFragment === 'function') {
+    const clean = Sanitizer.sanitizeFragment(rawHtml, document, DOMParser)
+    for (const node of clean.querySelectorAll('[id]')) node.removeAttribute('id')
+    // Re-enable only safe local Suban annotation pins/toggles inside the local Suban paper.
+    for (const pin of clean.querySelectorAll('button.inote-pin, button.fnref-pin, button.fn-section-toggle')) {
+      pin.removeAttribute('disabled')
+    }
+    contentWrap.append(clean)
+  } else {
+    contentWrap.append(document.createTextNode(rawHtml))
+  }
+  bindSubanPaperInteractions(contentWrap)
+
+  const colophon = document.createElement('footer')
+  colophon.className = 'sb-colophon'
+  const cLeft = document.createElement('span')
+  cLeft.textContent = `素版渲染 · ${res.agentLabel || res.agentId}`
+  const cRight = document.createElement('span')
+  cRight.textContent = res.typesetAt
+    ? new Date(res.typesetAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    : ''
+  colophon.append(cLeft, cRight)
+
+  subanPaper.append(head, contentWrap, colophon)
+}
+
+function closeInotePopup() {
+  inotePopup.hidden = true
+  if (activeInotePin) {
+    activeInotePin.setAttribute('aria-expanded', 'false')
+    activeInotePin.closest('.inote, .fnref')?.classList.remove('ann-active')
+    activeInotePin = null
+  }
+}
+
+function openInotePopup(pin, title, bodyText) {
+  if (activeInotePin === pin && !inotePopup.hidden) {
+    closeInotePopup()
+    return
+  }
+  closeInotePopup()
+  activeInotePin = pin
+  pin.setAttribute('aria-expanded', 'true')
+  pin.closest('.inote, .fnref')?.classList.add('ann-active')
+  inotePopupTitle.textContent = title
+  inotePopupBody.textContent = bodyText
+  inotePopup.hidden = false
+  const rect = pin.getBoundingClientRect()
+  const popW = Math.min(320, window.innerWidth - 24)
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left - popW / 2 + rect.width / 2))
+  const top = rect.bottom + 8 + 140 > window.innerHeight
+    ? Math.max(12, rect.top - 120)
+    : rect.bottom + 8
+  inotePopup.style.left = left + 'px'
+  inotePopup.style.top = top + 'px'
+}
+
+function bindSubanPaperInteractions(rootEl) {
+  rootEl.addEventListener('click', e => {
+    const inoteBtn = e.target.closest('button.inote-pin')
+    if (inoteBtn) {
+      e.stopPropagation()
+      const raw = inoteBtn.closest('.inote')?.querySelector('.inote-raw')?.textContent || ''
+      const clean = raw.replace(/^（/, '').replace(/）$/, '').trim() || raw.trim()
+      openInotePopup(inoteBtn, '原书夹注', clean)
+      return
+    }
+    const fnToggle = e.target.closest('button.fn-section-toggle')
+    if (fnToggle) {
+      e.stopPropagation()
+      const sec = fnToggle.closest('.fn-section')
+      if (sec) {
+        const opened = sec.classList.toggle('is-open')
+        fnToggle.setAttribute('aria-expanded', opened ? 'true' : 'false')
+      }
+      return
+    }
+    const fnBtn = e.target.closest('button.fnref-pin')
+    if (fnBtn) {
+      e.stopPropagation()
+      const wrap = fnBtn.closest('.fnref')
+      const raw = wrap?.querySelector('.fnref-raw')?.textContent?.trim() || ''
+      const label = fnBtn.getAttribute('aria-label') || '注释'
+      const mark = fnBtn.dataset.mark || ''
+      const def = wrap?.closest('.fn-standalone-wrap')?.querySelector('.fn-def-block')
+        // 注释通常集中在文末；编号可能逐章重来，所以取这个圆点之后的第一条。
+        || (raw && [...rootEl.querySelectorAll('.fn-def-block, .fn-section-body p')].find(el =>
+          el.textContent.trim().startsWith(raw) && (fnBtn.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)))
+      const defText = def?.textContent?.trim() || ''
+      const defBody = defText.startsWith(raw) ? defText.slice(raw.length).trim() : defText
+      openInotePopup(fnBtn, mark ? `注释 ${mark}` : label, defBody || '没有找到这条注释的正文')
+    }
+  })
+}
+
+function openAgentPicker(anchorEl = typesetSplit) {
+  if (busy || subanRun) return
+  agentPickerOpen = true
+  typesetPickBtn.setAttribute('aria-expanded', 'true')
+  apSearch.value = ''
+  apClearSearch.hidden = true
+  autoRunOnPick.checked = subanCache().autoRunOnPick !== false
+  renderAgentPopover()
+  agentBackdrop.hidden = false
+  agentPopover.hidden = false
+
+  const rect = (anchorEl || typesetSplit).getBoundingClientRect()
+  const popW = Math.min(372, window.innerWidth - 24)
+  const popH = Math.min(520, window.innerHeight - 88)
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW))
+  const top = rect.bottom + 6 + popH > window.innerHeight
+    ? Math.max(12, rect.top - popH - 6)
+    : Math.max(12, rect.bottom + 6)
+  agentPopover.style.left = left + 'px'
+  agentPopover.style.top = top + 'px'
+  void loadSubanAgentsState()
+  apSearch.focus()
+}
+
+function closeAgentPicker() {
+  agentPickerOpen = false
+  typesetPickBtn.setAttribute('aria-expanded', 'false')
+  agentBackdrop.hidden = true
+  agentPopover.hidden = true
+}
+
+function makeAgentRow(agent, opts = {}) {
+  const row = document.createElement('button')
+  row.type = 'button'
+  row.className = 'apRow' + (opts.active ? ' active' : '') + (opts.featured ? ' featured' : '')
+  row.dataset.agentId = agent.id
+  row.disabled = !agent.ready
+
+  const main = document.createElement('div')
+  main.className = 'apRowMain'
+  const top = document.createElement('div')
+  top.className = 'apRowTop'
+  const name = document.createElement('span')
+  name.className = 'apRowName'
+  name.textContent = agent.label
+  const tag = document.createElement('span')
+  tag.className = 'apSourceTag'
+  tag.textContent = agent.sourceTag || ''
+  top.append(name)
+  if (agent.sourceTag) top.append(tag)
+  const sub = document.createElement('span')
+  sub.className = 'apRowSub'
+  sub.textContent = agent.ready ? (agent.subtitle || '') : (agent.unavailableReason || agent.subtitle || '当前不可用')
+  main.append(top, sub)
+
+  const right = document.createElement('div')
+  right.className = 'apRowRight'
+  if (opts.badge) {
+    const b = document.createElement('span')
+    b.className = 'apBadge'
+    b.textContent = opts.badge
+    right.append(b)
+  }
+  if (opts.meta) {
+    const m = document.createElement('span')
+    m.textContent = opts.meta
+    right.append(m)
+  }
+
+  row.append(makeAgentGlyph(agent), main, right)
+  row.onclick = () => { void pickSubanAgent(agent.id) }
+  return row
+}
+
+function renderAgentPopover() {
+  const q = apSearch.value.trim().toLowerCase()
+  apClearSearch.hidden = !q
+  apBody.textContent = ''
+  const catalog = subanCatalog()
+  const cache = subanCache()
+  const effId = subanAgentsState?.effectiveLastAgentId || cache.lastAgentId
+
+  if (!catalog.length) {
+    const empty = document.createElement('div')
+    empty.className = 'apEmpty'
+    empty.textContent = '暂无可用 Agent 目录。'
+    apBody.append(empty)
+    return
+  }
+
+  const addSection = (title, actionLabel, onAction) => {
+    const sec = document.createElement('div')
+    sec.className = 'apSec'
+    const head = document.createElement('div')
+    head.className = 'apSecHead'
+    const t = document.createElement('span')
+    t.textContent = title
+    head.append(t)
+    if (actionLabel && onAction) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'apSecAction'
+      btn.textContent = actionLabel
+      btn.onclick = onAction
+      head.append(btn)
+    }
+    sec.append(head)
+    apBody.append(sec)
+    return sec
+  }
+
+  if (q) {
+    const hits = catalog.filter(a =>
+      `${a.label} ${a.id} ${a.groupLabel} ${a.sourceTag} ${a.subtitle}`.toLowerCase().includes(q))
+    if (!hits.length) {
+      const empty = document.createElement('div')
+      empty.className = 'apEmpty'
+      empty.textContent = `未找到匹配「${apSearch.value.trim()}」的 Agent`
+      apBody.append(empty)
+      return
+    }
+    const sec = addSection(`搜索结果（${hits.length}）`)
+    for (const a of hits) {
+      sec.append(makeAgentRow(a, { active: a.id === effId, badge: a.id === effId ? '上次使用' : '' }))
+    }
+    return
+  }
+
+  const lastAgent = findSubanAgent(effId)
+  if (lastAgent) {
+    const sec = addSection('上次使用（全局默认）')
+    const meta = cache.lastCount > 0 && lastAgent.id === cache.lastAgentId ? `已用 ${cache.lastCount} 次` : ''
+    sec.append(makeAgentRow(lastAgent, { active: true, featured: true, badge: '默认', meta }))
+  }
+
+  const recentEntries = (cache.recentAgents || []).filter(r => r.agentId !== effId)
+  if (recentEntries.length) {
+    const sec = addSection('最近使用', '清空记录', async () => {
+      try {
+        subanAgentsState = await window.Longe.saveNoteSubanAgent({ clearRecent: true })
+        renderSubanCacheFoot()
+        renderAgentPopover()
+        showSubanToast('已清空最近使用列表（保留上次默认 Agent）')
+      } catch (err) {
+        showSubanToast(explain(err))
+      }
+    })
+    for (const r of recentEntries) {
+      const a = findSubanAgent(r.agentId)
+      if (!a) continue
+      sec.append(makeAgentRow(a, { meta: formatRelativeAgo(r.lastUsedAt) }))
+    }
+  }
+
+  const groups = new Map()
+  for (const a of catalog) {
+    const key = a.groupLabel || a.group || '其他'
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(a)
+  }
+  for (const [groupName, items] of groups.entries()) {
+    const sec = addSection(groupName)
+    for (const a of items) {
+      sec.append(makeAgentRow(a, {
+        active: a.id === effId,
+        badge: a.id === effId ? '默认' : ''
+      }))
+    }
+  }
+}
+
+async function pickSubanAgent(agentId) {
+  closeAgentPicker()
+  const agent = findSubanAgent(agentId)
+  if (!agent || !agent.ready) {
+    showSubanToast(agent?.unavailableReason || '该 Agent 当前不可用')
+    return
+  }
+  try {
+    subanAgentsState = await window.Longe.saveNoteSubanAgent({ selectAgentId: agentId })
+    renderSubanCacheFoot()
+    renderSubanChrome()
+  } catch (err) {
+    setStatus(explain(err), 'error')
+    showSubanToast(explain(err))
+    return
+  }
+  const autoRun = subanCache().autoRunOnPick !== false
+  const canRunNow = viewMode === 'books' && activeNote && activeNote.kind !== 'highlight' &&
+    (activeNote.title.trim() || activeNote.body.trim())
+  if (autoRun && canRunNow) {
+    await runNoteSubanTypeset(agentId)
+  } else {
+    showSubanToast(`已将全局默认排印 Agent 切换为「${agent.label}」`)
+  }
+}
+
+async function runNoteSubanTypeset(agentIdOverride = null) {
+  if (!selectedBookId || !activeNote || activeNote.kind === 'highlight' || busy || subanRun) return
+  if (!activeNote.title.trim() && !activeNote.body.trim()) {
+    setStatus('笔记内容为空，先写下正文再排印', 'error')
+    showSubanToast('笔记内容为空，先写下正文再排印')
+    return
+  }
+  if (hasDirty() || activeNote.isNew) {
+    await saveAll()
+    if (hasDirty() || !activeNote || activeNote.isNew) return
+  }
+
+  const chosen = agentIdOverride ? findSubanAgent(agentIdOverride) : effectiveSubanAgent()
+  const agentId = chosen?.id || agentIdOverride || 'longe'
+  const agentLabel = chosen?.label || agentId
+  const runBookId = selectedBookId
+  const runNoteId = activeNote.id
+  const token = ++subanRunSeq
+
+  const timer = setInterval(() => {
+    if (!subanRun || subanRun.token !== token) return
+    if (subanRun.step < 2) {
+      subanRun.step++
+      renderSubanChrome()
+    }
+  }, 1800)
+
+  subanRun = { token, bookId: runBookId, noteId: runNoteId, agentId, agentLabel, step: 0, timer }
+  setStatus(`正在由 ${agentLabel} 转为素版排版…`)
+  renderNotes()
+  renderSubanChrome()
+
+  // Immediately advance step 0 -> 1 on next frame so the user sees Agent invocation active.
+  setTimeout(() => {
+    if (subanRun && subanRun.token === token && subanRun.step === 0) {
+      subanRun.step = 1
+      renderSubanChrome()
+    }
+  }, 120)
+
+  try {
+    const res = await window.Longe.typesetNoteSuban({ bookId: runBookId, noteId: runNoteId, agentId })
+    clearInterval(timer)
+    if (!subanRun || subanRun.token !== token) {
+      // User cancelled waiting; still update global cache & note badges silently.
+      if (res?.agentsState) subanAgentsState = res.agentsState
+      if (selectedBookId === runBookId) await fetchBookNotes(runBookId).catch(() => {})
+      renderSubanCacheFoot()
+      renderNotes()
+      return
+    }
+    subanRun = null
+    if (res?.agentsState) subanAgentsState = res.agentsState
+    const r = res.result
+    const loadedSuban = {
+      bookId: runBookId,
+      noteId: runNoteId,
+      noteDigest: r.noteDigest,
+      stale: !!res.stale,
+      agentId: r.agentId,
+      agentLabel: r.agentLabel,
+      profile: r.profile,
+      profileLabel: r.profileLabel,
+      bodyClass: r.bodyClass || 'text modern',
+      sourceChars: r.sourceChars,
+      renderedChars: r.renderedChars,
+      exactTextPreserved: !!r.exactTextPreserved,
+      features: Array.isArray(r.features) ? r.features : [],
+      typesetAt: r.typesetAt,
+      htmlHans: r.htmlHans,
+      htmlHant: r.htmlHant,
+      subanMarkdown: r.subanMarkdown
+    }
+    if (selectedBookId === runBookId) await fetchBookNotes(runBookId).catch(() => {})
+    if (selectedBookId === runBookId && selectedNoteId === runNoteId && activeNote) {
+      activeNoteSuban = loadedSuban
+      activeNote.subanState = res.stale ? 'stale' : 'ready'
+      activeNote.subanAgentLabel = r.agentLabel
+      activeNote.subanProfileLabel = r.profileLabel
+      if (noteView === 'raw') noteView = 'suban'
+      setStatus(`已完成素版排印（${r.agentLabel}）`, 'ok')
+      showSubanToast(`已由 ${r.agentLabel} 排印为「${r.profileLabel}」`)
+    } else {
+      showSubanToast('刚才那篇笔记已完成素版排印，切回去即可查看')
+    }
+    render()
+  } catch (err) {
+    clearInterval(timer)
+    const activeRun = subanRun && subanRun.token === token
+    if (activeRun) subanRun = null
+    const msg = explain(err)
+    setStatus(msg, 'error')
+    showSubanToast(msg)
+    renderNotes()
+    renderSubanChrome()
+  }
+}
+
+viewRawBtn.onclick = () => {
+  noteView = 'raw'
+  closeInotePopup()
+  renderEditor()
+}
+viewSubanBtn.onclick = async () => {
+  noteView = 'suban'
+  closeInotePopup()
+  if (activeNote && !activeNoteSuban && activeNote.subanState && activeNote.subanState !== 'none') {
+    await fetchNoteSuban(selectedBookId, activeNote.id, subanPrefs.script).catch(() => {})
+  }
+  renderEditor()
+}
+viewSplitBtn.onclick = async () => {
+  noteView = 'split'
+  closeInotePopup()
+  if (activeNote && !activeNoteSuban && activeNote.subanState && activeNote.subanState !== 'none') {
+    await fetchNoteSuban(selectedBookId, activeNote.id, subanPrefs.script).catch(() => {})
+  }
+  renderEditor()
+}
+typesetMainBtn.onclick = () => { void runNoteSubanTypeset(null) }
+rawQuickTypesetBtn.onclick = () => { void runNoteSubanTypeset(null) }
+emptyTypesetBtn.onclick = () => { void runNoteSubanTypeset(null) }
+typesetPickBtn.onclick = () => {
+  if (agentPickerOpen) closeAgentPicker()
+  else openAgentPicker(typesetSplit)
+}
+openPickerFromFoot.onclick = () => openAgentPicker(subanCacheFoot)
+emptyPickAgentBtn.onclick = () => openAgentPicker(emptyPickAgentBtn)
+emptyBackRawBtn.onclick = () => { noteView = 'raw'; renderEditor() }
+agentBackdrop.onclick = closeAgentPicker
+apSearch.oninput = renderAgentPopover
+apClearSearch.onclick = () => { apSearch.value = ''; renderAgentPopover(); apSearch.focus() }
+autoRunOnPick.onchange = async () => {
+  try {
+    subanAgentsState = await window.Longe.saveNoteSubanAgent({ autoRunOnPick: autoRunOnPick.checked })
+    renderSubanCacheFoot()
+  } catch (err) {
+    showSubanToast(explain(err))
+  }
+}
+cancelSubanRunBtn.onclick = () => {
+  if (!subanRun) return
+  clearInterval(subanRun.timer)
+  subanRun = null
+  setStatus('已不再等待。Agent 仍在后台排，排完会自动保存')
+  renderNotes()
+  renderSubanChrome()
+}
+
+async function setSubanScript(nextScript) {
+  if (subanPrefs.script === nextScript) return
+  subanPrefs.script = nextScript
+  closeInotePopup()
+  if (activeNoteSuban && selectedBookId && selectedNoteId) {
+    const missing = nextScript === 'hant' ? activeNoteSuban.htmlHant == null : activeNoteSuban.htmlHans == null
+    if (missing) {
+      await fetchNoteSuban(selectedBookId, selectedNoteId, nextScript).catch(() => {})
+    }
+  }
+  renderSubanChrome()
+  renderSubanPaper()
+}
+scriptHansBtn.onclick = () => { void setSubanScript('hans') }
+scriptHantBtn.onclick = () => { void setSubanScript('hant') }
+notePopupBtn.onclick = () => { subanPrefs.noteMode = 'popup'; closeInotePopup(); renderSubanChrome(); applySubanStageAttrs() }
+noteInlineBtn.onclick = () => { subanPrefs.noteMode = 'inline'; closeInotePopup(); renderSubanChrome(); applySubanStageAttrs() }
+palFiveBtn.onclick = () => { subanPrefs.palette = 'five'; renderSubanChrome(); applySubanStageAttrs() }
+palMonoBtn.onclick = () => { subanPrefs.palette = 'mono'; renderSubanChrome(); applySubanStageAttrs() }
+sizeDownBtn.onclick = () => { if (subanPrefs.size > 1) { subanPrefs.size--; renderSubanChrome(); applySubanStageAttrs() } }
+sizeUpBtn.onclick = () => { if (subanPrefs.size < 5) { subanPrefs.size++; renderSubanChrome(); applySubanStageAttrs() } }
+indentBtn.onclick = () => { subanPrefs.indent = subanPrefs.indent === 'indent' ? 'off' : 'indent'; renderSubanChrome(); applySubanStageAttrs() }
+grainBtn.onclick = () => { subanPrefs.grain = subanPrefs.grain === 'grain' ? 'off' : 'grain'; renderSubanChrome(); applySubanStageAttrs() }
+receiptToggleBtn.onclick = () => { subanReceiptOpen = !subanReceiptOpen; renderSubanChrome() }
+inotePopupClose.onclick = closeInotePopup
+document.addEventListener('click', e => {
+  if (!inotePopup.hidden && !inotePopup.contains(e.target) && !e.target.closest('button.inote-pin, button.fnref-pin')) {
+    closeInotePopup()
   }
 })
 
