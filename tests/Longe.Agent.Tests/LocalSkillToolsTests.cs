@@ -219,11 +219,22 @@ public sealed class LocalSkillToolsTests
         Assert.Equal("SKILL_REVIEW_INCOMPLETE",Assert.Single(t.Notes("failed")).GetProperty("code").GetString());
     }
 
+    private static async Task<TestSession> OpenDesktop(Library library,Model model,bool incognito=false)
+    {
+        var t=new TestSession([new PracticeModel(),model],library:library);
+        await t.Desk.DisposeAsync();
+        t.Desk=new AgentDesk(t.App with {RunningApps=()=>[]},[new PracticeModel(),model]);
+        t.Id=Wire.Id();
+        t.Call("create",new {session=t.Id,incognito});
+        t.Route(model.Profile.Id,[]);
+        return t;
+    }
+
     [Fact]
     public async Task A32_ReviewDoesNotInspectTheBoundProjectOrOfferItsTools()
     {
         var model=new Model(Use(LocalSkillTools.Review,new {}),Report());
-        await using var t=Open(new Library(),model);
+        await using var t=await OpenDesktop(new Library(),model);
         var project=Directory.CreateDirectory(Path.Combine(t.Root,"project")).FullName;
         File.WriteAllText(Path.Combine(project,"AGENTS.md"),"PROJECT_ONLY_TEST_MARKER");
         t.Call("project",new { session=t.Id,expected=t.Seq,root=project },true);
@@ -243,6 +254,8 @@ public sealed class LocalSkillToolsTests
         await t.Wait();
         Assert.Contains("PROJECT_ONLY_TEST_MARKER",model.Turns[^1].Messages[0].Content);
         Assert.DoesNotContain(LocalSkillTools.Publish,model.Turns[^1].Tools);
+        Assert.Contains(GeneratedUiTools.Guide,model.Turns[^1].Tools);
+        Assert.Contains(GeneratedUiTools.Draw,model.Turns[^1].Tools);
     }
 
     [Fact]
