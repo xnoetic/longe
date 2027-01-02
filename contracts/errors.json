@@ -140,5 +140,5 @@
   "GITHUB_CONFIRMATION_INVALID": "GitHub 写确认已作废、正文或账户已变化、分支已更新或已被使用，未发出。",
   "GITHUB_WRITE_OUTCOME_UNKNOWN": "发出 GitHub 写操作后未得到明确答复，结果不明；已阻止自动重发，请先只读核对远端状态。",
   "GITHUB_CACHE_ERASING": "该账户分区缓存正在擦除中，已拒绝读取。",
-  "GITHUB_APP_UNCONFIGURED": "官方 Longe GitHub App 的 clientId 尚未配置，当前仅支持开发者模式回环验收。"
+  "GITHUB_APP_UNCONFIGURED": "官方 Longe GitHub App 的 clientId 尚未配置，当前仅支持调试版回环验收。"
 }
