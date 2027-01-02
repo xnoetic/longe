@@ -40,6 +40,7 @@ const causes={NO_TURN:'当前会话还没有已结束的轮次。',WORKSPACE:'�
   OVERFLOW_COMPACT_RETRY:'上下文超限，已本地压缩后重发一次。',
   STEP_LIMIT:'连续执行已达步数上限，请核对进展后再发新请求。',CANCELLATION_UNPROVEN:'停止请求已发出，缺少终止证据，状态待核对。',
   UNSUPPORTED:'当前模型暂不支持这项操作。',
+  LEAD_EXECUTOR_UNSUPPORTED:'协调模式只能使用 Longe 对话模型，不能直接使用本机 Agent 或其他执行者。请切换模型后再发送。',
   AGENT_AWAY:'这位 Agent 现在不在案头上。请先把它装上或启用，或者换一位。',AGENT_MISSING:'这台电脑上还没有找到它的程序。装好后再发，或者换一位 Agent。',
   AGENT_LOGIN:'它在这台电脑上还没有登录。请在终端里打开它登录一次，再回来发送。',AGENT_VERSION:'这台电脑上的版本不认识 Longe 用来保证它只看不写的参数，所以没有启动它。请先更新它，或者换一位 Agent。',
   AGENT_FAILED:'它这次没有做完，也没有留下答复。可以再发一次，或者换一位 Agent。',

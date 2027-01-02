@@ -334,7 +334,8 @@ internal sealed record LeadChildRef(
     string? ArtifactDigest = null,
     Dictionary<string, string>? ConsumedUpstreamDigests = null,
     int Revision = 0,
-    string[]? TaskIds = null);
+    string[]? TaskIds = null,
+    bool BudgetReleased = false);
 
 internal sealed record LeadFollowUpResult(
     bool Accepted,
@@ -455,7 +456,6 @@ internal sealed class LeadCoordinatorService(
     private readonly Dictionary<string, LeadChildRef> children = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Process> attachedProcesses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Action> attachedCancelHooks = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string ScopeKey, long Epoch)[]> childLeases = new(StringComparer.Ordinal);
     private LeadPreGrant? preGrant;
     private bool stopped;
     // CR-31. Budget already promised to children under the current grant.
@@ -698,6 +698,8 @@ internal sealed class LeadCoordinatorService(
                 TerminalReason = terminalReason ?? existing.TerminalReason
             };
             children[childSessionId] = updated;
+            // CR-32. Only running work holds a path. A stopped or failed child must not block the next one.
+            if (!LeadLegionDecisions.IsInFlight(status)) ReleaseChildLeasesLocked(childSessionId);
             return updated;
         }
     }
@@ -733,6 +735,7 @@ internal sealed class LeadCoordinatorService(
                     TerminalReason = "MISSING_VERIFICATION_EVIDENCE"
                 };
                 children[childSessionId] = unverified;
+                ReleaseChildLeasesLocked(childSessionId);
                 return new(false, "MISSING_VERIFICATION_EVIDENCE", unverified);
             }
 
@@ -799,6 +802,15 @@ internal sealed class LeadCoordinatorService(
                     return new(false, "UPSTREAM_NOT_DONE", existing);
                 consumed = deps.ToDictionary(d => d, d => children[d].ArtifactDigest!, StringComparer.Ordinal);
             }
+            if (existing.BudgetReleased)
+            {
+                if (preGrant == null || !preGrant.ConfirmedByOwner)
+                    return new(false, "PREGRANT_REQUIRED", existing);
+                if (existing.Brief.BudgetCapRequests > preGrant.MaxBudgetRequests - promisedRequests ||
+                    existing.Brief.BudgetCapTokens > preGrant.MaxBudgetTokens - promisedTokens)
+                    return new(false, "BRIEF_EXCEEDS_BUDGET_CEILING", existing);
+            }
+
             if (existing.Brief.IsWrite)
             {
                 var writers = children.Values.Where(c => c.ChildSessionId != childSessionId && c.Brief.IsWrite &&
@@ -815,6 +827,12 @@ internal sealed class LeadCoordinatorService(
                     return new(false, "LEASE_CONFLICT", existing);
             }
 
+            if (existing.BudgetReleased)
+            {
+                promisedRequests += existing.Brief.BudgetCapRequests;
+                promisedTokens += existing.Brief.BudgetCapTokens;
+            }
+
             var trimmed = instruction.Trim();
             var updated = existing with
             {
@@ -826,7 +844,8 @@ internal sealed class LeadCoordinatorService(
                 EvidenceVerified = invalidateOutput ? false : existing.EvidenceVerified,
                 EvidenceMissing = false,
                 ArtifactDigest = invalidateOutput ? null : existing.ArtifactDigest,
-                ConsumedUpstreamDigests = consumed
+                ConsumedUpstreamDigests = consumed,
+                BudgetReleased = false
             };
             children[childSessionId] = updated;
 
@@ -885,7 +904,6 @@ internal sealed class LeadCoordinatorService(
             }
             claimed.Add((key, lease.Epoch));
         }
-        childLeases[childSessionId] = [.. claimed];
         return true;
     }
 
@@ -906,16 +924,19 @@ internal sealed class LeadCoordinatorService(
         {
             var cur = children[childSessionId];
             if (cur.Status == LeadChildState.CascadeCancelled) return cur;
-            if (cur.Revision == 0)
+            var released = cur.BudgetReleased;
+            if (!released && cur.Revision == 0)
             {
-                promisedRequests -= cur.Brief.BudgetCapRequests;
-                promisedTokens -= cur.Brief.BudgetCapTokens;
+                promisedRequests = Math.Max(0, promisedRequests - cur.Brief.BudgetCapRequests);
+                promisedTokens = Math.Max(0, promisedTokens - cur.Brief.BudgetCapTokens);
+                released = true;
             }
             ReleaseChildLeasesLocked(childSessionId);
             return children[childSessionId] = cur with
             {
                 Status = LeadChildState.Error, EvidenceVerified = false, ArtifactDigest = null,
-                TerminalReason = "LAUNCH_FAILED:" + code, LastReplySummary = "子线程没有启动：" + code
+                TerminalReason = "LAUNCH_FAILED:" + code, LastReplySummary = "子线程没有启动：" + code,
+                BudgetReleased = released
             };
         }
     }
@@ -942,7 +963,8 @@ internal sealed class LeadCoordinatorService(
     {
         lock (sync)
         {
-            if (!children.ContainsKey(child.ChildSessionId))
+            if (!children.TryGetValue(child.ChildSessionId, out var prev) ||
+                (prev.BudgetReleased && !child.BudgetReleased))
             {
                 promisedRequests += child.Brief.BudgetCapRequests;
                 promisedTokens += child.Brief.BudgetCapTokens;
@@ -974,10 +996,17 @@ internal sealed class LeadCoordinatorService(
 
     private void ReleaseChildLeasesLocked(string childSessionId)
     {
-        if (ownership == null || !childLeases.Remove(childSessionId, out var held)) return;
-        foreach (var (scopeKey, epoch) in held)
+        if (ownership == null || !children.TryGetValue(childSessionId, out var child)) return;
+        // Read from disk, so a lease taken before a restart is given back as well.
+        foreach (var rel in child.LeasePaths ?? [])
         {
-            try { ownership.Release(scopeKey, childSessionId, epoch); }
+            try
+            {
+                var key = LeadPathOverlap.ScopeKey(workItemId, rel);
+                var lease = ownership.InspectLease(key);
+                if (lease.State == LeaseState.Held && lease.Holder == childSessionId)
+                    ownership.Release(key, childSessionId, lease.Epoch);
+            }
             catch { }
         }
     }

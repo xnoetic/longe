@@ -21,7 +21,7 @@ internal sealed record LegionRoleRoster(
         !string.Equals(EngExecutor, RevExecutor, StringComparison.OrdinalIgnoreCase);
 
     internal const string RevRoleBoundaryNote =
-        "rev 承担零历史知情代码/diff 评审（剥离工兵对话历史与自我辩解），不等同于 #68「不见 diff、只从用户入口实测」的独立盲测体验者。";
+        "审查官（rev）只读候选代码、差异与验收标准，剥离工兵对话历史与自我解释；不等同于不见代码、只从用户入口实测的独立盲测体验。";
 }
 
 internal sealed record LegionStandingOrders(
@@ -120,7 +120,7 @@ internal sealed record LegionRunRecord(
 internal sealed record LegionSettlementReport(
     string RunId,
     string SquadId,
-    LegionFormation Formation,
+    LegionFormation? Formation,
     string HostVerifyLabel,
     GateVerifyVerdict? VerifyVerdict,
     long TotalRequests,
@@ -132,7 +132,10 @@ internal sealed record LegionSettlementReport(
     decimal? TokensPerAdoptedPass,
     bool ContainsGamifiedRank = false,
     bool ContainsModelSelfScore = false,
-    long ReviewFalseRejectionCount = 0);
+    long ReviewFalseRejectionCount = 0,
+    string[]? TouchedProtectedPaths = null,
+    string? CandidateCommitSha = null,
+    string? TargetWorkspace = null);
 
 // Journal payload attached to existing Journal entries (CR-39: single authoritative Journal).
 internal sealed record LegionJournalEvent(
@@ -436,7 +439,8 @@ internal sealed class LegionGitGuard : IDisposable
 internal sealed class LegionSquadService(TimeProvider clock)
 {
     private readonly object sync = new();
-    private readonly Dictionary<string, LegionSquadConfig> squads = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Root, string SquadId), LegionSquadConfig> squads = new();
+    private readonly Dictionary<string, LegionSquadConfig> latestBySquadId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LegionRunRecord> runs = new(StringComparer.Ordinal);
 
     // CR-35 (#233): Preview only takes effect after explicit user confirmation.
@@ -476,13 +480,22 @@ internal sealed class LegionSquadService(TimeProvider clock)
             ConfirmedByOwner: true,
             clock.GetUtcNow());
 
-        lock (sync) squads[squadId] = config;
+        lock (sync)
+        {
+            squads[(preview.ProjectRoot, squadId)] = config;
+            latestBySquadId[squadId] = config;
+        }
         return config;
     }
 
-    internal LegionSquadConfig? GetSquad(string squadId)
+    internal LegionSquadConfig? GetSquad(string squadId, string? projectRoot = null)
     {
-        lock (sync) return squads.GetValueOrDefault(squadId);
+        lock (sync)
+        {
+            if (!string.IsNullOrWhiteSpace(projectRoot))
+                return squads.GetValueOrDefault((WorktreeAutoCleanup.Normalize(projectRoot), squadId));
+            return latestBySquadId.GetValueOrDefault(squadId);
+        }
     }
 
     // CR-35 (#233, #68): Zero-history informed code/diff review brief — structurally excludes executor
@@ -520,7 +533,7 @@ internal sealed class LegionSquadService(TimeProvider clock)
         CrossRoleBudgetLedger budgetLedger)
     {
         LegionSquadConfig? config;
-        lock (sync) config = squads.GetValueOrDefault(squadId);
+        lock (sync) config = latestBySquadId.GetValueOrDefault(squadId);
         if (config == null || !config.ConfirmedByOwner)
             return (false, "SQUAD_NOT_CONFIRMED", null);
 
@@ -859,13 +872,16 @@ internal sealed class LegionSquadService(TimeProvider clock)
     internal static LegionSettlementReport BuildSettlementReport(
         string runId,
         string squadId,
-        LegionFormation formation,
+        LegionFormation? formation,
         IEnumerable<Entry> journalEntries)
     {
         long totalReq = 0, totalTok = 0, retryReq = 0, retryTok = 0, reviewTok = 0, falseRejections = 0;
         GateVerifyVerdict? verdict = null;
         var label = "未执行宿主客观验收";
         var adoption = "pending";
+        string[]? touchedProtected = null;
+        string? candidateSha = null;
+        string? targetWorkspace = null;
 
         foreach (var entry in journalEntries)
         {
@@ -882,6 +898,9 @@ internal sealed class LegionSquadService(TimeProvider clock)
             {
                 verdict = parsed;
                 label = ev.VerifyLabel ?? label;
+                touchedProtected = ev.TouchedProtectedPaths;
+                candidateSha = ev.CandidateCommitSha;
+                if (!string.IsNullOrEmpty(ev.Workspace)) targetWorkspace = ev.Workspace;
             }
             if (!string.IsNullOrEmpty(ev.AdoptionState))
                 adoption = ev.AdoptionState;
@@ -905,7 +924,10 @@ internal sealed class LegionSquadService(TimeProvider clock)
             costPerAdopted,
             ContainsGamifiedRank: false,
             ContainsModelSelfScore: false,
-            ReviewFalseRejectionCount: falseRejections);
+            ReviewFalseRejectionCount: falseRejections,
+            TouchedProtectedPaths: touchedProtected,
+            CandidateCommitSha: candidateSha,
+            TargetWorkspace: targetWorkspace);
     }
 }
 

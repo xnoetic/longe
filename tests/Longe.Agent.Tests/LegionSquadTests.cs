@@ -475,5 +475,52 @@ public sealed class LegionSquadTests : IDisposable
         var report = LegionSquadService.BuildSettlementReport("run-pincer", "sq-51", LegionFormation.Pincer, entries);
         Assert.Equal(2, report.ReviewFalseRejectionCount);
         Assert.Equal(GateVerifyVerdict.ObjectivePass, report.VerifyVerdict);
+        Assert.Equal(sha1, report.CandidateCommitSha);
+    }
+
+    [Fact]
+    public void CA44_SquadsWithSameIdAcrossDifferentProjectsDoNotOverwriteEachOther()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 2, 15, 0, 0, TimeSpan.Zero));
+        var projA = Path.Combine(root, "proj-a");
+        var projB = Path.Combine(root, "proj-b");
+        Directory.CreateDirectory(Path.Combine(projA, "build"));
+        Directory.CreateDirectory(Path.Combine(projB, "build"));
+        File.WriteAllText(Path.Combine(projA, "build", "verify.sh"), "#!/bin/sh\nexit 0\n");
+        File.WriteAllText(Path.Combine(projB, "build", "verify.sh"), "#!/bin/sh\nexit 0\n");
+
+        var svc = new LegionSquadService(clock);
+        var scanA = LegionScanner.ScanProject(projA, ["longe", "agent:codex"]);
+        var scanB = LegionScanner.ScanProject(projB, ["longe", "agent:claude"]);
+        svc.ConfirmSquad("default", scanA, ownerConfirmed: true);
+        svc.ConfirmSquad("default", scanB, ownerConfirmed: true);
+
+        Assert.Equal("agent:codex", svc.GetSquad("default", projA)!.Roster.RevExecutor);
+        Assert.Equal("agent:claude", svc.GetSquad("default", projB)!.Roster.RevExecutor);
+    }
+
+    [Fact]
+    public void CA49_DirectVerifyReportLeavesFormationNullAndSurfacesTamperedPaths()
+    {
+        var now = new DateTimeOffset(2027, 1, 2, 15, 10, 0, TimeSpan.Zero);
+        var entries = new[]
+        {
+            new Entry(1, now, new Note("legionVerify", "门禁被修改，需人工单审", LegionEvent: new LegionJournalEvent(
+                "verify", SquadId: "default", RunId: "run-9", Workspace: "wt-abc",
+                VerifyVerdict: nameof(GateVerifyVerdict.GateModifiedManualReview),
+                VerifyLabel: "门禁被修改，需人工单审",
+                TouchedProtectedPaths: ["build/verify.sh", "tests/foo.cs"],
+                CandidateCommitSha: "0123456789abcdef0123456789abcdef01234567")))
+        };
+
+        var report = LegionSquadService.BuildSettlementReport("run-9", "default", null, entries);
+        Assert.Null(report.Formation);
+        Assert.Equal(GateVerifyVerdict.GateModifiedManualReview, report.VerifyVerdict);
+        Assert.NotNull(report.TouchedProtectedPaths);
+        Assert.Equal(["build/verify.sh", "tests/foo.cs"], report.TouchedProtectedPaths!);
+        Assert.Equal("0123456789abcdef0123456789abcdef01234567", report.CandidateCommitSha);
+        Assert.Equal("wt-abc", report.TargetWorkspace);
+        Assert.DoesNotContain("#68", LegionRoleRoster.RevRoleBoundaryNote);
+        Assert.DoesNotContain("M9", LegionRoleRoster.RevRoleBoundaryNote);
     }
 }

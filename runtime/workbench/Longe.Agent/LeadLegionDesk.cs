@@ -48,22 +48,30 @@ internal sealed record LegionAdoptInput(
     string AdoptionState);
 
 internal sealed record LeadStateView(string Session, string[] Tools, LeadPreGrant? PreGrant, bool Stopped,
-    LeadGroupedSummary Grouped, LeadChildRef[] Children, LeadProgressActivity? Progress);
+    LeadGroupedSummary Grouped, LeadChildRef[] Children, LeadProgressActivity? Progress, string[]? AvailableDestinations = null);
 internal sealed record LeadConfigureReply(string Id, LeadPreGrant PreGrant, string[] Tools);
 internal sealed record LeadDispatchReply(bool Accepted, string Code, LeadChildRef Child, LeadGroupedSummary Grouped);
 internal sealed record LeadStopReply(LeadCascadeReceipt Receipt, LeadGroupedSummary Grouped, LeadProgressActivity? Progress);
 internal sealed record LegionStateView(string Session, string RoleBoundaryNote, LegionJournalEvent? Config,
-    LegionSettlementReport[] Reports, bool Verifying);
+    LegionSettlementReport[] Reports, bool Verifying, bool ProjectBound = false, string[]? AvailableExecutors = null);
 internal sealed record LegionVerifyReply(string RunId, bool Verifying);
 internal sealed record LegionTarget(string Workspace, string Branch, string Path,
     [property: System.Text.Json.Serialization.JsonIgnore] string Parent = "");
-internal sealed record LegionScanReply(LegionScaffoldPreview Preview, string RoleBoundaryNote, LegionTarget[] Targets);
+internal sealed record LegionScanReply(LegionScaffoldPreview Preview, string RoleBoundaryNote, LegionTarget[] Targets,
+    string[]? AvailableExecutors = null, LegionJournalEvent? CurrentConfig = null);
 internal sealed record LegionConfirmReply(LegionSquadConfig Config, string RoleBoundaryNote);
 
 public sealed partial class AgentDesk
 {
     private readonly Dictionary<string, LeadCoordinatorService> leadCoordinators = new(StringComparer.Ordinal);
-    private readonly LegionSquadService legionSquads = new(TimeProvider.System);
+
+    private string[] AvailableCollaborationDestinations()
+    {
+        var pool = new List<string> { "longe" };
+        pool.AddRange(adapters.Values.OfType<LocalAgent>().Where(a => a.Running)
+            .Select(a => LocalAgents.Prefix + a.Kind.Id).Order(StringComparer.Ordinal));
+        return [.. pool];
+    }
 
     private static bool IsLeadSession(Conversation s) =>
         !s.Tutorial && s.OwnEvents.Any(e => e.Item.LeadEvent is { Action: "configure" });
@@ -240,7 +248,9 @@ public sealed partial class AgentDesk
             (workspace, label) = (lead.Workspace, lead.Project);
         }
 
-        var s = child.Revision == 0 ? log.CreateChild(id, workspace, label, lead.Incognito) : log.Read(id);
+        // Check disk occupancy rather than Revision == 0 so a follow-up after an early pre-create
+        // launch failure creates the child cleanly instead of failing with NO_SESSION.
+        var s = log.Occupied(id) ? log.Read(id) : log.CreateChild(id, workspace, label, lead.Incognito);
         if (s.ReadOnly || s.Archived) throw new DeskError("READ_ONLY");
         if (s.Busy) throw new DeskError("BUSY");
         var (modeCode, modeLabel) = ProjectTools.AccessMeta(child.EffectiveMode);
@@ -436,7 +446,7 @@ public sealed partial class AgentDesk
     {
         if (!leadCoordinators.TryGetValue(sessionId, out var svc))
         {
-            svc = new LeadCoordinatorService(sessionId, "lead-" + sessionId, TimeProvider.System);
+            svc = new LeadCoordinatorService(sessionId, "lead-" + sessionId, time, leadOwnership);
             // Replay existing Lead configuration/briefs/statuses from Journal on reopen.
             try
             {
@@ -481,7 +491,7 @@ public sealed partial class AgentDesk
         SyncAllLeadChildrenLocked(svc);
         var summary = svc.BuildGroupedSummary();
         return new LeadStateView(s.Id, LeadToolCatalog.AllowedNames, svc.PreGrant, svc.IsStopped,
-            summary, svc.ListChildren(), LeadAgUiProgressProjection.Current(s, svc));
+            summary, svc.ListChildren(), LeadAgUiProgressProjection.Current(s, svc), AvailableCollaborationDestinations());
     }
 
     private object LeadConfigure(LeadConfigureInput input)
@@ -604,11 +614,12 @@ public sealed partial class AgentDesk
             .DistinctBy(e => (e.SquadId, e.RunId));
         var reports = runs.Select(first =>
         {
-            var form = Enum.TryParse<LegionFormation>(first.Formation, true, out var f) ? f : LegionFormation.Relay;
+            LegionFormation? form = Enum.TryParse<LegionFormation>(first.Formation, true, out var f) ? f : null;
             return LegionSquadService.BuildSettlementReport(first.RunId!, first.SquadId!, form, s.OwnEvents);
         }).ToArray();
+        var projectBound = s.Workspace.Length > 0 && TryGetPresentWorkspace(s.Workspace, false, out _);
         return new LegionStateView(s.Id, LegionRoleRoster.RevRoleBoundaryNote, latestConfig, reports,
-            activeHostVerifies.ContainsKey(s.Id));
+            activeHostVerifies.ContainsKey(s.Id), projectBound, AvailableCollaborationDestinations());
     }
 
     // CR-37. Resolve owner selections against the live registry, never a client path.
@@ -635,11 +646,11 @@ public sealed partial class AgentDesk
         var s = log.Read(Wire.RequireId(input.Session));
         if (s.Workspace.Length == 0 || !TryGetPresentWorkspace(s.Workspace, false, out var root))
             throw new DeskError("FOLDER");
-        var pool = new List<string> { "longe" };
-        pool.AddRange(adapters.Values.OfType<LocalAgent>().Where(a => a.Running).Select(a => LocalAgents.Prefix + a.Kind.Id));
+        var pool = AvailableCollaborationDestinations();
         var preview = LegionScanner.ScanProject(root, pool);
         return new LegionScanReply(preview, LegionRoleRoster.RevRoleBoundaryNote,
-            LegionTargets(managedWorktrees.Load(), s.Workspace, root).ToArray());
+            LegionTargets(managedWorktrees.Load(), s.Workspace, root).ToArray(),
+            pool, ProjectSquad(log, s));
     }
 
     private object LegionConfirm(LegionConfirmInput input)
