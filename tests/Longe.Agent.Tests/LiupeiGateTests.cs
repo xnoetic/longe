@@ -309,6 +309,32 @@ public sealed class LiupeiGateTests
         Assert.Equal(["login.js"],job.GetProperty("files").EnumerateArray().Select(x=>x.GetString()));
     }
 
+    [Fact]
+    public async Task R46_R47_TheUserEditsTheLineAndDeliversAnOpenWorkDirectly()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Use((LiupeiGateText.HoldJob,new {kind="answer",reason="先停一下"})),
+            Say("先改到这里。"));
+        await using var w=new Work(model);
+        w.T.Send("登录页的错误提示改成中文。");
+        await w.T.Wait(seconds:30);
+        // R-46 item 3. The user's line replaces the yardstick; a check that hides a failure is refused.
+        Assert.Equal("BAD_INPUT",Assert.Throws<DeskError>(()=>w.T.Call("liupeiJob",new {session=w.T.Id,action="yardstick",text="npm test || true"})).Code);
+        var edited=w.T.Call("liupeiJob",new {session=w.T.Id,action="yardstick",text="grep -q 密码 login.js\n你看：登录页的样式"}).GetProperty("job");
+        Assert.Equal(["grep -q 密码 login.js"],edited.GetProperty("checks").EnumerateArray().Select(c=>c.GetProperty("command").GetString()));
+        Assert.Equal(["登录页的样式"],edited.GetProperty("manual").EnumerateArray().Select(c=>c.GetString()));
+        Assert.True(edited.GetProperty("userSet").GetBoolean());
+        // R-47 item 9. Delivered as it stands; the work settles and says nobody reviewed it.
+        var done=w.T.Call("liupeiJob",new {session=w.T.Id,action="deliver"}).GetProperty("job");
+        Assert.Equal("照你说的直接交",done.GetProperty("title").GetString());
+        Assert.Equal("settled",done.GetProperty("state").GetString());
+        Assert.Contains("没有挑过",done.GetProperty("card")[1].GetString());
+        Assert.Equal("NOT_FOUND",Assert.Throws<DeskError>(()=>w.T.Call("liupeiJob",new {session=w.T.Id,action="deliver"})).Code);
+    }
+
     [Theory]
     [InlineData("gh pr merge 12","合并")]
     [InlineData("git push origin HEAD:main","推主干")]

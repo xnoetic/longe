@@ -1004,6 +1004,18 @@ function renderTurnChecks(byId){
     if(!wanted.has(old.dataset.task))old.remove()
   }
   for(const check of checks){
+    // R-49 (#418). A 六辔 Agent turn with a delivery card shows the same checklist inside the card, not beside it.
+    const delivery=host.querySelector(':scope > .liupeiCard[data-task="'+CSS.escape(check.task)+'"] .gateCard')
+    if(delivery){
+      const sig=JSON.stringify(check)+'|'+(state?.readOnly?1:0)
+      const inner=delivery.querySelector(':scope > .turnCheck')
+      if(inner?.dataset.sig===sig)continue
+      host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')?.remove()
+      const card=buildTurnCheckCard(check,byId.get(check.task))
+      card.dataset.sig=sig
+      if(inner)inner.replaceWith(card);else delivery.append(card)
+      continue
+    }
     const anchor=turnCheckAnchor(check)
     if(!anchor)continue
     const existing=host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')

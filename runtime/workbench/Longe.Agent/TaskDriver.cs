@@ -578,6 +578,12 @@ public sealed partial class AgentDesk
             int left=steps;
             for (var round=1;round<=rounds && left-->0;round++)
             {
+                // R-47 item 9 (#418). After "直接交" the executor finishes the step it was on, and the work is delivered.
+                if (job.Gate!=null && job.GateDirect && round>1)
+                {
+                    if (await GateAsync(job,new("你点了直接交，停在这一步。",[],new(0,0)),true).ConfigureAwait(false)) continue;
+                    return;
+                }
                 var (turn,reply,callErrors,leakedToolCall)=await GenerateAsync(job,round).ConfigureAwait(false);
                 string? ui=null;
                 if (job.Correction!=null || GeneratedUiTools.Handles(turn,reply))
