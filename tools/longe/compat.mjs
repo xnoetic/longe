@@ -17,7 +17,6 @@ const CORE_JSON_FILES = [
   'shell-preferences-v1.json',
   'rail-v1.json',
   'rail-groups-v1.json',
-  'developer-mode.json',
 ]
 
 function formatTimestamp(date = new Date()) {

@@ -85,7 +85,7 @@ def loopbackTlsDest : NetworkDest :=
 
 def baseReq : RequestCheck :=
   { appState := .active, appGen := 3, callerGen := 3, isWorker := false, isTrial := false,
-    devMode := true, signer := .localKey, allowedLoopback := ["http://127.0.0.1:17399"],
+    signer := .localKey, allowedLoopback := ["http://127.0.0.1:17399"],
     manifest := [dengxiaDest, loopbackDest, guardedPublishDest], recentCount := 0,
     destId := "dengxia", rawPath := "/open/v1/books", method := "GET", bodyBytes := 0 }
 
@@ -105,7 +105,8 @@ def admitCases : List (String × RequestCheck) :=
     ("stale-gen-cancelled", { baseReq with callerGen := 2 }),
     ("empty-manifest", { baseReq with manifest := [] }),
     ("undeclared-dest", { baseReq with destId := "other" }),
-    ("loopback-dev-off", { baseReq with destId := "mock", devMode := false }),
+    ("loopback-other-port", { baseReq with destId := "mock", allowedLoopback := ["http://127.0.0.1:17398"] }),
+    ("loopback-unknown", { baseReq with destId := "mock", signer := .unknown }),
     ("loopback-bundled", { baseReq with destId := "mock", signer := .bundled }),
     ("loopback-unlisted", { baseReq with destId := "mock", allowedLoopback := [] }),
     ("path-outside-prefix", { baseReq with rawPath := "/admin/secret" }),
@@ -144,7 +145,7 @@ def admitVectors : List String :=
       [("appState", strJson (appStateName r.appState)),
        ("appGen", natJson r.appGen), ("callerGen", natJson r.callerGen),
        ("isWorker", boolJson r.isWorker), ("isTrial", boolJson r.isTrial),
-       ("devMode", boolJson r.devMode), ("signer", strJson (match r.signer with | .bundled => "bundled" | .localKey => "local" | .unknown => "unknown")),
+       ("signer", strJson (match r.signer with | .bundled => "bundled" | .localKey => "local" | .unknown => "unknown")),
        ("allowedLoopback", listJson strJson r.allowedLoopback),
        ("manifest", listJson destJson r.manifest),
        ("recentCount", natJson r.recentCount),

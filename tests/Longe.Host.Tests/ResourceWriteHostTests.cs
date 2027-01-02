@@ -10,7 +10,7 @@ namespace Longe.Host.Tests;
 
 /// <summary>M15 #338, Shiye R-3 / R-14 / R-15, Host R-29.
 /// End-to-end Host + real bundled Longe.Shiye.Worker process tests for longe.resource.write@1:
-/// 1) Closed developer mode admission &amp; default wiring for longe.resource.write@1; iframe direct call blocked.
+/// 1) Admission &amp; default wiring for longe.resource.write@1; iframe direct call blocked.
 /// 2) Real Shiye worker propose (zero disk write), apply (atomic temp+fsync+rename, digest update), create,
 ///    delete forbidden, exact 64 KiB allowed &amp; 64 KiB + 1 rejected, receipt replay blocked even after worker kill/restart.
 /// 3) Real mid-apply OS worker kill + automatic worker restart + honest Host reconciliation (both old text &amp; new text).
@@ -24,7 +24,6 @@ public sealed class ResourceWriteHostTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-rw-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(false, []));
     }
 
     public void Dispose()
@@ -155,11 +154,10 @@ public sealed class ResourceWriteHostTests : IDisposable
         await using var center = new ApplicationCenter(home, runtime, services) { WorkerLimits = Quick, RestLimit = TimeSpan.FromSeconds(3) };
         services.ResourceBridge = (userKey, userGen) => new HostResourceBridge(center, userKey, userGen);
         await center.StartAsync();
-        Assert.False(center.DeveloperState().Enabled);
 
         var (wbKey, shiyeKey) = await InstallBundledWorkbenchAndShiyeAsync(center, services);
 
-        // 1. Default wiring for BOTH longe.resource.read@1 and longe.resource.write@1 is active with developer mode OFF!
+        // 1. Default wiring for BOTH longe.resource.read@1 and longe.resource.write@1 is active.
         var wiring = center.WiringState();
         var writeRow = Assert.Single(wiring.Rows, r =>
             r.Interface == Longe.Core.Admission.ResourceWriteInterface && r.User.Key == wbKey && r.Provider?.Key == shiyeKey);

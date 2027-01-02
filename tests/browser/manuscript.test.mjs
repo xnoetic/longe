@@ -147,7 +147,7 @@ test('M15 #339 Part 1 / Manuscript container, notebook deep copy, provenance evo
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)

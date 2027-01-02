@@ -66,7 +66,7 @@ public sealed record Contract(Version3 Version, int Data);
 /// <summary>R-12. The six declaration kinds Longe does not support, in their fixed reporting order.</summary>
 public enum Declaration { Patches, Replaces, Assembly, Sensors, Blueprints, Themes }
 
-/// <summary>Who signed the bytes: the bundled trust root, this profile's local development key, or neither.</summary>
+/// <summary>Who signed the bytes: the bundled trust root, this profile's local signing key, or neither.</summary>
 [System.Text.Json.Serialization.JsonConverter(typeof(SignerJson))]
 public enum Signer { Bundled, Local, Unknown }
 
@@ -74,17 +74,15 @@ public enum Signer { Bundled, Local, Unknown }
 public sealed class SignerJson() : System.Text.Json.Serialization.JsonStringEnumConverter<Signer>(
     System.Text.Json.JsonNamingPolicy.CamelCase, allowIntegerValues: false);
 
-/// <summary>R-11. Only this Longe's facts: developer mode, registered experimental interfaces,
-/// supported contract versions and developer-mode loopback allowlist. Never another application's state.</summary>
-public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts)
+/// <summary>R-11. Only this Longe's facts: registered experimental interfaces,
+/// supported contract versions and per-profile loopback allowlist. Never another application's state.</summary>
+public sealed record HostFacts(IReadOnlyCollection<string> Registered, IReadOnlyList<Contract> Contracts)
 {
     /// <summary>R-29. Interfaces named by Longe itself. None is registered yet.</summary>
     public IReadOnlyCollection<string> Interfaces { get; init; } = Admission.Interfaces;
-    /// <summary>R-77. Exact loopback origins explicitly allowed in developer mode for local mock servers.</summary>
+    /// <summary>R-77. Exact loopback origins explicitly allowed by the owner for local servers.</summary>
     public IReadOnlyCollection<string> LoopbackOrigins { get; init; } = [];
-    /// <summary>R-22. Developer mode off, with this Longe's registries.</summary>
-    public static HostFacts Closed => new(false, Admission.Registered, Admission.Registry);
-    public static HostFacts Open => new(true, Admission.Registered, Admission.Registry);
+    public static HostFacts Current => new(Admission.Registered, Admission.Registry);
 }
 
 /// <summary>What the bytes say, as established by the envelope, signature and strict JSON checks.</summary>
@@ -174,28 +172,23 @@ public static class Admission
         return false;
     }
 
-    /// <summary>R-22 (trusted). The local development key is trusted only while developer mode is on.</summary>
-    public static bool Trusted(HostFacts host, Signer signer) => signer switch
-    {
-        Signer.Bundled => true,
-        Signer.Local => host.Mode,
-        _ => false
-    };
+    /// <summary>R-22. Only signatures verified against the bundled key or this profile's key.</summary>
+    public static bool Trusted(Signer signer) => signer is Signer.Bundled or Signer.Local;
 
-    /// <summary>R-22 (experimentalOk). Experimental interfaces only with developer mode on, and only registered ones.</summary>
+    /// <summary>R-22. Every experimental interface must be registered.</summary>
     public static bool ExperimentalAllowed(HostFacts host, IReadOnlyList<string> experimental) =>
-        experimental.Count == 0 || host.Mode && experimental.All(host.Registered.Contains);
+        experimental.All(host.Registered.Contains);
 
     /// <summary>R-37 (workerOk). Only an application signed by the bundled trust root may bring a worker,
-    /// whether or not developer mode is on.</summary>
+    /// regardless of how the application was installed.</summary>
     public static bool WorkerAllowed(PackageFacts p) => !p.Worker || p.Signer == Signer.Bundled;
 
     private static bool LoopbackOriginAllowed(HostFacts host, Signer signer, string origin) =>
         !AppNetworkPolicy.IsLoopbackOrigin(origin) ||
-        host.Mode && signer == Signer.Local && host.LoopbackOrigins.Contains(origin);
+        signer == Signer.Local && host.LoopbackOrigins.Contains(origin);
 
     /// <summary>R-77, R-82 (loopbackOk). Loopback destinations and loopback account issuers are allowed
-    /// only for local-key packages when developer mode is on and each exact loopback origin is on this profile's allowlist.</summary>
+    /// only for local-key packages when each exact loopback origin is on this profile's allowlist.</summary>
     public static bool LoopbackAllowed(HostFacts host, PackageFacts p) =>
         p.Network.All(d => LoopbackOriginAllowed(host, p.Signer, d.Origin)) &&
         p.Accounts.All(a => LoopbackOriginAllowed(host, p.Signer, a.Issuer));
@@ -223,7 +216,7 @@ public static class Admission
     public static bool Known(IReadOnlyCollection<string> interfaces, PackageFacts p) =>
         p.Provides.Concat(p.Consumes).All(name => !Core.Interfaces.Reserved(name) || interfaces.Contains(name));
 
-    // Mapping: formalCheck. Independent of developer mode and of the experimental registry.
+    // Mapping: formalCheck. Independent of the experimental registry.
     private static AdmissionVerdict FormalCheck(HostFacts host, PackageFacts p)
     {
         if (p.Declarations.Count > 0)
@@ -237,12 +230,12 @@ public static class Admission
             AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
     }
 
-    /// <summary>R-11 (inspect). Envelope, signature, the mode-independent middle, then experimental
+    /// <summary>R-11 (inspect). Envelope, signature, formal checks, then experimental
     /// interfaces, then the worker, then loopback destinations. Answers the first check that fails.</summary>
     public static AdmissionVerdict Inspect(HostFacts host, PackageFacts p)
     {
         if (!p.Envelope) return AdmissionVerdict.Reject("BAD_PACKAGE");
-        if (!Trusted(host, p.Signer)) return AdmissionVerdict.Reject("BAD_SIGNATURE");
+        if (!Trusted(p.Signer)) return AdmissionVerdict.Reject("BAD_SIGNATURE");
         var middle = FormalCheck(host, p);
         if (middle.Accepted == null) return middle;
         if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
@@ -301,11 +294,11 @@ public static class Admission
             saved ? AdmissionVerdict.Reject("DATA_VERSION_CHANGED", ["unknown", text]) : verdict;
     }
 
-    /// <summary>R-24 (pack). Only the owner in the trusted UI, only with developer mode on. The same
-    /// decision as installing, with the local development key as signer. A failure signs nothing.</summary>
+    /// <summary>R-24 (pack). Only the owner in the trusted UI, using the same
+    /// decision as installing, with the local signing key as signer. A failure signs nothing.</summary>
     public static (Contract? Signed, AdmissionVerdict? Rejected) Pack(HostFacts host, bool owner, PackageFacts folder)
     {
-        if (!owner || !host.Mode) return (null, null);
+        if (!owner) return (null, null);
         var verdict = Inspect(host, folder with { Envelope = true, Signer = Signer.Local });
         return verdict.Accepted is { } contract ? (contract, null) : (null, verdict);
     }

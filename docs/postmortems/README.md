@@ -74,6 +74,7 @@
 
 ### Host / 应用管理
 
+- [388-production-pack.md](388-production-pack.md) — 正式档案要求排除调试标记，但打包只认调试标记（PR #388）
 - [359-wiring-late-refresh.md](359-wiring-late-refresh.md) — 旧查询覆盖确认或撤回后的接线列表（PR #359）
 
 ### Host / Storage

@@ -20,7 +20,6 @@ public sealed class ShiyeNoteSubanTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-note-suban-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()

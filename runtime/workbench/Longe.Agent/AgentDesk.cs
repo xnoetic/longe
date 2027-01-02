@@ -386,7 +386,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         catch { return null; }
     }
 
-    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, repair, or dev-mode close).
+    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, or in repair).
     /// Cancels in-flight tasks for that shell immediately while keeping idle session records untouched.</summary>
     public void PackageStopped(string packageId)
     {

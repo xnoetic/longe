@@ -40,8 +40,6 @@ public sealed record AppScratchpadResult(bool Exists, string? Payload, DateTimeO
 public sealed record IncompatibleContractDetail(
     [property: System.Text.Json.Serialization.JsonPropertyName("required")] string? Required,
     [property: System.Text.Json.Serialization.JsonPropertyName("supported")] string[] Supported);
-public sealed record DeveloperModeRefusalDetail(
-    [property: System.Text.Json.Serialization.JsonPropertyName("developerMode")] bool DeveloperMode);
 public sealed record DataVersionChangedDetail(
     [property: System.Text.Json.Serialization.JsonPropertyName("current")] int? Current,
     [property: System.Text.Json.Serialization.JsonPropertyName("candidate")] int Candidate);

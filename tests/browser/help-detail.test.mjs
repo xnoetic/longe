@@ -120,8 +120,8 @@ test('S-6 / enter existing help details offline, return to the trigger and retai
   page.off('request',watch)
   await context.setOffline(false)
 
-  // R-47 (A-49, D-101). A profile that never chose starts with developer mode on, so lg may sign.
-  await page.locator('#developerBadge').waitFor()
+  // S-19, R-24. A writable profile is ready for local packaging.
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
   const [notes] = run('./lg','data','seed','--write').files
   const chooser = page.waitForEvent('filechooser')
   await page.locator('#first').click()

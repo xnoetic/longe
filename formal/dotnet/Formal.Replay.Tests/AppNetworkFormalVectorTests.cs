@@ -101,7 +101,6 @@ public sealed class AppNetworkFormalVectorTests
                     v.Get("callerGen").GetInt64(),
                     v.GetBoolean("isWorker"),
                     v.GetBoolean("isTrial"),
-                    v.GetBoolean("devMode"),
                     ParseSigner(v.GetString("signer")),
                     Strings(v.Get("allowedLoopback")),
                     v.Get("manifest").EnumerateArray().Select(ParseDest).ToArray(),
