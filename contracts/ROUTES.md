@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 212 |
-| 已配 `// route:` 契约注解 | 212 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 218 |
+| 已配 `// route:` 契约注解 | 218 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -86,6 +86,9 @@
 | `POST` | `/api/m3/transfer/revoke` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/verify` | Lesson Transfer (R-63) | `covered` |
 | `GET` | `/api/m3/transfer/{transferId}` | Lesson Transfer (R-63) | `covered` |
+| `POST` | `/api/models/key/clear` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/models/key/set` | Remote Daemon (D-138) | `covered` |
+| `GET` | `/api/models/providers` | Remote Daemon (D-138) | `covered` |
 | `GET` | `/api/network/diagnostics` | App Network (R-77..R-81) | `covered` |
 | `GET` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
 | `POST` | `/api/network/loopback` | App Network (R-77..R-81) | `covered` |
@@ -97,6 +100,9 @@
 | `POST` | `/api/preferences/instructions-folder` | Preferences & Rail | `covered` |
 | `POST` | `/api/preview` | Host & Apps | `covered` |
 | `GET` | `/api/previous` | Host & Apps | `covered` |
+| `GET` | `/api/projects` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/projects` | Remote Daemon (D-138) | `covered` |
+| `POST` | `/api/projects/remove` | Remote Daemon (D-138) | `covered` |
 | `POST` | `/api/publish/cancel` | External Publish (R-95..R-97) | `covered` |
 | `POST` | `/api/publish/execute` | External Publish (R-95..R-97) | `covered` |
 | `POST` | `/api/publish/groups/execute` | External Publish (R-95..R-97) | `covered` |

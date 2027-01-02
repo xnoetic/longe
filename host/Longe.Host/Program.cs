@@ -113,6 +113,7 @@ try
     }
 
     using var endpoint = productionMode ? null : new LocalEndpoint(home);
+    Longe.Agent.DeviceSecretFactory.ConfigureProfileHome(home);
     await using var health = new StorageHealth(home);
     var lifecycle = new HostLifecycleLog(home, storage: health);
     using var lifecycleSignals = HostLifecycleSignals.Attach(lifecycle);
@@ -202,7 +203,8 @@ try
             using (deskLease) return desk?.ActiveTasks().ToArray() ?? [];
         },
         borrowDesk: services.BorrowWorkbenchDesk,
-        rearview: rearview);
+        rearview: rearview,
+        rotateCliAdminKey: () => access.RotateCliAdminKey());
     await remoteDaemon.StartIfEnabledAsync();
     await using var teams = new Longe.Host.Team.TeamWorkspace(home, new Longe.Host.Team.TeamPrivateDesk(services));
     var rail = new RailSettings(home);

@@ -498,6 +498,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
     private readonly Func<ActiveTaskSummary[]>? activeTasksProvider;
     private readonly Action<WebApplication, RemoteDaemonService>? extraRouteMapper;
     private readonly Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk;
+    private readonly Action? rotateCliAdminKey;
     private readonly RemoteWorkbenchDispatcher? workbenchDispatcher;
     private readonly RemoteStreamHub? streamHub;
     private readonly Lock sync = new();
@@ -525,6 +526,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         bool enforceAskOnlyCap = false,
         int streamQueueCapacity = RemoteStreamLimits.MaxPendingQueueFrames,
         RearviewLedger? rearview = null,
+        Action? rotateCliAdminKey = null,
         int maxGlobalPerMinute = 2000,
         int maxPerDevicePerMinute = 300,
         int maxPerIpPerMinute = 600)
@@ -536,6 +538,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         this.activeTasksProvider = activeTasksProvider;
         this.extraRouteMapper = extraRouteMapper;
         this.borrowDesk = borrowDesk;
+        this.rotateCliAdminKey = rotateCliAdminKey;
         if (borrowDesk is not null)
         {
             workbenchDispatcher = new RemoteWorkbenchDispatcher(borrowDesk, this, enforceAskOnlyCap, rearview);
@@ -1543,6 +1546,7 @@ internal sealed class RemoteDaemonService : IAsyncDisposable
         }
 
         NotifyWorkbenchDevicesRevoked(revokedIds);
+        try { rotateCliAdminKey?.Invoke(); } catch { }
         await CutDeviceConnectionsAsync(revokedIds, "REMOTE_DEVICE_REVOKED", "主机按失窃处理，已吊销全部设备。", maxGenExclusive: long.MaxValue, cutAll: true);
 
         var cfg = store.Read().Config;

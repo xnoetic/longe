@@ -120,7 +120,7 @@ internal sealed partial class ProviderHub : IAsyncDisposable
     internal static string Place(string identity,string folder,string route)=>
         Wire.Digest(new ProviderPlacePayload(identity,folder,route));
     private static IDeviceSecret Device(string place)=>
-        OperatingSystem.IsLinux() ? new LinuxSecretService(place) : new DeviceKeychain(place);
+        DeviceSecretFactory.Create(place);
     private IDeviceSecret Key(string route)=>places.TryGetValue(route,out var place) ? earlier(place) : vault(route);
 
     /// <summary>

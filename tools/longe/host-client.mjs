@@ -14,6 +14,10 @@ export function ownerKeyFile(profileHome) {
   return join(profileHome, 'owner.key')
 }
 
+export function cliAdminKeyFile(profileHome) {
+  return join(profileHome, 'cli-admin.key')
+}
+
 export function validateEndpoint(value) {
   if (
     !value ||
@@ -102,6 +106,44 @@ export async function connectHost(profileHome, { read = readFileSync, send = req
         Authorization: 'Bearer ' + token,
         'Content-Type': 'application/json',
         'X-Longe-Client': 'lg',
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...extraOpts,
+    }),
+  }
+}
+
+export async function connectCliAdmin(profileHome, { read = readFileSync, send = requestLoopback } = {}) {
+  let record
+  try {
+    record = JSON.parse(read(endpointFile(profileHome), 'utf8'))
+  } catch {
+    throw new LongeError('OFFLINE', '未检测到运行中的 Longe 实例', { exit: 3 })
+  }
+  const origin = validateEndpoint(record)
+  const health = await send(origin, '/health/live')
+  if (health?.instance !== record.instance || health?.ok !== true) {
+    throw new LongeError('INVALID_TARGET', '端口上的进程与当前档案的实例标识不匹配', { exit: 3 })
+  }
+  let token
+  try {
+    token = read(cliAdminKeyFile(profileHome), 'utf8').trim()
+  } catch {
+    throw new LongeError('UNAUTHORIZED', '无法读取 cli-admin.key（请确认沙箱拒读探针已通过并运行 longe daemon init）', { exit: 1 })
+  }
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    throw new LongeError('UNAUTHORIZED', 'cli-admin.key 格式损坏', { exit: 1 })
+  }
+  return {
+    origin,
+    port: record.port,
+    health,
+    api: (path, body, extraOpts = {}) => send(origin, path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+        'X-Longe-Client': 'cli-admin',
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       ...extraOpts,

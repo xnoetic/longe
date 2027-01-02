@@ -46,14 +46,8 @@ internal sealed class RemoteHostIdentityManager
             var mem = new InMemoryDeviceSecretStore();
             return partition => mem.Open(partition);
         }
-        return static partition =>
-        {
-            if (OperatingSystem.IsMacOS())
-                return new DeviceKeychain(partition, SecretServiceName, MaxKeyBytes);
-            if (OperatingSystem.IsLinux())
-                return new LinuxSecretService(partition, SecretServiceName, SecretItemLabel, MaxKeyBytes);
-            return new UnavailableDeviceSecret();
-        };
+        return partition => DeviceSecretFactory.Create(
+            partition, SecretServiceName, SecretItemLabel, MaxKeyBytes, profileHome: home);
     }
 
     /// <summary>Pure read of public identity metadata without touching OS keychain (R-8).</summary>

@@ -121,6 +121,12 @@ namespace Longe.Host.Tests;
 // route: POST /api/daemon/devices/{deviceId}/revoke
 // route: POST /api/daemon/disconnect-all
 // route: POST /api/daemon/notices/{id}/dismiss
+// route: GET /api/projects
+// route: POST /api/projects
+// route: POST /api/projects/remove
+// route: GET /api/models/providers
+// route: POST /api/models/key/set
+// route: POST /api/models/key/clear
 // route: GET /api/team/status
 // route: GET /api/team/snapshot
 // route: POST /api/team/connect
@@ -297,7 +303,9 @@ public sealed class RouteContractTests : IDisposable
             p is "/api/rail" or "/api/rail/groups" => "Preferences & Rail",
         var p when p.StartsWith("/api/team/", StringComparison.Ordinal) => "Team (D-104)",
         var p when p.StartsWith("/api/remote", StringComparison.Ordinal) => "Remote Access (D-104)",
-        var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) => "Remote Daemon (D-138)",
+        var p when p.StartsWith("/api/daemon", StringComparison.Ordinal) ||
+            p.StartsWith("/api/projects", StringComparison.Ordinal) ||
+            p.StartsWith("/api/models/", StringComparison.Ordinal) => "Remote Daemon (D-138)",
         "/api/references/resolve" => "Explicit References",
         var p when p.StartsWith("/api/m3/transfer/", StringComparison.Ordinal) => "Lesson Transfer (R-63)",
         "/api/workbench/modules" => "Workbench Modules (R-90..R-93)",

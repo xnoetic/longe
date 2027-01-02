@@ -1,8 +1,11 @@
-// R-22 (#307). The workbench subset of Longe.Sandbox.Local at 3e2810d3.
-// An allow-list of writes, no rules for network access or ordinary reads.
+// R-22 (#307), M18 D-115 (#428). The workbench subset of Longe.Sandbox.Local.
+// Write allow-list plus explicit read/write deny paths for host credentials,
+// vault-v1, owner.key, cli-admin.key, and systemd CREDENTIALS_DIRECTORY.
 // Apply in the child immediately before exec, never in the host or supervisor.
 #include <limits.h>
 #include <stdlib.h>
+
+#define MAX_DENY_READS 16
 
 static int matches_identity(const struct stat *st, const char *expected)
 {
@@ -14,6 +17,30 @@ static int matches_identity(const struct stat *st, const char *expected)
     char actual[34];
     snprintf(actual, sizeof(actual), "%016" PRIx64 ":%016" PRIx64, dev, (uint64_t)st->st_ino);
     return strcmp(actual, expected) == 0;
+}
+
+static int canonicalize_deny_path(const char *raw, char out[PATH_MAX])
+{
+    if (!raw || raw[0] != '/') return 0;
+    if (realpath(raw, out) != NULL) return 1;
+    const char *slash = strrchr(raw, '/');
+    if (slash != NULL && slash != raw) {
+        size_t dir_len = (size_t)(slash - raw);
+        if (dir_len < PATH_MAX) {
+            char dir_buf[PATH_MAX];
+            memcpy(dir_buf, raw, dir_len);
+            dir_buf[dir_len] = '\0';
+            char real_dir[PATH_MAX];
+            if (realpath(dir_buf, real_dir) != NULL) {
+                int written = snprintf(out, PATH_MAX, "%s/%s", real_dir, slash + 1);
+                return written > 0 && (size_t)written < PATH_MAX;
+            }
+        }
+    }
+    size_t len = strlen(raw);
+    if (len == 0 || len >= PATH_MAX) return 0;
+    memcpy(out, raw, len + 1);
+    return 1;
 }
 
 // Only OS-selected temporary areas. Never trust a caller's TMPDIR as a grant.
@@ -28,19 +55,61 @@ static int temporary_directory(char tmp[PATH_MAX])
            strcmp(tmp + strlen(tmp) - 2, "/T") == 0;
 }
 
-static int restrict_writes(const char *project, const char *identity, const char *tmp)
+static int restrict_sandbox(
+    const char *project,
+    const char *identity,
+    const char *tmp,
+    const char *const *deny_reads,
+    size_t deny_count)
 {
-    // SeatbeltProfile.Build adapted to a file-write-only contract. Pass roots
-    // as data. Quotes and parentheses in a folder name cannot extend the policy.
-    const char *profile = "(version 1)(allow default)(deny file-write*)"
-        "(allow file-write* (literal \"/dev/null\") (subpath \"/private/tmp\")"
-        " (subpath (param \"TMP\")) (subpath (param \"PROJECT\")))";
-    const char *params[] = { "PROJECT", project, "TMP", tmp, NULL };
+    // SeatbeltProfile.Build: pass all paths strictly as parameters so quotes/parentheses
+    // in folder names can never extend or escape the policy.
+    if (deny_count > MAX_DENY_READS) return 0;
+    int has_project = project != NULL && *project != '\0';
+    if (!has_project && deny_count == 0) return 1;
+
+    char profile[4096];
+    size_t pos = 0;
+    int n = has_project
+        ? snprintf(profile, sizeof(profile),
+            "(version 1)(allow default)(deny file-write*)"
+            "(allow file-write* (literal \"/dev/null\") (subpath \"/private/tmp\")"
+            " (subpath (param \"TMP\")) (subpath (param \"PROJECT\")))")
+        : snprintf(profile, sizeof(profile), "(version 1)(allow default)");
+    if (n <= 0 || (size_t)n >= sizeof(profile)) return 0;
+    pos = (size_t)n;
+
+    char canon[MAX_DENY_READS][PATH_MAX];
+    char param_names[MAX_DENY_READS][8];
+    const char *params[(2 + MAX_DENY_READS) * 2 + 1];
+    size_t p = 0;
+    if (has_project) {
+        params[p++] = "PROJECT";
+        params[p++] = project;
+        params[p++] = "TMP";
+        params[p++] = tmp;
+    }
+
+    for (size_t i = 0; i < deny_count; i++) {
+        if (!canonicalize_deny_path(deny_reads[i], canon[i])) return 0;
+        snprintf(param_names[i], sizeof(param_names[i]), "DR%zu", i);
+        n = snprintf(profile + pos, sizeof(profile) - pos,
+            "(deny file-read* (subpath (param \"%s\")))"
+            "(deny file-write* (subpath (param \"%s\")))",
+            param_names[i], param_names[i]);
+        if (n <= 0 || pos + (size_t)n >= sizeof(profile)) return 0;
+        pos += (size_t)n;
+        params[p++] = param_names[i];
+        params[p++] = canon[i];
+    }
+    params[p] = NULL;
+
     typedef int (*apply_profile)(const char *, uint64_t, const char *const *, char **);
     apply_profile apply = (apply_profile)dlsym(RTLD_DEFAULT, "sandbox_init_with_parameters");
     struct stat st;
     if (!apply || apply(profile, 0, params, NULL) != 0) return 0;
-    return identity == NULL || (lstat(project, &st) == 0 && S_ISDIR(st.st_mode) && matches_identity(&st, identity));
+    return !has_project || identity == NULL || *identity == '\0' ||
+           (lstat(project, &st) == 0 && S_ISDIR(st.st_mode) && matches_identity(&st, identity));
 }
 #elif defined(__linux__)
 #include <sys/syscall.h>
@@ -55,10 +124,7 @@ static int temporary_directory(char tmp[PATH_MAX])
     return realpath("/tmp", tmp) && strcmp(tmp, "/tmp") == 0;
 }
 
-// Adapted from longe-landlock-run.c. ABI 3 is the first version that
-// restricts truncation. File writes, removal, creation, reparenting and truncate
-// are mediated. As in the original, ABI 5 adds IOCTL_DEV.
-static int write_rule(int rules, const char *path, const char *identity, uint64_t rights, int directory)
+static int add_landlock_rule(int rules, const char *path, const char *identity, uint64_t rights, int directory)
 {
     struct __attribute__((packed)) { uint64_t allowed_access; int32_t parent_fd; } rule;
     struct stat st;
@@ -66,34 +132,90 @@ static int write_rule(int rules, const char *path, const char *identity, uint64_
     if (fd < 0) return 0;
     rule.allowed_access = rights;
     rule.parent_fd = fd;
-    int ok = fstat(fd, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : S_ISCHR(st.st_mode)) &&
-             (identity == NULL || matches_identity(&st, identity)) &&
+    int ok = fstat(fd, &st) == 0 && (directory ? S_ISDIR(st.st_mode) : (S_ISCHR(st.st_mode) || S_ISREG(st.st_mode))) &&
+             (identity == NULL || *identity == '\0' || matches_identity(&st, identity)) &&
              syscall(__NR_landlock_add_rule, rules, 1 /* PATH_BENEATH */, &rule, 0) == 0;
     close(fd);
     return ok;
 }
 
-static int restrict_writes(const char *project, const char *identity, const char *tmp)
+static int path_contains_any_deny(const char *candidate, char canon[][PATH_MAX], size_t deny_count)
 {
+    size_t clen = strlen(candidate);
+    for (size_t i = 0; i < deny_count; i++) {
+        if (strcmp(canon[i], candidate) == 0) return 1;
+        if (strncmp(canon[i], candidate, clen) == 0 && (candidate[clen - 1] == '/' || canon[i][clen] == '/'))
+            return 1;
+    }
+    return 0;
+}
+
+static int restrict_sandbox(
+    const char *project,
+    const char *identity,
+    const char *tmp,
+    const char *const *deny_reads,
+    size_t deny_count)
+{
+    if (deny_count > MAX_DENY_READS) return 0;
+    int has_project = project != NULL && *project != '\0';
+    if (!has_project && deny_count == 0) return 1;
+
     long abi = syscall(__NR_landlock_create_ruleset, NULL, 0, 1 /* VERSION */);
     if (abi < 3) return 0;
-    const uint64_t file = (1ULL << 1) /* WRITE_FILE */ | (1ULL << 14) /* TRUNCATE */ |
-                          (abi >= 5 ? (1ULL << 15) /* IOCTL_DEV */ : 0);
-    // Bits 4..13 are REMOVE_DIR, REMOVE_FILE, MAKE_*, REFER.
-    const uint64_t writes = file | ((1ULL << 14) - (1ULL << 4));
-    int rules = (int)syscall(__NR_landlock_create_ruleset, &writes, sizeof(writes), 0);
+
+    const uint64_t file_writes = (1ULL << 1) /* WRITE_FILE */ | (1ULL << 14) /* TRUNCATE */ |
+                                 (abi >= 5 ? (1ULL << 15) /* IOCTL_DEV */ : 0);
+    const uint64_t writes = file_writes | ((1ULL << 14) - (1ULL << 4));
+    const uint64_t reads = (1ULL << 2) /* READ_FILE */ | (1ULL << 3) /* READ_DIR */;
+
+    uint64_t handled = (has_project ? writes : 0) | (deny_count > 0 ? reads : 0);
+    int rules = (int)syscall(__NR_landlock_create_ruleset, &handled, sizeof(handled), 0);
     if (rules < 0) return 0;
-    int ok = write_rule(rules, project, identity, writes, 1) &&
-             (strcmp(project, tmp) == 0 || write_rule(rules, tmp, NULL, writes, 1)) &&
-             write_rule(rules, "/dev/null", NULL, file, 0) &&
-             prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
-             syscall(__NR_landlock_restrict_self, rules, 0) == 0;
+
+    char canon[MAX_DENY_READS][PATH_MAX];
+    for (size_t i = 0; i < deny_count; i++) {
+        if (!canonicalize_deny_path(deny_reads[i], canon[i])) {
+            close(rules);
+            return 0;
+        }
+    }
+
+    int ok = 1;
+    if (has_project) {
+        uint64_t proj_rights = writes | (deny_count > 0 && !path_contains_any_deny(project, canon, deny_count) ? reads : 0);
+        ok = ok && add_landlock_rule(rules, project, identity, proj_rights, 1);
+        if (strcmp(project, tmp) != 0) {
+            uint64_t tmp_rights = writes | (deny_count > 0 && !path_contains_any_deny(tmp, canon, deny_count) ? reads : 0);
+            ok = ok && add_landlock_rule(rules, tmp, NULL, tmp_rights, 1);
+        }
+        ok = ok && add_landlock_rule(rules, "/dev/null", NULL, file_writes | (deny_count > 0 ? (1ULL << 2) : 0), 0);
+    }
+
+    if (deny_count > 0) {
+        static const char *const sys_read_dirs[] = {
+            "/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", "/proc", "/dev", "/sys"
+        };
+        for (size_t i = 0; i < sizeof(sys_read_dirs) / sizeof(sys_read_dirs[0]); i++) {
+            struct stat st;
+            if (lstat(sys_read_dirs[i], &st) == 0 && S_ISDIR(st.st_mode) &&
+                !path_contains_any_deny(sys_read_dirs[i], canon, deny_count)) {
+                (void)add_landlock_rule(rules, sys_read_dirs[i], NULL, reads, 1);
+            }
+        }
+        if (!has_project && !path_contains_any_deny(tmp, canon, deny_count)) {
+            (void)add_landlock_rule(rules, tmp, NULL, reads, 1);
+        }
+    }
+
+    ok = ok && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0 &&
+         syscall(__NR_landlock_restrict_self, rules, 0) == 0;
     close(rules);
     return ok;
 }
 #endif
 
-// Probe both sides of the policy with harmless device opens. No test bytes are
+// Probe both sides of the write policy with harmless device opens. No test bytes are
 // written. A missing backend, failed installation or ineffective profile all fail.
 static int probe_sandbox(void)
 {
@@ -102,11 +224,35 @@ static int probe_sandbox(void)
     int fd = open("/dev/zero", O_WRONLY);
     if (fd < 0) return 1;
     close(fd);
-    if (!restrict_writes(tmp, NULL, tmp)) return 1;
+    if (!restrict_sandbox(tmp, NULL, tmp, NULL, 0)) return 1;
     fd = open("/dev/zero", O_WRONLY);
     if (fd >= 0 || (errno != EPERM && errno != EACCES)) return 1;
     fd = open("/dev/null", O_WRONLY);
     if (fd < 0) return 1;
     close(fd);
     return puts(tmp) < 0;
+}
+
+// M18 D-115 (#428): Probe that the OS sandbox genuinely enforces read denial on a target file
+// while still enforcing write restriction. Required before enabling headless vault or CLI admin.
+static int probe_read_deny(const char *probe_file)
+{
+    char tmp[PATH_MAX];
+    if (!probe_file || probe_file[0] != '/' || !temporary_directory(tmp)) return 1;
+    int fd = open(probe_file, O_RDONLY);
+    if (fd < 0) return 1;
+    close(fd);
+    const char *denies[1] = { probe_file };
+    if (!restrict_sandbox(tmp, NULL, tmp, denies, 1)) return 1;
+    fd = open(probe_file, O_RDONLY);
+    if (fd >= 0 || (errno != EPERM && errno != EACCES)) {
+        if (fd >= 0) close(fd);
+        return 1;
+    }
+    fd = open("/dev/zero", O_WRONLY);
+    if (fd >= 0 || (errno != EPERM && errno != EACCES)) {
+        if (fd >= 0) close(fd);
+        return 1;
+    }
+    return puts("read-deny-ok") < 0;
 }

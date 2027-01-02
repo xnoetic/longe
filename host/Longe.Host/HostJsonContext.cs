@@ -395,6 +395,11 @@ internal sealed record CalendarRecordMemoryLinkWire(string Date, string MemoryId
 [JsonSerializable(typeof(Longe.Agent.RemoteApproveInput))]
 [JsonSerializable(typeof(Longe.Agent.RemotePendingApprovalView))]
 [JsonSerializable(typeof(Longe.Agent.RemoteApproveResultView))]
+[JsonSerializable(typeof(LocalProjectAddInput))]
+[JsonSerializable(typeof(LocalProjectAddReply))]
+[JsonSerializable(typeof(LocalProjectRemoveInput))]
+[JsonSerializable(typeof(LocalModelKeySetInput))]
+[JsonSerializable(typeof(LocalModelKeyClearInput))]
 internal sealed partial class HostJsonContext : JsonSerializerContext
 {
     private static HostJsonContext? strictInstance;

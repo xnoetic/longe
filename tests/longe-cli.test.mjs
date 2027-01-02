@@ -22,6 +22,15 @@ import {
   PROFILE_MARKER_CONTENT,
   resolveToolPaths,
 } from '../tools/longe/config.mjs'
+import { checkSystemdLinger } from '../tools/longe/service.mjs'
+import {
+  confirmInFlightBeforeUpdate,
+  initHeadlessVault,
+  renderTextQr,
+  runDaemonCommand,
+  runModelCommand,
+  runProjectCommand,
+} from '../tools/longe/daemon-cli.mjs'
 import {
   backupProfile,
   cleanProfile,
@@ -372,4 +381,149 @@ test('D-120. Interactive incompatibility resolver enforces explicit choice and d
     write,
   })
   assert.equal(explicitKeep.action, 'keep')
+})
+
+test('M18 #428: headless init, high-risk CLI confirmations, no-echo model key, project guards, linger hint & in-flight update guard', async () => {
+  const { homedir } = await import('node:os')
+  const base = mkdtempSync(join(homedir(), '.cache', 'longe-cli-m18-'))
+  try {
+    const profileHome = join(base, 'profile')
+    mkdirSync(profileHome, { recursive: true })
+    const keyPath = join(base, 'keys', 'master.key')
+
+    // 1. Refuse temp directory master key & missing systemd credential (no silent fallback)
+    assert.throws(
+      () => initHeadlessVault({ profileHome, masterKeyPath: '/tmp/evil-master.key' }),
+      err => err instanceof LongeError && err.code === 'BAD_INPUT',
+    )
+    assert.throws(
+      () => initHeadlessVault({ profileHome, useSystemdCredential: true, env: {} }),
+      err => err instanceof LongeError && err.code === 'NO_KEYCHAIN',
+    )
+
+    // 2. Valid init writes 0600 master.key, headless-config.json & cli-admin.key
+    const initialized = initHeadlessVault({ profileHome, masterKeyPath: keyPath, env: {} })
+    assert.equal(initialized.config.enabled, true)
+    assert.ok(existsSync(keyPath))
+    assert.ok(existsSync(initialized.cliAdminPath))
+
+    // 3. High-risk daemon commands require interactive confirmation (rejected in non-TTY)
+    const calls = []
+    const fakeConnect = async () => ({
+      api: async (path, body) => {
+        calls.push({ path, body })
+        if (path === '/api/daemon/enable') return { enabled: true, boundPort: 17311, listenerState: 'Listening' }
+        if (path === '/api/daemon/pair') {
+          return {
+            codeBase32: 'ABCD-1234',
+            hfp: 'a'.repeat(64),
+            uri: 'longe://pair#pair=ABCD',
+            browserUri: 'https://192.168.1.10:17311/#pair=ABCD',
+            riskWarning: '自签风险警告：仅限可信局域网使用',
+          }
+        }
+        if (path === '/api/daemon') {
+          return {
+            enabled: true,
+            listenerState: 'Listening',
+            devices: [],
+            activeSessions: [{ deviceId: 'dev-1', deviceName: 'Phone', role: 'operator' }],
+          }
+        }
+        return { ok: true, workspaceId: 'ws-1', name: 'proj-ok' }
+      },
+    })
+
+    await assert.rejects(
+      () => runDaemonCommand('enable', [], {}, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('pair', [], { role: 'operator' }, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('revoke', ['dev-1'], { compromised: true }, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => runDaemonCommand('disconnect-all', [], {}, { profileHome, connect: fakeConnect, isTTY: false, write: () => {}, writeErr: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+
+    // Interactive confirmation succeeds and --browser outputs risk warning + text QR
+    let pairOut = ''
+    await runDaemonCommand('pair', [], { role: 'operator', browser: true }, {
+      profileHome,
+      connect: fakeConnect,
+      isTTY: true,
+      ask: async () => 'yes',
+      write: s => { pairOut += s },
+      writeErr: () => {},
+    })
+    assert.match(pairOut, /自签风险警告/)
+    assert.match(pairOut, /https:\/\/192\.168\.1\.10:17311\/#pair=ABCD/)
+    assert.ok(renderTextQr('https://example.com').includes('█'))
+
+    // 4. Model set-key strictly forbids CLI plaintext args & echoes zero plaintext
+    await assert.rejects(
+      () => runModelCommand('set-key', ['openai', 'sk-leaked-arg'], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'USAGE',
+    )
+    await assert.rejects(
+      () => runModelCommand('set-key', ['openai'], { key: 'sk-leaked-flag' }, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'USAGE',
+    )
+    let modelOut = ''
+    await runModelCommand('set-key', ['openai'], { stdin: true }, {
+      profileHome,
+      connect: fakeConnect,
+      readKey: async () => 'sk-super-secret-value-999',
+      write: s => { modelOut += s },
+    })
+    assert.ok(!modelOut.includes('sk-super-secret-value-999'))
+
+    // 5. Project add rejects /etc and symlinks
+    const realProj = join(base, 'real-proj')
+    mkdirSync(realProj, { recursive: true })
+    const symProj = join(base, 'sym-proj')
+    symlinkSync(realProj, symProj)
+    await assert.rejects(
+      () => runProjectCommand('add', ['/etc'], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'DENIED',
+    )
+    await assert.rejects(
+      () => runProjectCommand('add', [symProj], {}, { profileHome, connect: fakeConnect, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'BAD_INPUT',
+    )
+
+    // 6. Linux systemd Linger detection hints manual sudo command without ever invoking sudo
+    const invoked = []
+    const lingerNo = checkSystemdLinger({
+      user: 'alice',
+      platform: 'linux',
+      run: (cmd, args) => { invoked.push([cmd, args]); return { status: 0, stdout: 'no\n' } },
+    })
+    assert.equal(lingerNo.supported, true)
+    assert.equal(lingerNo.enabled, false)
+    assert.match(lingerNo.hint, /sudo loginctl enable-linger alice/)
+    assert.ok(invoked.every(([cmd]) => cmd !== 'sudo'))
+
+    // 7. In-flight remote sessions block non-interactive update restart and pass when confirmed
+    await assert.rejects(
+      () => confirmInFlightBeforeUpdate({ profileHome, connect: fakeConnect, isTTY: false, write: () => {} }),
+      err => err instanceof LongeError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    const updOk = await confirmInFlightBeforeUpdate({
+      profileHome,
+      connect: fakeConnect,
+      isTTY: true,
+      ask: async () => 'yes',
+      write: () => {},
+    })
+    assert.equal(updOk.proceed, true)
+    assert.equal(updOk.activeSessions, 1)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
 })
