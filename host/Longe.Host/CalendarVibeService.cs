@@ -12,18 +12,23 @@ namespace Longe.Host;
 // - Dual-channel collection: GraphQL `search(type: ISSUE)` (5,000 pts/hr) + REST `search/commits`,
 //   deduplicating commits across default branch & active PR branches and merging same-day PR/Issue actions.
 // - Per-(date, login) SingleFlight deduplication, bounded concurrency (<= 3), two-tier memory + Host-private
-//   disk cache (5-min TTL for today, durable for historical dates; skips disk writes on STORAGE_PAUSED).
+//   disk cache (5-min TTL until the day is over, durable once fetched after it; skips disk writes on STORAGE_PAUSED).
 
 internal sealed class CalendarVibeService
 {
     internal const int MaxAccountsPerQuery = 20;
     internal const int MaxPeoplePerQuery = 30;
     internal const int MaxPagesPerBucket = 3; // 3 * 100 = 300 items max per channel bucket
-    internal const int CacheSchemaVersion = 1;
+    internal const int MaxCommitPages = 10; // GitHub search never serves more than 1000 results
+    internal const int MaxPrPages = 10; // 10 * 50 = 500 pull requests scanned for branch commits
+    internal const int MaxMemoryEntries = 256;
+    internal const int CacheSchemaVersion = 2;
     private const int MaxConcurrency = 3;
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TodayCacheTtl = TimeSpan.FromMinutes(5);
+    // GitHub search indexes with a delay. A day read before this much time has passed since it ended is not final.
+    private static readonly TimeSpan FinalizationDelay = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan NotFoundMemoryTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan DefaultRateLimitCooldown = TimeSpan.FromSeconds(60);
 
@@ -113,6 +118,39 @@ internal sealed class CalendarVibeService
             }
           }
           updatedPrs: search(query: $qUpdatedPrs, type: ISSUE, first: 50) @include(if: $includePrCommits) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              ... on PullRequest {
+                number
+                repository { nameWithOwner isPrivate }
+                commits(last: 50) {
+                  totalCount
+                  nodes {
+                    commit {
+                      oid
+                      abbreviatedOid
+                      authoredDate
+                      committedDate
+                      messageHeadline
+                      url
+                      parents(first: 2) { totalCount }
+                      author {
+                        user { login }
+                        name
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    private const string PrCommitsPageGraphQlQuery = """
+        query($q: String!, $cursor: String!) {
+          bucket: search(query: $q, type: ISSUE, first: 50, after: $cursor) {
             issueCount
             pageInfo { hasNextPage endCursor }
             nodes {
@@ -584,7 +622,8 @@ internal sealed class CalendarVibeService
             var qCreated = $"author:{login} created:{rangeExpr}";
             var qMerged = $"author:{login} is:pr merged:{rangeExpr}";
             var qClosed = $"author:{login} is:issue closed:{rangeExpr}";
-            var qUpdatedPrs = $"author:{login} is:pr updated:{rangeExpr}";
+            // `updated` only matches the latest update, so a same-day range would lose every PR touched again later.
+            var qUpdatedPrs = $"author:{login} is:pr updated:>={dayStart:yyyy-MM-ddTHH:mm:sszzz} created:<={dayEnd:yyyy-MM-ddTHH:mm:sszzz} sort:updated-asc";
 
             var issuesAndPrs = new Dictionary<string, MutableIssueOrPr>(StringComparer.OrdinalIgnoreCase);
             var commits = new Dictionary<string, MutableCommit>(StringComparer.OrdinalIgnoreCase);
@@ -654,12 +693,16 @@ internal sealed class CalendarVibeService
                 {
                     var notFoundOutcome = new AccountFetchOutcome(login, "user_not_found", false, false, null, null,
                         $"GitHub 用户 {login} 不存在或无权查看。", null, nowUtc, []);
-                    memoryCache[cacheKey] = notFoundOutcome;
+                    Remember(cacheKey, notFoundOutcome);
                     return notFoundOutcome;
                 }
 
                 if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
                 {
+                    // A partial answer must never read as "nothing happened".
+                    if (HasGraphQlErrors(root))
+                        warnings.Add("GitHub 只返回了部分数据，结果可能不完整。");
+
                     if (data.TryGetProperty("user", out var userEl) && userEl.ValueKind == JsonValueKind.Object)
                     {
                         canonicalLogin = OptStr(userEl, "login") ?? login;
@@ -675,26 +718,33 @@ internal sealed class CalendarVibeService
                     })
                     {
                         if (!data.TryGetProperty(bucketName, out var bucketEl) || bucketEl.ValueKind != JsonValueKind.Object)
+                        {
+                            warnings.Add(PartialPagesWarning);
                             continue;
+                        }
                         CollectGraphQlIssuesAndPrs(bucketEl, issuesAndPrs);
                         if (TryGetNextCursor(bucketEl, out var cursor))
                         {
-                            var more = await FetchAdditionalGraphQlPagesAsync(bucketQuery, cursor, issuesAndPrs).ConfigureAwait(false);
-                            if (more.Truncated) truncated = true;
-                            if (more.RateLimited)
-                            {
-                                RecordRateLimit(more.ResetAt);
-                                warnings.Add("部分分页查询触发限流，结果可能不完整。");
-                            }
+                            truncated |= await FetchAdditionalGraphQlPagesAsync(PageGraphQlQuery, bucketQuery, cursor, MaxPagesPerBucket,
+                                bucket => { CollectGraphQlIssuesAndPrs(bucket, issuesAndPrs); return false; }, warnings).ConfigureAwait(false);
                         }
                     }
 
-                    if (includePrBranchCommits && data.TryGetProperty("updatedPrs", out var prsEl) && prsEl.ValueKind == JsonValueKind.Object)
+                    if (includePrBranchCommits)
                     {
-                        if (CollectPrBranchCommits(prsEl, canonicalLogin, dayStart, dayEndExclusive, commits))
-                            truncated = true;
-                        if (TryGetNextCursor(prsEl, out _))
-                            truncated = true;
+                        if (data.TryGetProperty("updatedPrs", out var prsEl) && prsEl.ValueKind == JsonValueKind.Object)
+                        {
+                            truncated |= CollectPrBranchCommits(prsEl, canonicalLogin, dayStart, dayEndExclusive, commits);
+                            if (TryGetNextCursor(prsEl, out var cursor))
+                            {
+                                truncated |= await FetchAdditionalGraphQlPagesAsync(PrCommitsPageGraphQlQuery, qUpdatedPrs, cursor, MaxPrPages,
+                                    bucket => CollectPrBranchCommits(bucket, canonicalLogin, dayStart, dayEndExclusive, commits), warnings).ConfigureAwait(false);
+                            }
+                        }
+                        else
+                        {
+                            warnings.Add("PR 分支提交查询失败，结果可能不完整。");
+                        }
                     }
                 }
                 else
@@ -707,7 +757,7 @@ internal sealed class CalendarVibeService
             // Channel B: REST `search/commits` for default-branch commits (direct push / merge / squash).
             var commitsChannelRateLimited = false;
             string? commitsRateLimitReset = null;
-            for (var page = 1; page <= MaxPagesPerBucket; page++)
+            for (var page = 1; page <= MaxCommitPages; page++)
             {
                 var restArgs = new List<string>
                 {
@@ -747,21 +797,24 @@ internal sealed class CalendarVibeService
 
                 var root = restDoc.RootElement;
                 if (root.TryGetProperty("incomplete_results", out var incEl) && incEl.ValueKind == JsonValueKind.True)
+                {
                     truncated = true;
+                    warnings.Add("GitHub 未搜完全部提交，结果可能不完整。");
+                }
                 var totalCount = root.TryGetProperty("total_count", out var tcEl) && tcEl.TryGetInt32(out var tc) ? tc : 0;
                 var pageItemCount = CollectRestCommits(root, dayStart, dayEndExclusive, commits);
                 if (pageItemCount < 100 || page * 100 >= totalCount)
                 {
-                    if (totalCount > MaxPagesPerBucket * 100) truncated = true;
+                    if (totalCount > MaxCommitPages * 100) truncated = true;
                     break;
                 }
-                if (page == MaxPagesPerBucket && totalCount > MaxPagesPerBucket * 100)
+                if (page == MaxCommitPages && totalCount > MaxCommitPages * 100)
                     truncated = true;
             }
 
             var rawItems = MaterializeRawItems(canonicalLogin, dayStart, dayEndExclusive, issuesAndPrs, commits);
             var status = commitsChannelRateLimited ? "rate_limited" : "ok";
-            var warningText = warnings.Count > 0 ? string.Join("；", warnings) : null;
+            var warningText = warnings.Count > 0 ? string.Join("；", warnings.Distinct(StringComparer.Ordinal)) : null;
             var fetchedAt = clock.GetUtcNow();
 
             var outcome = new AccountFetchOutcome(
@@ -776,10 +829,10 @@ internal sealed class CalendarVibeService
                 FetchedAtUtc: fetchedAt,
                 Items: rawItems);
 
-            // Only cache clean "ok" outcomes so transient rate-limit/network failures are never frozen.
-            if (status == "ok")
+            // Only cache complete outcomes: a failed or partial channel must be retried, not frozen into history.
+            if (warnings.Count == 0)
             {
-                memoryCache[cacheKey] = outcome;
+                Remember(cacheKey, outcome);
                 TryWriteDiskCache(dateStr, tzOffsetMinutes, includePrBranchCommits, login, outcome);
             }
 
@@ -791,43 +844,60 @@ internal sealed class CalendarVibeService
         }
     }
 
-    private async Task<(bool Truncated, bool RateLimited, string? ResetAt)> FetchAdditionalGraphQlPagesAsync(
+    private const string PartialPagesWarning = "部分 PR 与 Issue 查询失败，结果可能不完整。";
+
+    // Returns whether the result is known to be cut short. Failures also add a warning, which keeps it out of the cache.
+    private async Task<bool> FetchAdditionalGraphQlPagesAsync(
+        string document,
         string query,
         string initialCursor,
-        Dictionary<string, MutableIssueOrPr> target)
+        int maxPages,
+        Func<JsonElement, bool> collect,
+        List<string> warnings)
     {
         var cursor = initialCursor;
-        for (var page = 2; page <= MaxPagesPerBucket; page++)
+        var truncated = false;
+        for (var page = 2; page <= maxPages; page++)
         {
             var args = new List<string>
             {
                 "api", "graphql",
-                "-f", $"query={PageGraphQlQuery}",
+                "-f", $"query={document}",
                 "-f", $"q={query}",
                 "-f", $"cursor={cursor}",
             };
             var res = await runner.RunAsync(args, CommandTimeout, CancellationToken.None).ConfigureAwait(false);
-            if (res.ExitCode != 0 && IsRateLimited(res.Stderr, res.Stdout, out var resetAt))
-                return (true, true, resetAt);
-            if (res.TimedOut)
-                return (true, false, null);
-
-            using var doc = TryParseJson(res.Stdout);
-            if (doc is not null && HasGraphQlRateLimit(doc.RootElement))
-                return (true, true, FormatDefaultReset());
-            if (doc is null || !doc.RootElement.TryGetProperty("data", out var data) ||
+            string? resetAt = null;
+            using var doc = res.TimedOut ? null : TryParseJson(res.Stdout);
+            var limited = res.ExitCode != 0 && IsRateLimited(res.Stderr, res.Stdout, out resetAt);
+            if (!limited && doc is not null && HasGraphQlRateLimit(doc.RootElement))
+            {
+                limited = true;
+                resetAt = FormatDefaultReset();
+            }
+            if (limited)
+            {
+                RecordRateLimit(resetAt);
+                warnings.Add("部分分页查询触发限流，结果可能不完整。");
+                return true;
+            }
+            if (doc is null || doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object ||
                 !data.TryGetProperty("bucket", out var bucket) || bucket.ValueKind != JsonValueKind.Object)
             {
-                return (true, false, null);
+                warnings.Add(res.TimedOut ? "部分分页查询超时，结果可能不完整。" : PartialPagesWarning);
+                return true;
             }
+            if (HasGraphQlErrors(doc.RootElement))
+                warnings.Add(PartialPagesWarning);
 
-            CollectGraphQlIssuesAndPrs(bucket, target);
+            truncated |= collect(bucket);
             if (!TryGetNextCursor(bucket, out var next))
-                return (false, false, null);
+                return truncated;
             cursor = next;
         }
 
-        return (true, false, null);
+        return true;
     }
 
     private static void CollectGraphQlIssuesAndPrs(JsonElement bucket, Dictionary<string, MutableIssueOrPr> target)
@@ -956,7 +1026,7 @@ internal sealed class CalendarVibeService
                 }
             }
 
-            if (totalCommitsInPr > 50 && earliestSeen >= dayStart && earliestSeen < dayEndExclusive)
+            if (totalCommitsInPr > 50 && earliestSeen >= dayStart)
                 truncated = true;
         }
 
@@ -1262,13 +1332,14 @@ internal sealed class CalendarVibeService
         out AccountFetchOutcome outcome)
     {
         var nowUtc = clock.GetUtcNow();
-        var todayLocal = DateOnly.FromDateTime(nowUtc.ToOffset(TimeSpan.FromMinutes(tzOffsetMinutes)).DateTime);
-        var isHistorical = dateOnly < todayLocal;
+        // Judge by when the data was read, not by what day it is now: yesterday's half-day snapshot is not history.
+        var finalFrom = new DateTimeOffset(dateOnly.ToDateTime(TimeOnly.MinValue), TimeSpan.FromMinutes(tzOffsetMinutes))
+            .AddDays(1) + FinalizationDelay;
 
         if (memoryCache.TryGetValue(cacheKey, out var mem))
         {
             var ttl = mem.Status == "user_not_found" ? NotFoundMemoryTtl : TodayCacheTtl;
-            if ((isHistorical && mem.Status == "ok") || nowUtc - mem.FetchedAtUtc < ttl)
+            if ((mem.Status == "ok" && mem.FetchedAtUtc >= finalFrom) || nowUtc - mem.FetchedAtUtc < ttl)
             {
                 outcome = mem with { FromCache = true };
                 return true;
@@ -1291,7 +1362,7 @@ internal sealed class CalendarVibeService
                     entry.Status == "ok" &&
                     TryParseIso(entry.FetchedAtUtc, out var fetchedUtc))
                 {
-                    if (isHistorical || nowUtc - fetchedUtc < TodayCacheTtl)
+                    if (fetchedUtc >= finalFrom || nowUtc - fetchedUtc < TodayCacheTtl)
                     {
                         var hydrated = new AccountFetchOutcome(
                             Login: entry.Login,
@@ -1304,7 +1375,7 @@ internal sealed class CalendarVibeService
                             RateLimitResetAt: null,
                             FetchedAtUtc: fetchedUtc,
                             Items: entry.Items);
-                        memoryCache[cacheKey] = hydrated;
+                        Remember(cacheKey, hydrated);
                         outcome = hydrated;
                         return true;
                     }
@@ -1318,6 +1389,15 @@ internal sealed class CalendarVibeService
 
         outcome = null!;
         return false;
+    }
+
+    private void Remember(string cacheKey, AccountFetchOutcome outcome)
+    {
+        memoryCache[cacheKey] = outcome;
+        if (memoryCache.Count <= MaxMemoryEntries) return;
+        // Complete days are still on disk; dropping the oldest reads only costs a file read.
+        foreach (var stale in memoryCache.OrderBy(kv => kv.Value.FetchedAtUtc).Take(memoryCache.Count - MaxMemoryEntries * 3 / 4).ToArray())
+            memoryCache.TryRemove(stale);
     }
 
     private void TryWriteDiskCache(
@@ -1470,6 +1550,9 @@ internal sealed class CalendarVibeService
         cursor = end;
         return true;
     }
+
+    private static bool HasGraphQlErrors(JsonElement root) =>
+        root.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0;
 
     private static bool HasGraphQlUserNotFound(JsonElement root)
     {

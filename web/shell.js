@@ -106,7 +106,9 @@ async function api(path, body, raw = false, started = null) {
     redirect:'error', headers, cache:'no-store',
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
-      ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
+      ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
+      path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)

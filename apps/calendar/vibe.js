@@ -14,6 +14,8 @@ const LongeCalendarVibe = (() => {
 
   const LOGIN_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/
   const ALL_SCOPE = '__all__'
+  // Host limit for a single query (Calendar R-8). Larger scopes are split by person.
+  const MAX_LOGINS_PER_QUERY = 20
 
   const VIS_OPTIONS = [
     ['all', '全部仓库', '全部仓'],
@@ -24,6 +26,7 @@ const LongeCalendarVibe = (() => {
   let ctx = null
   let initialized = false
   let active = false
+  let opened = false
   let vibeDate = Almanac.todayStr()
 
   // Host gh CLI probe status
@@ -43,6 +46,7 @@ const LongeCalendarVibe = (() => {
   // Latest raw query response from Host for `(vibeDate, scopeKey)`
   let lastQueryKey = ''
   let lastResult = null
+  let lastError = ''
   let loading = false
   let querySeq = 0
   let saveQueue = Promise.resolve()
@@ -90,6 +94,47 @@ const LongeCalendarVibe = (() => {
     return vibeDate + '|' + people.map(p => `${p.id}:${p.name}:${p.logins.join(',')}`).join(';')
   }
 
+  // The offset in force on the day being read, which differs from today's across a DST change.
+  function tzOffsetFor(dateStr) {
+    const p = Almanac.parseDateStr(dateStr)
+    return -new Date(p.year, p.month - 1, p.day, 12).getTimezoneOffset()
+  }
+
+  function batchPeople(people) {
+    const batches = []
+    let count = Infinity
+    for (const p of people) {
+      if (count + p.logins.length > MAX_LOGINS_PER_QUERY) { batches.push([]); count = 0 }
+      batches[batches.length - 1].push(p)
+      count += p.logins.length
+    }
+    return batches
+  }
+
+  function mergeResults(parts) {
+    if (parts.length === 1) return parts[0]
+    const repos = new Map()
+    for (const r of parts.flatMap(p => p.summary?.byRepo || [])) {
+      const key = r.repo.toLowerCase()
+      const seen = repos.get(key)
+      repos.set(key, seen
+        ? { ...seen, isPrivate: seen.isPrivate || r.isPrivate, totalItems: seen.totalItems + r.totalItems }
+        : { ...r })
+    }
+    return {
+      fetchedAt: parts.map(p => p.fetchedAt || '').sort().at(-1),
+      fromCache: parts.every(p => p.fromCache),
+      truncated: parts.some(p => p.truncated),
+      warnings: [...new Set(parts.flatMap(p => p.warnings || []))],
+      accountStatuses: parts.flatMap(p => p.accountStatuses || []),
+      items: parts.flatMap(p => p.items || []).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.id.localeCompare(b.id)),
+      summary: {
+        byPerson: parts.flatMap(p => p.summary?.byPerson || []),
+        byRepo: [...repos.values()].sort((a, b) => b.totalItems - a.totalItems || a.repo.localeCompare(b.repo))
+      }
+    }
+  }
+
   function shiftDate(dateStr, delta) {
     const p = Almanac.parseDateStr(dateStr)
     const dt = new Date(p.year, p.month - 1, p.day + delta)
@@ -105,13 +150,21 @@ const LongeCalendarVibe = (() => {
       : vibeDate
   }
 
+  // A probe that timed out or failed says nothing about whether gh is installed or signed in.
+  function probeUnclear() {
+    return !!ghStatus && !ghStatus.authenticated && (!!ghStatus.probeFailed || (ghStatus.detail || '').includes('超时'))
+  }
+
   function renderGhLine() {
     const line = $('vibeGhLine')
     line.replaceChildren()
     const dot = el('span', 'vibeGhDot')
     let text = '正在检测本机 gh CLI…'
     if (ghStatus) {
-      if (!ghStatus.installed) {
+      if (probeUnclear()) {
+        dot.classList.add('warn')
+        text = '未能确认 gh 状态'
+      } else if (!ghStatus.installed) {
         dot.classList.add('bad')
         text = '未检测到本机 gh CLI'
       } else if (!ghStatus.authenticated) {
@@ -296,6 +349,7 @@ const LongeCalendarVibe = (() => {
       return
     }
     sec.hidden = false
+    if (filterRepo && !byRepo.some(r => r.repo.toLowerCase() === filterRepo.toLowerCase())) filterRepo = ''
     $('vibeClearRepoBtn').hidden = !filterRepo
     const rows = byRepo.map(r => {
       const btn = el('button', 'vibeRepoBtn')
@@ -362,7 +416,7 @@ const LongeCalendarVibe = (() => {
       const fetchedTime = (lastResult.fetchedAt || '').slice(11, 16)
       if (fetchedTime) metaParts.push(`${fetchedTime} 拉取`)
       if (lastResult.fromCache) metaParts.push('缓存')
-      if (lastResult.truncated) metaParts.push('已触及单类 300 条上限')
+      if (lastResult.truncated) metaParts.push('记录过多，可能未列全')
     }
     $('vibeMeta').textContent = metaParts.join(' · ')
 
@@ -461,9 +515,11 @@ const LongeCalendarVibe = (() => {
 
     if (ghUnavailable) {
       const empty = el('div', 'vibeEmpty')
-      empty.append(el('b', '', ghStatus.installed ? '本机 gh CLI 尚未登录' : '尚未检测到本机 gh CLI'))
+      const unclear = probeUnclear()
+      empty.append(el('b', '', unclear ? '未能确认 gh 状态' : ghStatus.installed ? '本机 gh CLI 尚未登录' : '尚未检测到本机 gh CLI'))
       const desc = el('p')
-      if (ghStatus.installed) {
+      if (unclear) desc.textContent = ghStatus.detail || '请稍后重新检测。'
+      else if (ghStatus.installed) {
         desc.append('在终端运行 ', el('code', '', 'gh auth login'), ' 登录 github.com 后，即可按本机权限统计公有与私有仓库的当日流水账。')
       } else {
         desc.append('先安装 GitHub CLI 并运行 ', el('code', '', 'gh auth login'), '，Longe 会直接复用本机 gh 权限且不读取令牌。')
@@ -485,7 +541,22 @@ const LongeCalendarVibe = (() => {
       return
     }
 
+    if (!lastResult) {
+      const empty = el('div', 'vibeEmpty')
+      if (lastError) {
+        const acts = el('div', 'vibeEmptyActs')
+        const retry = el('button', 'btn primary', '重试')
+        retry.type = 'button'
+        retry.onclick = () => void runQuery({ forceRefresh: false })
+        acts.append(retry)
+        empty.append(el('b', '', `没能读取 ${vibeDate} 的 GitHub 痕迹`), el('p', '', lastError), acts)
+      }
+      feed.replaceChildren(...(lastError ? [empty] : []))
+      return
+    }
+
     if (!items.length) {
+      const incomplete = warnings.length > 0 || lastResult.truncated || (lastResult.accountStatuses || []).some(s => s.status !== 'ok')
       const hasActiveFilter = filterKind !== 'all' || !!filterLogin || !!filterRepo || filterVisibility !== 'all' || filterHideMerges || !!filterQuery.trim()
       const empty = el('div', 'vibeEmpty')
       if (rawItems.length > 0 && hasActiveFilter) {
@@ -497,14 +568,16 @@ const LongeCalendarVibe = (() => {
         acts.append(clearBtn)
         empty.append(acts)
       } else {
-        empty.append(el('b', '', `${vibeDate} 暂无 GitHub 痕迹`), el('p', '', '当天没有检测到符合条件的新建 Issue/PR、合并 PR 或提交记录。'))
+        // Zero items next to a failure is not evidence of a quiet day (R-8).
+        if (incomplete) empty.append(el('b', '', `没能读全 ${vibeDate} 的 GitHub 痕迹`), el('p', '', '部分查询没有成功，不能据此判断当天没有产出。'))
+        else empty.append(el('b', '', `${vibeDate} 暂无 GitHub 痕迹`), el('p', '', '当天没有检测到符合条件的新建 Issue/PR、合并 PR 或提交记录。'))
         const acts = el('div', 'vibeEmptyActs')
         const prevBtn = el('button', 'btn quiet', '看前一天')
         prevBtn.type = 'button'
         prevBtn.onclick = () => void setVibeDate(shiftDate(vibeDate, -1))
         const refBtn = el('button', 'btn', '强制刷新')
         refBtn.type = 'button'
-        refBtn.onclick = () => void runQuery({ forceRefresh: true })
+        refBtn.onclick = () => void bootAndLoad(true)
         acts.append(prevBtn, refBtn)
         empty.append(acts)
       }
@@ -598,15 +671,23 @@ const LongeCalendarVibe = (() => {
     await runQuery({ forceRefresh: false })
   }
 
+  function toConfig(res) {
+    return {
+      defaultPersonId: res.defaultPersonId || null,
+      hideMerges: !!res.hideMerges,
+      people: Array.isArray(res.people) ? res.people : []
+    }
+  }
+
+  function samePeople(a, b) {
+    const shape = c => JSON.stringify([c.defaultPersonId, c.people.map(p => [p.id, p.name, !!p.isSelf, p.logins])])
+    return shape(a) === shape(b)
+  }
+
   async function loadConfig() {
     try {
-      const res = await ctx.ask('getVibeConfig', {})
-      if (typeof res.revision === 'number') ctx.setRevision(res.revision)
-      config = {
-        defaultPersonId: res.defaultPersonId || null,
-        hideMerges: !!res.hideMerges,
-        people: Array.isArray(res.people) ? res.people : []
-      }
+      // Reading must not advance the calendar's own revision: that is how it notices outside changes.
+      config = toConfig(await ctx.ask('getVibeConfig', {}))
       filterHideMerges = config.hideMerges
       $('vibeHideMerges').checked = filterHideMerges
       configLoaded = true
@@ -623,18 +704,24 @@ const LongeCalendarVibe = (() => {
     try {
       ghStatus = await window.Longe.calendarVibeStatus()
     } catch (err) {
-      ghStatus = { installed: false, authenticated: false, activeLogin: null, accounts: [], detail: ctx.explainError(err) }
+      ghStatus = { installed: false, authenticated: false, activeLogin: null, accounts: [], detail: ctx.explainError(err), probeFailed: true }
     }
   }
 
   async function runQuery({ forceRefresh = false } = {}) {
+    // Every call supersedes the one in flight, including calls answered from what is already shown.
+    const seq = ++querySeq
+    loading = false
+    lastError = ''
     resolveSelection()
     const people = scopePeople()
+    const scopeKey = currentScopeKey(people)
+    // Never show one day's or person's result under another's heading.
+    if (lastQueryKey !== scopeKey) lastResult = null
     renderPeopleList()
     rebuildAccountChooser()
 
     if (!ghStatus?.installed || !ghStatus?.authenticated || !people.length) {
-      loading = false
       lastResult = null
       lastQueryKey = ''
       renderReposSidebar()
@@ -642,7 +729,6 @@ const LongeCalendarVibe = (() => {
       return
     }
 
-    const scopeKey = currentScopeKey(people)
     if (!forceRefresh && lastResult && lastQueryKey === scopeKey) {
       renderReposSidebar()
       renderContent()
@@ -650,37 +736,41 @@ const LongeCalendarVibe = (() => {
     }
 
     if (typeof window.Longe.calendarVibeQuery !== 'function') return
-    const seq = ++querySeq
     loading = true
     renderContent()
 
     try {
-      const tzOffsetMinutes = -new Date().getTimezoneOffset()
-      const payload = {
-        date: vibeDate,
-        tzOffsetMinutes,
-        people: people.map(p => ({ id: p.id, name: p.name, logins: p.logins })),
-        forceRefresh,
-        includePrBranchCommits: true
+      const date = vibeDate
+      const parts = []
+      for (const batch of batchPeople(people)) {
+        parts.push(await window.Longe.calendarVibeQuery({
+          date,
+          tzOffsetMinutes: tzOffsetFor(date),
+          people: batch.map(p => ({ id: p.id, name: p.name, logins: p.logins })),
+          forceRefresh,
+          includePrBranchCommits: true
+        }))
+        if (seq !== querySeq) return
       }
-      const res = await window.Longe.calendarVibeQuery(payload)
-      if (seq !== querySeq || !active) return
-      lastResult = res
+      lastResult = mergeResults(parts)
       lastQueryKey = scopeKey
       loading = false
       renderPeopleList()
       renderReposSidebar()
       renderContent()
-      if (forceRefresh) ctx.setStatus('已刷新 GitHub 流水账', 'ok')
+      if (forceRefresh && active) ctx.setStatus('已刷新 GitHub 流水账', 'ok')
     } catch (err) {
       if (seq !== querySeq) return
       loading = false
-      ctx.setStatus(ctx.explainError(err), 'error')
+      lastError = ctx.explainError(err)
+      if (active) ctx.setStatus(lastError, 'error')
+      renderReposSidebar()
       renderContent()
     }
   }
 
   async function bootAndLoad(forceStatus = false) {
+    if (forceStatus) { loading = true; renderContent() }
     if (!configLoaded) await loadConfig()
     if (!ghStatus || forceStatus) await loadStatus()
     renderDateHeader()
@@ -763,7 +853,7 @@ const LongeCalendarVibe = (() => {
     $('vibeEditorTitle').textContent = person ? (person.implicit ? '自定义本人与账号组' : `编辑「${person.name}」`) : '添加追踪人物'
     $('vibePersonNameInput').value = person ? person.name : ''
     $('vibeLoginInput').value = ''
-    $('vibePersonSelfCheck').checked = person ? !!person.isSelf : config.people.every(p => !p.isSelf)
+    $('vibePersonSelfCheck').checked = person ? !!person.isSelf : effectivePeople().every(p => !p.isSelf)
     $('vibeEditorDeleteBtn').hidden = !editingId
     showEditorError('')
     renderEditorChips()
@@ -838,18 +928,18 @@ const LongeCalendarVibe = (() => {
       try {
         const peoplePayload = nextPeople ?? config.people
         const defaultPayload = nextPeople ? (nextDefaultId || null) : config.defaultPersonId
+        // The calendar's revision moves with every event and journal edit, so read the current one and
+        // only refuse when the people themselves changed elsewhere.
+        const current = await ctx.ask('getVibeConfig', {})
+        if (!samePeople(toConfig(current), config)) throw new Error('STALE')
         const res = await ctx.ask('saveVibeConfig', {
-          revision: ctx.getRevision(),
+          revision: current.revision,
           defaultPersonId: defaultPayload,
           hideMerges: filterHideMerges,
           people: peoplePayload
         })
-        if (typeof res.revision === 'number') ctx.setRevision(res.revision)
-        config = {
-          defaultPersonId: res.defaultPersonId || null,
-          hideMerges: !!res.hideMerges,
-          people: Array.isArray(res.people) ? res.people : []
-        }
+        if (ctx.getRevision() === current.revision) ctx.setRevision(res.revision)
+        config = toConfig(res)
         if (closeAfter) {
           const savedMatch = selectId ? config.people.find(p => p.id === selectId) : null
           if (savedMatch) selectedPersonId = savedMatch.id
@@ -865,7 +955,12 @@ const LongeCalendarVibe = (() => {
         const msg = err?.detail || ctx.explainError(err)
         if (closeAfter) showEditorError(msg)
         else ctx.setStatus(msg, 'error')
-        if (err?.message === 'STALE') await loadConfig()
+        if (err?.message === 'STALE') {
+          await loadConfig()
+          renderPeopleList()
+          rebuildAccountChooser()
+          renderContent()
+        }
       }
     }
     saveQueue = saveQueue.then(run, run)
@@ -924,7 +1019,7 @@ const LongeCalendarVibe = (() => {
     $('vibeTodayBtn').onclick = () => void setVibeDate(Almanac.todayStr())
     $('vibePrevDayBtn').onclick = () => void setVibeDate(shiftDate(vibeDate, -1))
     $('vibeNextDayBtn').onclick = () => void setVibeDate(shiftDate(vibeDate, 1))
-    $('vibeRefreshBtn').onclick = () => void runQuery({ forceRefresh: true })
+    $('vibeRefreshBtn').onclick = () => void bootAndLoad(true)
     $('vibeToDraftBtn').onclick = () => void pushFeedToJournalDraft()
     $('vibeClearRepoBtn').onclick = () => { filterRepo = ''; renderReposSidebar(); renderContent() }
 
@@ -988,7 +1083,9 @@ const LongeCalendarVibe = (() => {
     if (!initialized) return
     active = true
     const calDate = ctx.getSelectedDate()
-    if (calDate && !lastResult) vibeDate = calDate
+    // Later calendar selections arrive through syncDate; returning must not undo the day picked here.
+    if (calDate && !opened) vibeDate = calDate
+    opened = true
     renderDateHeader()
     void bootAndLoad(false)
   }

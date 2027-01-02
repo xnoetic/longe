@@ -656,6 +656,166 @@ public sealed class CalendarVibeTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(pausedHome, "cache", "calendar-vibe")));
     }
 
+    private const string EmptyBucket = """{ "issueCount": 0, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }""";
+    private const string NoCommits = """{ "total_count": 0, "incomplete_results": false, "items": [] }""";
+
+    private static string FirstAnswer(string? created = null, string? updatedPrs = null, string errors = "") =>
+        $$"""{ "data": { "user": { "login": "alice", "name": "Alice", "avatarUrl": null }, "created": {{created ?? EmptyBucket}}, "merged": {{EmptyBucket}}, "closed": {{EmptyBucket}}, "updatedPrs": {{updatedPrs ?? EmptyBucket}} }{{errors}} }""";
+
+    private static string PrBucket(int number, int totalCommits, string? nextCursor, params (string Sha, string AuthoredAt)[] commits) =>
+        $$"""{ "issueCount": 2, "pageInfo": { "hasNextPage": {{(nextCursor is null ? "false" : "true")}}, "endCursor": {{(nextCursor is null ? "null" : $"\"{nextCursor}\"")}} }, "nodes": [{ "number": {{number}}, "repository": { "nameWithOwner": "xnoetic/longe", "isPrivate": false }, "commits": { "totalCount": {{totalCommits}}, "nodes": [{{string.Join(",", commits.Select(c => $$"""{ "commit": { "oid": "{{c.Sha}}", "authoredDate": "{{c.AuthoredAt}}", "messageHeadline": "work {{c.Sha}}", "parents": { "totalCount": 1 }, "author": { "user": { "login": "alice" } } } }"""))}}] } }] }""";
+
+    private static CalendarVibeQueryInput AliceOn(string date) =>
+        new(date, 480, [new CalendarVibePersonInput("p_a", "Alice", ["alice"])]);
+
+    private static bool IsGraphQl(IReadOnlyList<string> args) => args.Count >= 2 && args[1] == "graphql";
+
+    [Fact]
+    public async Task A12_Cache_DayReadBeforeItEnded_IsNotHistoryTomorrow()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2027, 1, 2, 4, 0, 0, TimeSpan.Zero)); // 12:00 on 01-02
+        var reads = 0;
+        var runner = new StubGhRunner(args =>
+        {
+            if (IsGraphQl(args)) Interlocked.Increment(ref reads);
+            return Task.FromResult(new GhCommandResult(0, IsGraphQl(args) ? FirstAnswer() : NoCommits, ""));
+        });
+        var svc = new CalendarVibeService(home, null, runner, clock: clock);
+        await svc.QueryAsync(AliceOn("2027-01-02"), CancellationToken.None);
+        Assert.Equal(1, reads);
+
+        // 00:05 the next day. Neither the memory nor the disk copy of the half day may answer.
+        clock.Advance(TimeSpan.FromHours(12) + TimeSpan.FromMinutes(5));
+        var restarted = new CalendarVibeService(home, null, runner, clock: clock);
+        Assert.False((await restarted.QueryAsync(AliceOn("2027-01-02"), CancellationToken.None)).FromCache);
+        Assert.Equal(2, reads);
+        Assert.False((await svc.QueryAsync(AliceOn("2027-01-02") with { ForceRefresh = true }, CancellationToken.None)).FromCache);
+        Assert.Equal(3, reads);
+
+        // Read five minutes after midnight, the search index may still lag: that copy expires as well.
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var before = reads;
+        Assert.False((await svc.QueryAsync(AliceOn("2027-01-02"), CancellationToken.None)).FromCache);
+        Assert.Equal(before + 1, reads);
+
+        // Read after the day settled: final, however long ago.
+        clock.Advance(TimeSpan.FromDays(30));
+        Assert.True((await svc.QueryAsync(AliceOn("2027-01-02"), CancellationToken.None)).FromCache);
+        Assert.Equal(before + 1, reads);
+    }
+
+    [Theory]
+    [InlineData("commits-timeout")]
+    [InlineData("commits-failed")]
+    [InlineData("commits-incomplete")]
+    [InlineData("graphql-partial")]
+    [InlineData("page-timeout")]
+    [InlineData("page-rate-limited")]
+    public async Task A12_Query_IncompleteHistory_WarnsAndIsReadAgain(string fault)
+    {
+        var clock = new FakeClock(new DateTimeOffset(2027, 1, 2, 4, 0, 0, TimeSpan.Zero));
+        var broken = true;
+        var morePages = """{ "issueCount": 101, "pageInfo": { "hasNextPage": true, "endCursor": "c1" }, "nodes": [] }""";
+        var runner = new StubGhRunner(args =>
+        {
+            GhCommandResult answer;
+            if (!IsGraphQl(args))
+            {
+                answer = !broken ? new(0, NoCommits, "") : fault switch
+                {
+                    "commits-timeout" => new(-1, "", "", TimedOut: true),
+                    "commits-failed" => new(1, "", "gh: HTTP 502"),
+                    "commits-incomplete" => new(0, """{ "total_count": 0, "incomplete_results": true, "items": [] }""", ""),
+                    _ => new(0, NoCommits, ""),
+                };
+            }
+            else if (ArgValue(args, "cursor=") is not null)
+            {
+                answer = fault == "page-timeout" ? new(-1, "", "", TimedOut: true) : new(1, "", "gh: API rate limit exceeded (HTTP 403)");
+            }
+            else
+            {
+                answer = !broken ? new(0, FirstAnswer(), "") : fault switch
+                {
+                    "graphql-partial" => new(1, FirstAnswer(created: "null", errors: """, "errors": [{ "type": "SERVICE_UNAVAILABLE", "path": ["created"], "message": "boom" }]"""), "gh: boom"),
+                    "page-timeout" or "page-rate-limited" => new(0, FirstAnswer(created: morePages), ""),
+                    _ => new(0, FirstAnswer(), ""),
+                };
+            }
+            return Task.FromResult(answer);
+        });
+        var svc = new CalendarVibeService(home, null, runner, clock: clock);
+
+        var first = await svc.QueryAsync(AliceOn("2027-01-01"), CancellationToken.None);
+        Assert.NotEmpty(first.Warnings);
+        Assert.False(File.Exists(Path.Combine(home, "cache", "calendar-vibe", "2027-01-01", "alice.json")));
+
+        broken = false;
+        var second = await svc.QueryAsync(AliceOn("2027-01-01"), CancellationToken.None);
+        Assert.False(second.FromCache);
+        Assert.Empty(second.Warnings);
+    }
+
+    [Fact]
+    public async Task A12_Query_PrCommits_SurviveLaterUpdates_AndFollowPages()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2027, 1, 4, 4, 0, 0, TimeSpan.Zero));
+        var queries = new ConcurrentBag<string>();
+        var runner = new StubGhRunner(args =>
+        {
+            if (!IsGraphQl(args)) return Task.FromResult(new GhCommandResult(0, NoCommits, ""));
+            if (ArgValue(args, "cursor=") is { } cursor)
+            {
+                Assert.Equal("next-prs", cursor);
+                queries.Add(ArgValue(args, "q=")!);
+                return Task.FromResult(new GhCommandResult(0, $$"""{ "data": { "bucket": {{PrBucket(2, 1, null, ("bbb2222222", "2027-01-01T05:00:00Z"))}} } }""", ""));
+            }
+            queries.Add(ArgValue(args, "qUpdatedPrs=")!);
+            return Task.FromResult(new GhCommandResult(0, FirstAnswer(updatedPrs: PrBucket(1, 2, "next-prs",
+                ("aaa1111111", "2027-01-01T04:00:00Z"), ("ccc3333333", "2027-01-03T04:00:00Z"))), ""));
+        });
+
+        var res = await new CalendarVibeService(home, null, runner, clock: clock).QueryAsync(AliceOn("2027-01-01"), CancellationToken.None);
+
+        Assert.Equal(["bbb2222222", "aaa1111111"], res.Items.Select(i => i.Sha));
+        Assert.Equal([2, 1], res.Items.Select(i => i.SourcePrNumber));
+        Assert.False(res.Truncated);
+        // A PR worked on that day and touched again on 01-03 only matches an open-ended lower bound.
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, q =>
+        {
+            Assert.Contains("updated:>=2027-01-01T00:00:00+08:00", q);
+            Assert.Contains("created:<=2027-01-01T23:59:59+08:00", q);
+        });
+    }
+
+    [Fact]
+    public async Task A12_Query_LongPr_WhoseVisibleCommitsAreAllLater_IsMarkedTruncated()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2027, 1, 4, 4, 0, 0, TimeSpan.Zero));
+        var runner = new StubGhRunner(args => Task.FromResult(new GhCommandResult(0, IsGraphQl(args)
+            ? FirstAnswer(updatedPrs: PrBucket(1, 51, null, ("ccc3333333", "2027-01-03T04:00:00Z")))
+            : NoCommits, "")));
+
+        var res = await new CalendarVibeService(home, null, runner, clock: clock).QueryAsync(AliceOn("2027-01-01"), CancellationToken.None);
+
+        Assert.Empty(res.Items);
+        Assert.True(res.Truncated);
+    }
+
+    [Fact]
+    public async Task A12_GhRunner_AlwaysAsksGithubCom()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var gh = Path.Combine(home, "fake-gh");
+        await File.WriteAllTextAsync(gh, "#!/bin/sh\nprintf '%s' \"$GH_HOST\"\n");
+        File.SetUnixFileMode(gh, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var res = await new ProcessGhCliRunner(() => gh).RunAsync(["--version"], TimeSpan.FromSeconds(10), CancellationToken.None);
+
+        Assert.Equal("github.com", res.Stdout);
+    }
+
     [Fact]
     public async Task A12_HttpRoutes_AuthGate_UrlWhitelist_And_WorkerVibeConfigPersistence()
     {

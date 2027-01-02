@@ -82,9 +82,9 @@
 
 1. **宿主采集与缓存层（`Longe.Host`）**：
    - `GET /api/calendar/vibe/status`：只读探测本机 `gh` CLI 安装与登录状态，返回当前激活账号 `activeLogin` 与已登录账号元数据（不含令牌）。
-   - `POST /api/calendar/vibe/query`：按本机自然日（`YYYY-MM-DD` 与时区偏移）和人物/账号列表执行双通道采集——GraphQL `search(type: ISSUE)` 拉取当日新建 Issue/PR、关闭 Issue、合并 PR 与活跃 PR 分支 commits，REST `search/commits` 补齐默认分支 commits，按 `(repo, sha)` 去重并合并同对象同日多动作；提供按人物/账号/类型/仓库/可见性/合并提交/关键词筛选与汇总统计（总计、按人物、按仓库、24 小时活跃分布）。
+   - `POST /api/calendar/vibe/query`：按本机自然日（`YYYY-MM-DD` 与时区偏移）和人物/账号列表执行双通道采集——GraphQL `search(type: ISSUE)` 拉取当日新建 Issue/PR、关闭 Issue、合并 PR 与活跃 PR 分支 commits（含当日之后又更新过的 PR），REST `search/commits` 补齐默认分支 commits，按 `(repo, sha)` 去重并合并同对象同日多动作；提供按人物/账号/类型/仓库/可见性/合并提交/关键词筛选与汇总统计（总计、按人物、按仓库、24 小时活跃分布）。
    - `POST /api/calendar/vibe/open`：校验 `https://github.com/...` 白名单后由宿主打开系统默认浏览器查看对应 PR/Issue/Commit。
-   - **缓存与保护**：按 `(date, login)` 提供 SingleFlight 去重与「内存 + 宿主私有磁盘目录 `<home>/cache/calendar-vibe/`」两级缓存（当日 5 分钟 TTL、历史日期落盘供离线回看，`forceRefresh=true` 强制重拉；`STORAGE_PAUSED` 时不写盘）；单账号不存在或限流局部标出，绝不将失败伪装为 0 条记录。
+   - **缓存与保护**：按 `(date, login)` 提供 SingleFlight 去重与「内存 + 宿主私有磁盘目录 `<home>/cache/calendar-vibe/`」两级缓存（5 分钟 TTL；该日结束满 10 分钟后取得的完整结果才长期保留供离线回看，不完整的结果不缓存，`forceRefresh=true` 强制重拉；`STORAGE_PAUSED` 时不写盘）；单账号不存在或限流局部标出，绝不将失败伪装为 0 条记录。
 2. **日历 Worker 配置层（`Longe.Calendar.Worker`）**：
    - 新增 `getVibeConfig` 与 `saveVibeConfig` 两个私有操作，以 `vibe-config.json` 原子保存追踪人物与 GitHub 账号绑定关系（上限 30 人物 × 10 账号，login 忽略大小写全局唯一，乐观锁 `revision` 校验与 `STORAGE_PAUSED` 保护）。
 3. **宿主外壳桥接（`web/shell.js`）**：

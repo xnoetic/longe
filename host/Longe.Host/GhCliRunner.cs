@@ -52,6 +52,8 @@ internal sealed class ProcessGhCliRunner : IGhCliRunner
             psi.ArgumentList.Add(arg);
 
         // Keep `gh` strictly non-interactive and color-free; never touch or inject tokens.
+        // R-8 only covers github.com; a user-level GH_HOST would silently query an enterprise instance instead.
+        psi.Environment["GH_HOST"] = "github.com";
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
         psi.Environment["NO_COLOR"] = "1";
         psi.Environment["CLICOLOR"] = "0";
@@ -113,7 +115,8 @@ internal sealed class ProcessGhCliRunner : IGhCliRunner
 
     internal static string? ResolveGhExecutable()
     {
-        var names = OperatingSystem.IsWindows() ? new[] { "gh.exe", "gh.cmd", "gh" } : new[] { "gh" };
+        // A .cmd shim re-parses arguments through cmd.exe, which would break the argument-list guarantee.
+        var name = OperatingSystem.IsWindows() ? "gh.exe" : "gh";
         var dirs = new List<string>();
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -121,7 +124,8 @@ internal sealed class ProcessGhCliRunner : IGhCliRunner
         {
             if (string.IsNullOrWhiteSpace(dir)) return;
             var trimmed = dir.Trim();
-            if (trimmed.Length > 0 && seen.Add(trimmed))
+            // A relative PATH entry would resolve against the working directory.
+            if (Path.IsPathFullyQualified(trimmed) && seen.Add(trimmed))
                 dirs.Add(trimmed);
         }
 
@@ -159,12 +163,9 @@ internal sealed class ProcessGhCliRunner : IGhCliRunner
 
         foreach (var dir in dirs)
         {
-            foreach (var name in names)
-            {
-                var candidate = Path.Combine(dir, name);
-                if (File.Exists(candidate))
-                    return candidate;
-            }
+            var candidate = Path.Combine(dir, name);
+            if (File.Exists(candidate))
+                return candidate;
         }
 
         return null;

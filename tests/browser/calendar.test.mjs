@@ -61,6 +61,15 @@ if (args[0] === 'api' && args[1] === 'graphql') {
   const date = m ? m[1] : '2027-05-05'
   const tz = m ? m[2] : 'Z'
   const ts = hhmm => \`\${date}T\${hhmm}:00\${tz}\`
+  // 2027-05-03: GitHub is down. 2027-05-02: an empty day that answers slowly.
+  if (date === '2027-05-03') {
+    process.stderr.write('gh: HTTP 502')
+    process.exit(1)
+  }
+  if (date === '2027-05-02') {
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    if (process.env.LONGE_GH_LOG) appendFileSync(process.env.LONGE_GH_LOG, 'slow day answered\\n')
+  }
   if (date === '2027-05-04' && login.toLowerCase() === 'peer-dev') {
     process.stdout.write(JSON.stringify({
       data: { user: null, created: emptySearch, merged: emptySearch, closed: emptySearch, updatedPrs: emptySearch },
@@ -611,6 +620,12 @@ process.exit(1)
   await frame.locator('#tabVibe[aria-selected="true"]').waitFor()
   await frame.locator('#viewVibe:not([hidden])').waitFor()
 
+  // The local gh account already stands for the user, so a newly added person is someone else by default.
+  await frame.locator('#vibeGhLine').filter({ hasText: 'EanCuznaivy' }).waitFor()
+  await frame.locator('#vibeAddPersonBtn').click()
+  assert.equal(await frame.locator('#vibePersonSelfCheck').isChecked(), false)
+  await frame.locator('#vibeEditorCancelBtn').click()
+
   // Default self (`EanCuznaivy`) traces on 2027-05-05
   await frame.locator('#vibeGhLine').filter({ hasText: 'EanCuznaivy' }).waitFor()
   await frame.locator('#vibeFeed .vibeRow').first().waitFor()
@@ -740,6 +755,58 @@ process.exit(1)
   await frame.getByRole('dialog', { name: '选择日期' }).locator('button[data-date="2027-05-05"]').click()
   await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
   assert.equal(await frame.locator('#vibeWarnings').isHidden(), true)
+
+  // A failed day says so and offers a retry; it is never reported as a day without activity (R-8).
+  const pickVibeDay = async date => {
+    await frame.locator('#vibeDateBtn').click()
+    await frame.getByRole('dialog', { name: '选择日期' }).locator(`button[data-date="${date}"]`).click()
+  }
+  await pickVibeDay('2027-05-03')
+  await frame.locator('#vibeFeed .vibeEmpty').filter({ hasText: '没能读全 2027-05-03' }).waitFor()
+  assert.equal(await frame.locator('#vibeFeed').getByText('暂无 GitHub 痕迹').count(), 0)
+  assert.equal(await frame.locator('#vibeToDraftBtn').isHidden(), true)
+  await page.screenshot({ path: join(report, 'calendar-vibe-failed-day.png') })
+
+  // Leaving a slow day before it answers: its late result must not land under the day now shown.
+  const slowAnswers = () => readFileSync(ghLog, 'utf8').split('slow day answered').length - 1
+  const afterSlow = async count => {
+    for (let i = 0; i < 100 && slowAnswers() < count; i++) await page.waitForTimeout(100)
+    assert.ok(slowAnswers() >= count, 'The slow day never answered')
+    await page.waitForTimeout(1500)
+  }
+  await pickVibeDay('2027-05-05')
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
+  await pickVibeDay('2027-05-02')
+  await frame.locator('#vibeFeed .vibeSkelRow').first().waitFor()
+  await pickVibeDay('2027-05-05')
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor()
+  await afterSlow(3)
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 9)
+
+  // Leaving the tab during a refresh must not leave the page loading for ever, nor lose the day picked there.
+  await pickVibeDay('2027-05-02')
+  await frame.locator('#vibeFeed .vibeEmpty').filter({ hasText: '2027-05-02 暂无 GitHub 痕迹' }).waitFor()
+  const answered = slowAnswers()
+  await frame.locator('#vibeRefreshBtn').click()
+  await frame.locator('#vibeFeed .vibeSkelRow').first().waitFor()
+  await frame.locator('#tabCalendar').click()
+  await afterSlow(answered + 3)
+  await frame.locator('#tabVibe').click()
+  await frame.locator('#vibeFeed .vibeEmpty').filter({ hasText: '2027-05-02 暂无 GitHub 痕迹' }).waitFor()
+
+  // More than 20 accounts in all: "全部人物" is asked in batches instead of being refused.
+  for (const team of ['ta', 'tb']) {
+    await frame.locator('#vibeAddPersonBtn').click()
+    await frame.locator('#vibePersonNameInput').fill('小组 ' + team)
+    await frame.locator('#vibeLoginInput').fill(Array.from({ length: 10 }, (_, i) => `${team}-${i}`).join(','))
+    await frame.locator('#vibeEditorSaveBtn').click()
+    await frame.locator('#vibePersonEditor').waitFor({ state: 'hidden' })
+  }
+  await pickVibeDay('2027-05-05')
+  await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '全部人物' }).click()
+  await frame.locator('#vibeFeed .vibeRow').nth(8).waitFor({ timeout: 60000 })
+  assert.equal(await frame.locator('#vibeFeed .vibeRow').count(), 9)
+  assert.equal(await frame.locator('#vibeCompare .vibeCompRow').count(), 4)
 
   // "填入当日日志" switches to Calendar tab and appends to draft without auto-saving
   await frame.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).click()
