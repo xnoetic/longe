@@ -72,6 +72,146 @@ public sealed class TaiweiEndToEndTests : IDisposable
         Assert.True(p.ExitCode == 0, $"git {string.Join(' ', args)} failed ({p.ExitCode}): {err}");
     }
 
+    private sealed class NonPumpingSynchronizationContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            // Intentionally does not pump while the owning thread is synchronously blocked.
+            // Any continuation capturing this context would deadlock immediately.
+        }
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    // Host R-102 · S-104 · #376. Normal subprocess execution returns stdout, non-zero exit returns null,
+    // and calling synchronously from a non-pumping SynchronizationContext does not deadlock.
+    [Fact]
+    public void RunProcess_NormalExecution_ReturnsExpectedStdout_AndAvoidsSyncContextDeadlock()
+    {
+        var version = TaiweiGovernanceCenter.RunProcess("git", dir, ["--version"], TimeSpan.FromSeconds(5));
+        Assert.NotNull(version);
+        Assert.Contains("git version", version, StringComparison.OrdinalIgnoreCase);
+
+        // Non-zero exit (plain temp directory is not a git repo) must return null.
+        var notARepo = TaiweiGovernanceCenter.RunGit(dir, TimeSpan.FromSeconds(5), "rev-parse", "--git-dir");
+        Assert.Null(notARepo);
+
+        // Calling synchronously under a non-pumping SynchronizationContext must complete without deadlocking.
+        var prevCtx = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new NonPumpingSynchronizationContext());
+        try
+        {
+            var underSyncCtx = TaiweiGovernanceCenter.RunProcess("git", dir, ["--version"], TimeSpan.FromSeconds(5));
+            Assert.NotNull(underSyncCtx);
+            Assert.Contains("git version", underSyncCtx, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(prevCtx);
+        }
+    }
+
+    // Host R-102 · S-104 · #376. Subprocess writing >128 KiB to stderr (exceeding OS pipe buffer) while also
+    // writing stdout must be drained concurrently without deadlocking and return the complete stdout.
+    [Fact]
+    public void RunProcess_LargeStderrOver128KiB_DoesNotDeadlock_AndReturnsExpectedStdout()
+    {
+        const int firstStderrBytes = 256 * 1024;
+        const int stdoutChunkBytes = 128 * 1024;
+        const int secondStderrBytes = 128 * 1024;
+        var script =
+            $"import sys\n" +
+            $"sys.stderr.write('E' * {firstStderrBytes})\n" +
+            $"sys.stderr.flush()\n" +
+            $"sys.stdout.write('A' * {stdoutChunkBytes})\n" +
+            $"sys.stdout.flush()\n" +
+            $"sys.stderr.write('F' * {secondStderrBytes})\n" +
+            $"sys.stderr.flush()\n" +
+            $"sys.stdout.write('STDOUT_DONE\\n')\n" +
+            $"sys.stdout.flush()\n";
+
+        var stdout = TaiweiGovernanceCenter.RunProcess("python3", dir, ["-c", script], TimeSpan.FromSeconds(15));
+        Assert.NotNull(stdout);
+        var normalized = stdout!.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(new string('A', stdoutChunkBytes) + "STDOUT_DONE\n", normalized);
+    }
+
+    // Host R-102 · S-104 · #376. Hanging subprocess that keeps stdout open must time out promptly,
+    // kill its entire process tree, and return null without waiting for the default 5s timeout or leaking processes.
+    [Fact]
+    public async Task RunProcess_HangingSubprocess_TimesOutPromptlyKillsTreeAndReturnsNull()
+    {
+        var pidFile = Path.Combine(dir, "hang.pids");
+        var timeout = TimeSpan.FromMilliseconds(350);
+        var sw = Stopwatch.StartNew();
+        string? result;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            const string shScript =
+                "sleep 60 &\n" +
+                "child=$!\n" +
+                "printf '%s\\n%s\\n' \"$$\" \"$child\" > \"$1\"\n" +
+                "printf 'partial-stdout-never-closed'\n" +
+                "wait \"$child\"\n";
+            result = TaiweiGovernanceCenter.RunProcess("/bin/sh", dir, ["-c", shScript, "_", pidFile], timeout);
+        }
+        else
+        {
+            const string pyScript =
+                "import os, sys, time\n" +
+                "open(sys.argv[1], 'w').write(str(os.getpid()) + '\\n')\n" +
+                "sys.stdout.write('partial-stdout-never-closed')\n" +
+                "sys.stdout.flush()\n" +
+                "time.sleep(60)\n";
+            result = TaiweiGovernanceCenter.RunProcess("python3", dir, ["-c", pyScript, pidFile], timeout);
+        }
+
+        sw.Stop();
+        Assert.Null(result);
+        // Child sleeps 60s; allow generous headroom for Kill(entireProcessTree: true) under heavy parallel CI load.
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(10), $"Expected prompt timeout (<10s vs 60s hang), took {sw.Elapsed.TotalMilliseconds:F0}ms");
+
+        if (File.Exists(pidFile))
+        {
+            var pids = File.ReadAllLines(pidFile)
+                .Select(line => int.TryParse(line.Trim(), out var pid) ? pid : -1)
+                .Where(pid => pid > 0)
+                .ToArray();
+
+            var deadline = Stopwatch.StartNew();
+            while (deadline.Elapsed < TimeSpan.FromSeconds(3) && pids.Any(IsProcessAlive))
+                await Task.Delay(50);
+
+            foreach (var pid in pids)
+                Assert.False(IsProcessAlive(pid), $"Timed-out subprocess PID {pid} was not terminated.");
+        }
+
+        // Also verify async helper directly with short timeout returns null promptly.
+        var asyncSw = Stopwatch.StartNew();
+        var asyncResult = !OperatingSystem.IsWindows()
+            ? await TaiweiGovernanceCenter.RunProcessAsync("/bin/sh", dir, ["-c", "printf partial; exec sleep 60"], TimeSpan.FromMilliseconds(250))
+            : await TaiweiGovernanceCenter.RunProcessAsync("python3", dir, ["-c", "import sys,time; sys.stdout.write('partial'); sys.stdout.flush(); time.sleep(60)"], TimeSpan.FromMilliseconds(250));
+        asyncSw.Stop();
+        Assert.Null(asyncResult);
+        Assert.True(asyncSw.Elapsed < TimeSpan.FromSeconds(10), $"Expected prompt async timeout (<10s vs 60s hang), took {asyncSw.Elapsed.TotalMilliseconds:F0}ms");
+    }
+
     [Fact]
     public void A181_ExternalGitWatcher_CountsLocalWorktreeAndLocalCommits_ExcludesRemote_StoresZeroPaths()
     {

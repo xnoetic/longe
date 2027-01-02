@@ -435,31 +435,134 @@ public sealed class TaiweiGovernanceCenter
         return (totalWtFiles, localCommitShas.Count, opaqueHash);
     }
 
-    private static string? RunGit(string cwd, params string[] args)
+    internal static readonly TimeSpan DefaultGitTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>R-102 · S-104 · #376. Runs a short-lived local git inspection command with bounded timeout.</summary>
+    internal static string? RunGit(string cwd, params string[] args) =>
+        RunGit(cwd, DefaultGitTimeout, args);
+
+    internal static string? RunGit(string cwd, TimeSpan timeout, params string[] args)
     {
+        var gitArgs = new string[args.Length + 3];
+        gitArgs[0] = "--no-optional-locks";
+        gitArgs[1] = "-c";
+        gitArgs[2] = "core.fsmonitor=false";
+        args.CopyTo(gitArgs, 3);
+        return RunProcess("git", cwd, gitArgs, timeout);
+    }
+
+    /// <summary>R-102 · S-104 · #376. Runs a subprocess synchronously via a ThreadPool offload so callers on a
+    /// single-threaded <see cref="SynchronizationContext"/> cannot deadlock, while concurrently draining stdout/stderr
+    /// and enforcing <paramref name="timeout"/> via process-tree termination.</summary>
+    internal static string? RunProcess(
+        string fileName,
+        string workingDirectory,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout)
+    {
+        if (timeout <= TimeSpan.Zero) return null;
+        return Task.Run(() => RunProcessAsync(fileName, workingDirectory, arguments, timeout))
+            .GetAwaiter()
+            .GetResult();
+    }
+
+    /// <summary>R-102 · S-104 · #376. Concurrently drains stdout and stderr while waiting for exit under a strict
+    /// timeout. Kills the entire process tree on timeout/cancellation and observes cancelled reader tasks to avoid
+    /// pipe deadlocks, handle leaks, and unobserved task exceptions.</summary>
+    internal static async Task<string?> RunProcessAsync(
+        string fileName,
+        string workingDirectory,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        if (timeout <= TimeSpan.Zero || cancellationToken.IsCancellationRequested) return null;
+
+        Process? proc = null;
+        CancellationTokenSource? cts = null;
+        Task<string>? stdoutTask = null;
+        Task? stderrTask = null;
+        var completed = false;
+
         try
         {
-            var psi = new ProcessStartInfo("git")
+            var psi = new ProcessStartInfo(fileName)
             {
-                WorkingDirectory = cwd,
+                WorkingDirectory = workingDirectory,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
             };
-            psi.ArgumentList.Add("--no-optional-locks");
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add("core.fsmonitor=false");
-            foreach (var a in args) psi.ArgumentList.Add(a);
-            using var proc = Process.Start(psi);
+            foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+
+            proc = Process.Start(psi);
             if (proc == null) return null;
-            var stdout = proc.StandardOutput.ReadToEnd();
-            if (!proc.WaitForExit(5000)) { try { proc.Kill(true); } catch { } return null; }
+
+            try { proc.StandardInput.Close(); } catch { }
+
+            cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(timeout);
+
+            // Drain stdout and stderr concurrently before awaiting exit so large stderr/stdout output
+            // cannot fill OS pipe buffers and deadlock the child process.
+            stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            stderrTask = proc.StandardError.BaseStream.CopyToAsync(Stream.Null, cts.Token);
+
+            await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            var stdout = await stdoutTask.WaitAsync(cts.Token).ConfigureAwait(false);
+            await stderrTask.WaitAsync(cts.Token).ConfigureAwait(false);
+
+            completed = true;
             return proc.ExitCode == 0 ? stdout : null;
         }
         catch
         {
             return null;
+        }
+        finally
+        {
+            if (proc != null)
+            {
+                if (!completed)
+                {
+                    try { proc.Kill(entireProcessTree: true); } catch { }
+                    try
+                    {
+                        using var reapCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                        await proc.WaitForExitAsync(reapCts.Token).ConfigureAwait(false);
+                    }
+                    catch { }
+                }
+
+                await Task.WhenAll(
+                    ObserveAndIgnoreAsync(stdoutTask),
+                    ObserveAndIgnoreAsync(stderrTask)).ConfigureAwait(false);
+                proc.Dispose();
+            }
+
+            cts?.Dispose();
+        }
+    }
+
+    private static async Task ObserveAndIgnoreAsync(Task? task)
+    {
+        if (task == null) return;
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (!task.IsCompleted)
+            {
+                _ = task.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
     }
 
