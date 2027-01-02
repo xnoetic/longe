@@ -18,6 +18,7 @@
 | 一款应用的后台程序为什么不答复 | `./lg why worker` 或 `./lg why worker <应用 ID>`。只读，不会拉起它，也不能重试。 |
 | 一次应用联网代发请求为何被拒 | `./lg why request`、`./lg why request <应用 ID>` 或 `./lg why request <应用 ID> <目的地编号>`。只读，返回脱敏诊断与清单声明的目的地，不重发请求。 |
 | 核对 AG-UI 1.0 入口条件与停用检查项 | `./lg why agui`（可选主题：`entry`、`disable`、`baici`、`subagent`、`external`）。离线只读，说明默认关闭、专用只读会话与停用核对项。 |
+| 查看个人远程守护诊断状态 | `./lg why remote-daemon`。只读，检查远程守护开关、监听状态、无头密库与 Linux `systemd --user` Linger，不改配置、不开端口、不发配对码。 |
 | 解释包错误 | `./lg code BAD_PACKAGE` 或 `./lg code NETWORK_REDIRECT_REFUSED` 等联网错误码 |
 | 预览或一键幂等生成基础与 M15 联调合成数据，不安装 | `./lg data seed` 或 `./lg data seed --write`。开发者模式默认打开，关掉后答复 `DENIED`。一条命令在当前开发档案下造出基础测试包（`notebook.longe`、`tasks.longe`）、假灯下服务说明（三部纯合成书：两部同名《山林考略》、一部仅分组开放《分组秘录》）、最小灯下阅读应用（`ai.dengxia.reader`），并在拾页私有目录写入两本带不同来源书目键的笔记本与一份两卷合成书稿；再次运行严格幂等、不重复建项也不覆盖已有修改。 |
 | 创建会议室合成项目 | 先预览 `./lg data seed meeting 0`，确认后加 `--write`。可用 0 至 4294967295 作为种子，0 对应 10:00。每次只在全新临时目录生成正常、零间隔、缺决议和材料干扰四种情形。返回待选材料及目标，不安装、不启动、不发模型请求。 |
@@ -35,6 +36,7 @@
 | 生成技能库样例 | 先预览 `./lg data seed skills`，确认后加 `--write`。在全新临时目录写出能导入的「写周报」、改过以后的同一份、另一份同名的和「评审清单」，再加十一份各有一处毛病、应当拒收的文件夹。把 `samples` 里的路径粘贴进技能库的「发现」，页面应出现同一项的 `says`。试更新时先导入 `update.of`，再把它的内容换成 `update.with` 的，然后点「检查更新」。不读写 `~/.claude/skills` 这类用户目录，不安装、不启动、不发模型请求。 |
 | 生成思维白板样例 | 先预览 `./lg data seed whiteboard`，确认后加 `--write`。在全新临时目录写出 Word、Excel、PowerPoint、CSV 和网页各一份，三份应当拒收的，再加一份别处来的白板。把 `samples` 里的文件拖进思维白板：带 `shows` 的点「打开看看」能看到那句话，带 `refused` 的不收并写明原因，带 `opens` 的开出一块叫这个名字的新白板。不安装、不启动、不联网。 |
 | 生成 M17 AG-UI 1.0 合成样例 | 先预览 `./lg data seed agui`，确认后加 `--write`。在全新临时目录写出合成合同对比夹具（`contract-fixtures.json`）、白瓷 `compare`/`signup` 零回传样例（`baici-samples.json`）与多 Agent 并发归属矩阵（`subagent-matrix.json`），返回本机验证命令与接入手册路径。不安装、不启动、不发网络请求。 |
+| 生成个人远程守护合成样例 | 先预览 `./lg data seed remote-daemon`，确认后加 `--write`。在全新临时目录写出脱敏的 `host-identity-sample.json`、`remote-devices-sample.json`（含 `viewer` / `operator` / `revoked` 角色样例）与三路径配对链接格式演示 `pairing-paths-sample.json`，不含任何真实私钥、API Key 或活跃会话令牌，不启动监听也不改动当前档案。 |
 | 预览或制作开发包 | `./lg pack <目录> <输出文件>`，确认后加 `--write`。开发者模式打开时才签名，与应用管理的打包用同一把本机开发密钥、同一套判定，被拒时 `result.detail` 逐项给出原因。见[本机契约](../../docs/local-package.md)。 |
 | 启动和停止 | `./lg up --write`、`./lg down --write`。`down` 等应用的后台程序也都退出了才答复已停止，正常几秒内。 |
 | 预览或归档当前开发配置 | `./lg reset` 或 `./lg reset --write` |

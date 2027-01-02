@@ -39,13 +39,36 @@ internal sealed class CommandProcess : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = command.StandardOutputEncoding ?? Encoding.UTF8,
-            StandardErrorEncoding = Encoding.ASCII,
-            ArgumentList = { workingDirectoryIdentity, projectRoot ?? "", projectIdentity ?? "", command.FileName }
+            StandardErrorEncoding = Encoding.ASCII
         };
+        // M18 D-115 (#428): Always pass read-deny paths (master key, vault-v1/, owner.key, cli-admin.key,
+        // CREDENTIALS_DIRECTORY) even when projectRoot is empty (Full / relaxed write mode).
+        // Seatbelt enforces them in both cases. On Linux the helper installs no Landlock rules in
+        // Full or relaxed mode, so these files stay readable there (R-76 residual risk).
+        if (CommandSandbox.ReadDenyAvailable)
+        {
+            foreach (var denyPath in CommandSandbox.CollectProtectedDenyReadPaths())
+            {
+                info.ArgumentList.Add("--deny-read");
+                info.ArgumentList.Add(denyPath);
+            }
+        }
+        info.ArgumentList.Add(workingDirectoryIdentity);
+        info.ArgumentList.Add(projectRoot ?? "");
+        info.ArgumentList.Add(projectIdentity ?? "");
+        info.ArgumentList.Add(command.FileName);
         foreach (var arg in command.ArgumentList) info.ArgumentList.Add(arg);
-        // Preserve exactly the resolved command environment, never merge the host's.
+        // Preserve exactly the resolved command environment, never merge the host's,
+        // and strip any systemd credential or CLI admin environment variables (D-115 / #428).
         info.Environment.Clear();
-        foreach (var pair in command.Environment) info.Environment.Add(pair);
+        foreach (var pair in command.Environment)
+        {
+            if (string.Equals(pair.Key, "CREDENTIALS_DIRECTORY", StringComparison.OrdinalIgnoreCase) ||
+                pair.Key.StartsWith("LONGE_CLI_ADMIN", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(pair.Key, "LONGE_OWNER_KEY", StringComparison.OrdinalIgnoreCase))
+                continue;
+            info.Environment.Add(pair);
+        }
         supervisor = new Process { StartInfo = info };
     }
 

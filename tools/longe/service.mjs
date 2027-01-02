@@ -512,3 +512,38 @@ export async function uninstallService(cfg, installDir, { removeRuntime = false 
   // NEVER touches cfg.profileHome!
   return { uninstalled: true, removedRuntime: removeRuntime, profilePreserved: cfg.profileHome }
 }
+
+/**
+ * M18 (#428): Check Linux systemd --user Linger status without ever invoking sudo silently.
+ */
+export function checkSystemdLinger({
+  user = process.env.USER || process.env.LOGNAME || '',
+  platform = process.platform,
+  run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 5000 }),
+} = {}) {
+  if (platform !== 'linux') {
+    return { supported: false, enabled: true, user, hint: null }
+  }
+  const targetUser = String(user || '').trim()
+  if (!targetUser || !/^[a-zA-Z0-9._-]+$/.test(targetUser)) {
+    return {
+      supported: true,
+      enabled: false,
+      user: targetUser,
+      hint: '无法识别当前用户名；如需退出 SSH 后保持守护进程常驻，请手动执行：sudo loginctl enable-linger $USER',
+    }
+  }
+  try {
+    const res = run('loginctl', ['show-user', targetUser, '-p', 'Linger', '--value'])
+    const val = String(res?.stdout || '').trim().toLowerCase()
+    if (res?.status === 0 && val === 'yes') {
+      return { supported: true, enabled: true, user: targetUser, hint: null }
+    }
+  } catch { /* fall through to hint */ }
+  return {
+    supported: true,
+    enabled: false,
+    user: targetUser,
+    hint: `当前未开启 systemd Linger（退出 SSH 后常驻服务可能被系统终止）；如需后台常驻，请手动运行：\n  sudo loginctl enable-linger ${targetUser}`,
+  }
+}

@@ -28,6 +28,7 @@
 | M14 | 选择性对齐 DeepSeek Harness v0.4 | 进行中 | 待拆分 |
 | M15 | 灯下联动：读书、笔记与书稿发布 | 进行中 | 35 / 36 |
 | M17 | AG-UI 接入与工作台互通 | 进行中 | 6 / 6 |
+| M18 | 个人远程守护进程与直连工作台 | 进行中 | 0 / 9 |
 
 ## 主线
 
@@ -874,6 +875,33 @@
 | S-16 业务页面用 AG-UI 1.0 完成合同只读对比、追问和续答 | 完成 | #398/#399/#400/#402/#403：329 条 Lean 向量回放、Worker 回环单测与双独立客户端合同只读对比/访谈续答通过（重复执行/越权/写入均为 0）；会话范围与业务写入待裁定项保留于 `open-questions.md`，真实企业 ERP/SSO 未实测。 |
 | S-17 AG-UI 1.0 断线按原回执恢复，防重复执行、撤权停流与防错停 | 完成 | #399/#401：断线回执查询（`GET /v1/ag-ui/runs/{threadId}/{runId}`）、撤权逐帧停流、重启后 `OUTCOME_UNKNOWN` 与按 `taskId` 精准停止已在本机回环通过；多节点共享数据库未验证。 |
 | S-18 两个独立 AG-UI 客户端互通复核与原嵌入页零回归 | 完成 | #403/#405/#407：官方 `@ag-ui/client@1.0.9` 与独立 .NET 客户端均通过真实回环 Worker 互通，白瓷回退由独立专项覆盖；关闭入口返回 `503 AGUI_DISABLED`、原入口查回旧回执及重开零重放演练通过；真实业务系统与公开部署未验证。 |
+
+### host/F-29　个人远程守护进程与直连工作台
+
+**已实现**　M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、333 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。
+
+[场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-112 独立远程端口监听、回环零退化与双口隔离 | 进行中 | #423、#425、#430　独立远程端口、回环零退化与双口隔离已在 macOS arm64 单测与双实例 E2E 通过（计数 1、2 均 `= 0`）；待完整 `build/verify.sh` 与物理 Linux 终验。 |
+| S-113 256-bit 一次性配对防抢占、重发幂等与可选二次确认 | 进行中 | #423、#425、#430　256-bit 一次性配对、防抢占与 `finish` 幂等已在 macOS arm64 单测、向量回放与真实 Chrome 通过；待完整 `build/verify.sh` 终验。 |
+| S-114 P-256 挑战重连、改角色不停配、连入提示与即时吊销及失窃处理 | 进行中 | #423、#425、#430　P-256 挑战重连、改角色不停配、即时吊销与失窃重置轮换主机身份/CLI 凭据已在 macOS arm64 实测（计数 5 `= 0`）；待完整 `build/verify.sh` 终验。 |
+| S-115 主机 CLI 管理身份、沙箱拒读前置门禁与无头 Linux 常驻 | 进行中 | #423、#428、#430　主机 CLI 管理身份、Seatbelt 沙箱拒读门禁、无头密库与 Linger 提示已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |
+| S-116 客户端钉扎直连、公信 HTTPS 与浏览器自签证书三路径接入 | 进行中 | #423、#429、#430　路径 A 直连桥防掉包、改地址免重配与路径 B/C 浏览器 `extractable: false` 密钥已在 macOS arm64 + 真实 Chrome 通过；真机 iOS Safari / Firefox 未验证。 |
+
+### workbench/F-22　远程工作台直连、有效档位钳制与无头金库
+
+**已实现**　M18、#422–#430　D-141 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 333 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-109 远端查看与操作会话、三游标断线续流与结果未知幂等对账 | 进行中 | #423、#426、#430　远端查看与操作会话、WSS/HTTPS NDJSON 三游标断线续流与 `OutcomeUnknown` 幂等对账已在 macOS arm64 实测（计数 3、6 均 `= 0`）；待完整 `build/verify.sh` 终验。 |
+| S-110 远端回合有效档位钳制、本机改档立即放行与远端确认升档 | 进行中 | #423、#426、#427、#430　远端回合有效档位钳制、本机改档立即放行与远端确认升档已在 macOS arm64 实测（计数 4 `= 0`）；待完整 `build/verify.sh` 终验。 |
+| S-111 远端绑定摘要逐次审批、双设备并发仲裁与双账本审计 | 进行中 | #423、#427、#430　远端绑定摘要逐次审批、双设备并发仲裁与双账本审计已在 macOS arm64 实测；待完整 `build/verify.sh` 终验。 |
+| S-112 无桌面 Linux 信封加密盲金库、命令沙箱拒读与 R-8 红线 | 进行中 | #423、#428、#430　无桌面信封加密盲金库、Seatbelt 命令沙箱拒读与 R-8 红线已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |
 
 ## M1 的 GitHub 任务
 

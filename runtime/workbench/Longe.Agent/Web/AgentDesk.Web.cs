@@ -118,7 +118,8 @@ public sealed partial class AgentDesk
         wait.Answer.TrySetResult(new(Course.Denied));
     }
 
-    private void DecideWeb(Job job, Decision wait, WebReview review, bool approve, AuthorizationProvenance provenance)
+    private void DecideWeb(Job job, Decision wait, WebReview review, bool approve, AuthorizationProvenance provenance,
+        string audit = "")
     {
         if (approve)
         {
@@ -126,7 +127,7 @@ public sealed partial class AgentDesk
             if (WebPolicy(job) != review.Scope || job.Web == null) throw new DeskError("STALE");
             if (!wait.TryComputeApproveAndConsume(out var consumed)) throw new DeskError("STALE");
             var once = review.Scope == WebDecision.AskOnce;
-            Move(job, JobSignal.Resume, "actionApproved", once ? "仅允许本次联网。" : "已允许本会话联网。",
+            Move(job, JobSignal.Resume, "actionApproved", (once ? "仅允许本次联网。" : "已允许本会话联网。") + audit,
                 provenance: provenance with { Consumed = true });
             wait.CommitGrantState(consumed);
             if (!once)
@@ -139,7 +140,7 @@ public sealed partial class AgentDesk
         else
         {
             if (!wait.TryComputeReject(out var rejected)) throw new DeskError("STALE");
-            Move(job, JobSignal.Resume, "actionDenied", "已拒绝联网，未发送。", provenance: provenance);
+            Move(job, JobSignal.Resume, "actionDenied", "已拒绝联网，未发送。" + audit, provenance: provenance);
             wait.CommitGrantState(rejected);
             wait.Answer.TrySetResult(new(Course.Denied));
         }

@@ -822,6 +822,23 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(LeadToolFollowUpResult))]
 [JsonSerializable(typeof(LeadToolSummarizeResult))]
 [JsonSerializable(typeof(LegionFormationLane))]
+[JsonSerializable(typeof(RemoteTurnStamp))]
+[JsonSerializable(typeof(RemoteCreateSessionInput))]
+[JsonSerializable(typeof(RemoteProjectSummary))]
+[JsonSerializable(typeof(RemoteProjectSummary[]))]
+[JsonSerializable(typeof(RemoteDeltaChunk))]
+[JsonSerializable(typeof(RemoteDeltaChunk[]))]
+[JsonSerializable(typeof(RemoteCommittedEvent))]
+[JsonSerializable(typeof(RemoteCommittedEvent[]))]
+[JsonSerializable(typeof(RemoteStreamCatchup))]
+[JsonSerializable(typeof(RemoteTurnClampView))]
+[JsonSerializable(typeof(RemoteApproveInput))]
+[JsonSerializable(typeof(RemotePendingApprovalView))]
+[JsonSerializable(typeof(RemoteApproveResultView))]
+[JsonSerializable(typeof(RemoteRevokeImpactView))]
+[JsonSerializable(typeof(HeadlessVaultConfigRecord))]
+[JsonSerializable(typeof(HeadlessVaultBlobRecord))]
+[JsonSerializable(typeof(SecretBackendStateRecord))]
 internal sealed partial class AgentJsonContext : JsonSerializerContext
 {
     private static AgentJsonContext? strictInstance;
