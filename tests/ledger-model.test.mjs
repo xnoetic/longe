@@ -144,3 +144,65 @@ test('R-5: emptyLedger starts clean with zero balance and zero entries, while bu
   const g0 = M.computeGaugeModel(M.computeMonthlySeries(empty, M.recentSixMonths('2027-01')), 5, 0, empty.budgetCap)
   assert.equal(g0.statusText, '暂无记录')
 })
+
+test('R-1: an account kept out of the budget counts on neither side, and saved money stays in the total', () => {
+  const ledger = M.emptyLedger()
+  ledger.accounts.push({ ...ledger.accounts[0], id: 2, name: '代管', inBudget: false })
+  ledger.entries.push(
+    { id: 1, name: '工资', cat: '工资薪金', kind: 'inc', amount: 100000, date: '2027-01-02', acct: 1 },
+    { id: 2, name: '代收', cat: '其他收入', kind: 'inc', amount: 900000, date: '2027-01-02', acct: 2 },
+    { id: 3, name: '代付', cat: '日用采买', kind: 'exp', amount: -800000, date: '2027-01-02', acct: 2 },
+  )
+  const jan = M.computeMonthlySeries(ledger, M.recentSixMonths('2027-01'))[5]
+  assert.deepEqual([jan.inc, jan.exp, jan.net], [100000, 0, 100000])
+  ledger.accounts[0].balance = 70000
+  ledger.goal.saved = 30000
+  assert.equal(M.computeNetWorthCents(ledger), 100000)
+})
+
+test('R-6, R-7: nothing the worker would refuse gets in through an import', () => {
+  const { items, skipped } = M.parseCsvText([
+    '日期,名称,分类,金额,类型',
+    '2027-02-31,没有这一天,日用采买,10,支出',
+    '2028-02-29,"闰日\t有\n换行",日用采买,10,支出',
+    '2027-01-05,十六进制,日用采买,0x10,支出',
+    '2027-01-05,不足一分,日用采买,0.001,支出',
+    '2027-01-05,太大,日用采买,10000000,支出',
+    '2027年1月6日,中文日期,日用采买,1,支出',
+  ].join('\n'), '2027-01-02')
+  assert.equal(skipped, 4)
+  assert.deepEqual(items.map(i => [i.date, i.name]), [['2028-02-29', '闰日 有 换行'], ['2027-01-06', '中文日期']])
+  assert.equal([...M.cleanText('😀'.repeat(70), 60)].length, 60)
+})
+
+test('R-7: payment-app layouts: preamble lines, 收/支 decides the direction, neutral rows are skipped', () => {
+  const wechat = [
+    '微信支付账单明细,,,,,', '起始时间：[2027-01-01 00:00:00],,,,,', '共3笔记录,,,,,',
+    '交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式',
+    '2027-01-03 12:01:02,商户消费,面馆,/,支出,¥23.50,零钱',
+    '2027-01-02 09:00:00,微信红包,老张,/,收入,¥8.80,/',
+    '2027-01-01 08:00:00,零钱提现,银行,/,/,¥100.00,银行',
+  ].join('\n')
+  const w = M.parseCsvText(wechat)
+  assert.deepEqual(w.items.map(i => [i.name, i.kind, i.amount]), [['面馆', 'exp', -2350], ['老张', 'inc', 880]])
+  assert.equal(w.skipped, 1)
+  const a = M.parseCsvText('导出信息：\n交易时间,交易分类,交易对方,商品说明,收/支,金额\n2027-01-03 12:01:02,餐饮美食,面馆,牛肉面,支出,23.50\n2027-01-03 12:01:02,投资理财,基金,申购,不计收支,500')
+  assert.deepEqual(a.items, [{ date: '2027-01-03', name: '牛肉面', cat: '餐饮买菜', kind: 'exp', amount: -2350 }])
+  assert.equal(a.skipped, 1)
+  assert.equal(M.decodeCsvBytes(new Uint8Array([0xc8, 0xd5, 0xc6, 0xda])), '日期') // GBK
+  assert.equal(M.decodeCsvBytes(new TextEncoder().encode('日期')), '日期')
+})
+
+test('R-7: an export keeps amounts as numbers and can be imported again unchanged', () => {
+  const ledger = M.emptyLedger()
+  ledger.entries.push(
+    { id: 1, name: '=1+1', cat: '餐饮买菜', kind: 'exp', amount: -3250, date: '2027-01-02', acct: 1 },
+    { id: 2, name: '工资', cat: '工资薪金', kind: 'inc', amount: 100000, date: '2027-01-02', acct: 1 },
+    { id: 3, name: '余额校准', cat: '余额校准', kind: 'adj', amount: -120, date: '2027-01-02', acct: 1 },
+  )
+  const csv = M.serializeCsv(ledger)
+  assert.match(csv, /,-32\.50,/)
+  const back = M.parseCsvText(csv)
+  assert.equal(back.skipped, 0)
+  assert.deepEqual(back.items, ledger.entries.map(({ date, name, cat, kind, amount }) => ({ date, name, cat, kind, amount })))
+})

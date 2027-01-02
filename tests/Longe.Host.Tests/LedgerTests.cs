@@ -192,6 +192,10 @@ public sealed class LedgerTests : IDisposable
             var badName = SamplePayload(balance: 10000, entryName: "坏名字\u0007", amount: -500);
             Assert.Equal("bad_name", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, badName)));
 
+            // Text where an amount belongs is a refusal, not a crash of the worker.
+            var wrongType = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(SamplePayload(10000, "午餐", -500)).Replace("\"amount\":-500", "\"amount\":\"-500\""));
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, wrongType)));
+
             // Empty accounts array -> bad_ledger
             var noAccts = JsonSerializer.SerializeToUtf8Bytes(new { accounts = Array.Empty<object>(), entries = Array.Empty<object>(), budgetCap = 1000000 });
             Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 0, noAccts)));
@@ -207,10 +211,14 @@ public sealed class LedgerTests : IDisposable
             Assert.True(File.Exists(mdPath));
             var csv = File.ReadAllText(csvPath, Encoding.UTF8);
             Assert.Contains("\"'=SUM(A1:A2), 咖啡\"", csv);
-            Assert.Contains("-32.50", csv);
+            Assert.Contains(",-32.50,", csv); // A number, not text behind a formula guard.
             var md = File.ReadAllText(mdPath, Encoding.UTF8);
             Assert.Contains("14862.40", md);
             Assert.Contains("日常账户", md);
+
+            // R-6 limits one entry. An account may add up to more.
+            AssertNotRefused(await SaveLedgerAsync(host.Center, page, 1, SamplePayload(balance: 2_000_000_000, entryName: "工资", amount: 999_999_999)));
+            Assert.Equal("bad_ledger", RefusedBy(await SaveLedgerAsync(host.Center, page, 2, SamplePayload(balance: 0, entryName: "太大", amount: 1_000_000_000))));
             host.Center.LeaveWiring(page);
         }
         finally { await host.DisposeAsync(); }

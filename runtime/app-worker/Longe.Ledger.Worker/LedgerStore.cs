@@ -15,6 +15,8 @@ internal sealed partial class LedgerStore(string home)
     internal const int MaxAccounts = 50, MaxEntries = 20_000, MaxLedgerBytes = 8 << 20;
     private const int MaxNameRunes = 60, MaxCatRunes = 40, MaxUploads = 4;
     private const long MaxAmountCents = 999_999_999L;
+    // R-6 limits one entry, not what an account adds up to. This only keeps sums exact in the page's numbers.
+    private const long MaxBalanceCents = 99_999_999_999_999L;
 
     private static readonly JsonSerializerOptions Wire = new()
     {
@@ -67,7 +69,6 @@ internal sealed partial class LedgerStore(string home)
 
     private StoredLedger Current()
     {
-        // Always check disk when no cache yet or when file existence changed externally.
         var current = files.ReadCurrent();
         cached = current;
         return current;
@@ -102,7 +103,8 @@ internal sealed partial class LedgerStore(string home)
 
     private object ReadLedger(JsonElement input)
     {
-        var current = Current();
+        // The later parts of one read come from what its first part read, not from parsing the whole file again.
+        var current = IntProp(input, "offset") > 0 && cached is { Meta.HasData: true } known && known.Meta.Revision == IntProp(input, "revision") ? known : Current();
         if (!current.Meta.HasData)
         {
             return new
@@ -148,7 +150,9 @@ internal sealed partial class LedgerStore(string home)
             throw new Refused("conflict");
         }
 
-        var (accountCount, entryCount) = ValidatePayload(payload);
+        int accountCount, entryCount;
+        try { (accountCount, entryCount) = ValidatePayload(payload); }
+        catch (InvalidOperationException) { throw new Refused("bad_ledger"); } // A number where text belongs, or the other way round.
         var now = DateTimeOffset.Now;
         var updatedAt = now.ToString("O", CultureInfo.InvariantCulture);
         var nextRev = current.Meta.Revision + 1;
@@ -233,7 +237,7 @@ internal sealed partial class LedgerStore(string home)
                     throw new Refused("bad_ledger");
                 var name = a.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() ?? "" : "";
                 if (!ValidName(name, MaxNameRunes)) throw new Refused("bad_name");
-                if (!a.TryGetProperty("balance", out var bEl) || !bEl.TryGetInt64(out var bal) || Math.Abs(bal) > MaxAmountCents)
+                if (!a.TryGetProperty("balance", out var bEl) || !bEl.TryGetInt64(out var bal) || bal is > MaxBalanceCents or < -MaxBalanceCents)
                     throw new Refused("bad_ledger");
                 if (a.TryGetProperty("alertFloor", out var fEl) && (!fEl.TryGetInt64(out var floor) || floor < 0 || floor > MaxAmountCents))
                     throw new Refused("bad_ledger");
@@ -246,7 +250,7 @@ internal sealed partial class LedgerStore(string home)
                 if (!ValidName(name, MaxNameRunes)) throw new Refused("bad_name");
                 var cat = e.TryGetProperty("cat", out var cEl) && cEl.ValueKind == JsonValueKind.String ? cEl.GetString() ?? "" : "";
                 if (!ValidName(cat, MaxCatRunes)) throw new Refused("bad_ledger");
-                if (!e.TryGetProperty("amount", out var aEl) || !aEl.TryGetInt64(out var amt) || Math.Abs(amt) > MaxAmountCents)
+                if (!e.TryGetProperty("amount", out var aEl) || !aEl.TryGetInt64(out var amt) || amt is > MaxAmountCents or < -MaxAmountCents)
                     throw new Refused("bad_ledger");
                 var kind = e.TryGetProperty("kind", out var kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString() ?? "" : "";
                 if (kind is not ("exp" or "inc" or "move" or "adj")) throw new Refused("bad_ledger");

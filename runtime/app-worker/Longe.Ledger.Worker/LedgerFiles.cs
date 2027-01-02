@@ -243,7 +243,7 @@ internal sealed partial class LedgerFiles
 
                     csv.AppendLine(string.Join(",",
                         CsvCell(date), CsvCell(name), CsvCell(kindLabel), CsvCell(cat),
-                        CsvCell(FmtYuan(amt)), CsvCell(acctName), CsvCell(peerName), CsvCell(note)));
+                        FmtYuan(amt), CsvCell(acctName), CsvCell(peerName), CsvCell(note)));
                     entryRows.Add((date, name, kindLabel, cat, amt, acctName));
                 }
             }
@@ -255,11 +255,11 @@ internal sealed partial class LedgerFiles
             md.AppendLine();
             md.AppendLine($"更新时间：{updatedAt}");
             md.AppendLine();
-            var netAssets = accounts.Values.Where(a => a.InNet).Sum(a => a.Balance);
+            var netAssets = accounts.Values.Where(a => a.InNet).Sum(a => a.Balance) + GoalSaved(root);
             var budgetCap = root.TryGetProperty("budgetCap", out var capEl) && capEl.TryGetInt64(out var cap) ? cap : 1_000_000L;
-            md.AppendLine($"- 计入总资产余额：¥{FmtYuan(netAssets)}");
+            md.AppendLine($"- 计入总资产余额（含存钱计划已划入）：¥{FmtYuan(netAssets)}");
             md.AppendLine($"- 月度预算上限：¥{FmtYuan(budgetCap)}");
-            md.AppendLine($"- 累计收入：¥{FmtYuan(totalInc)} · 累计支出：¥{FmtYuan(totalExp)} · 条目数：{entryRows.Count}");
+            md.AppendLine($"- 全部账户累计收入：¥{FmtYuan(totalInc)} · 累计支出：¥{FmtYuan(totalExp)} · 条目数：{entryRows.Count}");
             md.AppendLine();
             md.AppendLine("## 账户列表");
             md.AppendLine();
@@ -271,11 +271,16 @@ internal sealed partial class LedgerFiles
             }
             WriteAtomic(Path.Combine(exportDir, "ledger-summary.md"), Encoding.UTF8.GetBytes(md.ToString()));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {
             Console.Error.WriteLine(error.Message);
         }
     }
+
+    /// <summary>T-6. What the plan put aside left an account but still belongs to the owner.</summary>
+    internal static long GoalSaved(JsonElement ledger) =>
+        ledger.TryGetProperty("goal", out var goal) && goal.ValueKind == JsonValueKind.Object &&
+        goal.TryGetProperty("saved", out var saved) && saved.ValueKind == JsonValueKind.Number && saved.TryGetInt64(out var cents) ? cents : 0;
 
     internal static string FmtYuan(long cents)
     {

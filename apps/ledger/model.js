@@ -24,6 +24,25 @@ const LedgerModel = (() => {
   ]
   const DEFAULT_CAT_BUDGETS = Object.fromEntries(SPEND_CATS.map(c => [c.name, c.cap]))
 
+  // R-6. One entry holds at most this many cents. The ledger holds at most this many entries.
+  const MAX_AMOUNT = 999999999
+  const MAX_ENTRIES = 20000
+  // R-7. What a money plan put aside is a `move` with this category and no second account.
+  const GOAL_CAT = '存钱划转'
+
+  /** R-6: what the worker accepts as a name. One control character left in would refuse every later save. */
+  function cleanText(raw, max) {
+    return [...String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()].slice(0, max).join('').trim()
+  }
+
+  /** A day that exists, as YYYY-MM-DD, or '' (2027-02-31 is refused by the worker, so it must not get in). */
+  function realDate(y, m, d) {
+    if (!(y >= 1 && m >= 1 && m <= 12 && d >= 1)) return ''
+    const at = new Date(Date.UTC(2000, 0, 1))
+    at.setUTCFullYear(y, m - 1, d)
+    return at.getUTCMonth() === m - 1 && at.getUTCDate() === d ? `${String(y).padStart(4, '0')}-${pad2(m)}-${pad2(d)}` : ''
+  }
+
   const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x))
   const pad2 = n => String(n).padStart(2, '0')
   const todayIso = (now = new Date()) => `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
@@ -118,7 +137,7 @@ const LedgerModel = (() => {
     ]
     hist.forEach((m, idx) => {
       const ym = months[idx]
-      m.inc.forEach(([amt, cat, name], k) => add(ym, 10 + k * 6, name, cat, 'inc', amt, k === 0 ? 1 : (k === 1 ? 3 : 2)))
+      m.inc.forEach(([amt, cat, name], k) => add(ym, 10 + k * 6, name, cat, 'inc', amt, k === 2 ? 2 : 1))
       m.exp.forEach(([amt, cat, name], k) => add(ym, 3 + k * 5, name, cat, 'exp', -amt, k === 3 ? 2 : 1))
     })
 
@@ -128,8 +147,9 @@ const LedgerModel = (() => {
     add(cm, 5, '月度薪资入账', '工资薪金', 'inc', 1420000, 1)
     add(cm, 6, '日常买菜与午餐', '餐饮买菜', 'exp', -189360, 1)
     add(cm, 8, '家居与日用采买', '日用采买', 'exp', -106000, 1)
-    add(cm, 9, '季度理财分红', '理财分红', 'inc', 128000, 3)
-    add(cm, 11, '存款利息结息', '存款利息', 'inc', 62000, 3)
+    add(cm, 9, '季度理财分红', '理财分红', 'inc', 128000, 1)
+    add(cm, 11, '存款利息结息', '存款利息', 'inc', 62000, 1)
+    add(cm, 10, '划转至 稳健储蓄', '内部划转', 'move', -300000, 1, 3)
     add(cm, 12, '其他退税收入', '其他收入', 'inc', 40000, 1)
     add(cm, 14, '稿费与外快', '外快报销', 'inc', 90000, 1)
     add(cm, 15, '城市通勤卡', '交通出行', 'exp', -6700, 1)
@@ -161,8 +181,8 @@ const LedgerModel = (() => {
       ? raw.accounts.map((a, idx) => ({
           id: Number.isInteger(a.id) && a.id > 0 ? a.id : idx + 1,
           glaze: Number.isInteger(a.glaze) ? ((a.glaze % 3) + 3) % 3 : idx % 3,
-          name: String(a.name || `账户 ${idx + 1}`).trim().slice(0, 60),
-          type: String(a.type || '本地记账户').trim().slice(0, 60),
+          name: cleanText(a.name, 60) || `账户 ${idx + 1}`,
+          type: cleanText(a.type, 60) || '本地记账户',
           balance: Math.round(Number(a.balance) || 0),
           alertFloor: Math.max(0, Math.round(Number(a.alertFloor) || 0)),
           inNet: a.inNet !== false,
@@ -174,8 +194,8 @@ const LedgerModel = (() => {
       ? raw.entries.map((e, idx) => {
           const item = {
             id: Number.isFinite(Number(e.id)) ? Number(e.id) : idx + 1,
-            name: String(e.name || '未命名').trim().slice(0, 60),
-            cat: String(e.cat || '日用采买').trim().slice(0, 40),
+            name: cleanText(e.name, 60) || '未命名',
+            cat: cleanText(e.cat, 40) || '日用采买',
             kind: ['exp', 'inc', 'move', 'adj'].includes(e.kind) ? e.kind : (Number(e.amount) >= 0 ? 'inc' : 'exp'),
             amount: Math.round(Number(e.amount) || 0),
             date: /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) ? String(e.date) : todayIso(),
@@ -203,7 +223,7 @@ const LedgerModel = (() => {
     return { accounts, entries, budgetCap, catBudgets, goal }
   }
 
-  /** R-1: Single-source 6-month cashflow aggregation (cents). Excludes internal transfers & balance adjustments & non-budget accounts for expenses. */
+  /** R-1: Single-source 6-month cashflow aggregation (cents). T-5: internal transfers, balance adjustments and accounts kept out of the budget count on neither side. */
   function computeMonthlySeries(ledger, months) {
     const acctMap = new Map(ledger.accounts.map(a => [a.id, a]))
     const buckets = new Map(months.map(ym => [ym, { ym, inc: 0, exp: 0, net: 0 }]))
@@ -213,11 +233,9 @@ const LedgerModel = (() => {
       const b = buckets.get(ym)
       if (!b) continue
       const acct = acctMap.get(e.acct)
-      if (e.kind === 'inc' && e.amount > 0) {
-        b.inc += e.amount
-      } else if (e.kind === 'exp' && e.amount < 0) {
-        if (!acct || acct.inBudget) b.exp += -e.amount
-      }
+      if (acct && !acct.inBudget) continue
+      if (e.kind === 'inc' && e.amount > 0) b.inc += e.amount
+      else if (e.kind === 'exp' && e.amount < 0) b.exp += -e.amount
     }
     return months.map(ym => {
       const b = buckets.get(ym)
@@ -238,13 +256,13 @@ const LedgerModel = (() => {
       if (e.kind === 'move' || e.kind === 'adj') continue
       if (!targetMonths.has(yearMonthOf(e.date))) continue
       const acct = acctMap.get(e.acct)
+      if (acct && !acct.inBudget) continue
       if (earn) {
         if (e.kind !== 'inc' || e.amount <= 0) continue
         const key = sums.has(e.cat) ? e.cat : '其他收入'
         sums.set(key, sums.get(key) + e.amount)
       } else {
         if (e.kind !== 'exp' || e.amount >= 0) continue
-        if (acct && !acct.inBudget) continue
         const key = sums.has(e.cat) ? e.cat : '日用采买'
         sums.set(key, sums.get(key) + (-e.amount))
       }
@@ -258,8 +276,9 @@ const LedgerModel = (() => {
     return { items, total }
   }
 
+  /** T-6: money put aside for the plan left an account but is still the owner's, so the total does not drop. */
   function computeNetWorthCents(ledger) {
-    return ledger.accounts.filter(a => a.inNet).reduce((s, a) => s + a.balance, 0)
+    return (ledger.goal?.saved || 0) + ledger.accounts.filter(a => a.inNet).reduce((s, a) => s + a.balance, 0)
   }
 
   function computeAccountMonthStats(ledger, acctId, ym) {
@@ -346,6 +365,26 @@ const LedgerModel = (() => {
     }
   }
 
+  // Other programs name categories their own way. Without this 餐饮美食 would be drawn as 日用采买 (R-1, R-7).
+  const KNOWN_CATS = {
+    exp: [[/餐|饮食|美食|买菜|外卖|food/i, '餐饮买菜'], [/房租|住房|居住|物业|水电|燃气/, '居住房租'], [/交通|出行|打车|地铁|加油|travel/i, '交通出行'],
+      [/医|药|健康|订阅|会员|书/, '订阅医疗']],
+    inc: [[/工资|薪|salary/i, '工资薪金'], [/利息/, '存款利息'], [/分红|理财|投资/, '理财分红'], [/报销|外快|兼职/, '外快报销']],
+  }
+  function importedCat(raw, kind) {
+    if (kind === 'move') return raw && raw !== GOAL_CAT ? raw : '内部划转'
+    if (kind === 'adj') return raw || '余额校准'
+    const own = kind === 'inc' ? EARN_CATS : SPEND_CATS
+    if (!raw || own.some(c => c.name === raw)) return raw || (kind === 'inc' ? '外快报销' : '日用采买')
+    return KNOWN_CATS[kind].find(([rx]) => rx.test(raw))?.[1] || raw
+  }
+
+  /** R-7: Chinese payment apps and banks often save CSV as GBK. Read as UTF-8 it would be unreadable. */
+  function decodeCsvBytes(bytes) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch { return new TextDecoder('gb18030').decode(bytes) }
+  }
+
   /** R-7: RFC 4180 CSV parser with UTF-8 BOM stripping, flexible column inference, and explicit bad-row accounting. */
   function parseCsvText(rawText, defaultDate = todayIso()) {
     const text = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -369,56 +408,56 @@ const LedgerModel = (() => {
     const nonEmpty = rows.filter(r => r.some(c => c.trim() !== ''))
     if (!nonEmpty.length) return { items: [], skipped: 0 }
 
-    let startIdx = 0
-    const header = nonEmpty[0].map(c => c.trim().toLowerCase())
-    const looksHeader = header.some(h => /日期|date|时间|金额|amount|名称|摘要|商户|分类|类别|收支|类型/.test(h))
-    let colDate = 0, colName = 1, colCat = 2, colAmt = 3, colType = -1
-    if (looksHeader) {
-      startIdx = 1
-      const findCol = rx => header.findIndex(h => rx.test(h))
-      const d = findCol(/日期|date|时间/)
-      const n = findCol(/名称|商户|摘要|说明|商品|name|title/)
-      const c = findCol(/分类|类别|category|cat/)
-      const a = findCol(/金额|amount|数额/)
-      const t = findCol(/收支|类型|方向|kind|type/)
-      if (d >= 0) colDate = d
-      if (n >= 0) colName = n
-      if (c >= 0) colCat = c
-      if (a >= 0) colAmt = a
-      if (t >= 0) colType = t
+    // WeChat, Alipay and bank files put a few lines about the account above the real header.
+    const has = (row, rx) => row.some(c => rx.test(c.trim()))
+    const headerAt = nonEmpty.slice(0, 60).findIndex(r => has(r, /日期|时间|date/i) && has(r, /金额|数额|amount/i))
+    let colDate = 0, colName = 1, colPeer = -1, colCat = 2, colAmt = 3, colType = -1
+    if (headerAt >= 0) {
+      const header = nonEmpty[headerAt].map(c => c.trim())
+      const findCol = (...list) => {
+        for (const rx of list) { const at = header.findIndex(h => rx.test(h)); if (at >= 0) return at }
+        return -1
+      }
+      colDate = findCol(/日期|时间|date/i)
+      colName = findCol(/名称|商户$|摘要|说明|商品|name|title/i, /交易对方|对方/)
+      colPeer = findCol(/交易对方|对方户名|商户$/)
+      colCat = findCol(/分类|类别|category|^cat$/i)
+      colAmt = findCol(/金额|数额|amount/i)
+      // 收/支 says which way the money went. 交易类型 (商户消费, 转账…) only says how, so it comes last.
+      colType = findCol(/^收\s*\/?\s*支/, /方向|借贷/, /^(类型|收支类型|kind|type)$/i, /类型/)
     }
 
+    const at = (r, col) => col >= 0 ? (r[col] || '').trim() : ''
+    // Our own export puts ' before text that a spreadsheet would run as a formula.
+    const unguard = s => s.replace(/^'(?=[=+\-@])/, '')
     const items = []
     let skipped = 0
-    for (let i = startIdx; i < nonEmpty.length; i++) {
+    for (let i = headerAt + 1; i < nonEmpty.length; i++) {
       const r = nonEmpty[i]
-      const rawDate = (r[colDate] || '').trim()
-      const rawName = (r[colName] || '').trim()
-      const rawCat = (r[colCat] || '').trim()
-      const rawAmt = (r[colAmt] || '').trim().replace(/[¥￥,\s]/g, '')
-      const rawType = colType >= 0 ? (r[colType] || '').trim() : ''
-
-      const parsedNum = Number(rawAmt)
-      if (!rawName || !rawAmt || !Number.isFinite(parsedNum) || parsedNum === 0) { skipped++; continue }
+      const rawDate = at(r, colDate)
+      const named = [at(r, colName), at(r, colPeer)].map(s => cleanText(unguard(s), 60)).find(s => s && s !== '/') || ''
+      const rawAmt = unguard(at(r, colAmt)).replace(/[¥￥,\s元]/g, '').replace('−', '-')
+      const rawType = at(r, colType)
+      if (!named || !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(rawAmt)) { skipped++; continue }
 
       let date = defaultDate
-      const dm = /(\d{4})[-/](\d{1,2})[-/](\d{1,2})/.exec(rawDate)
-      if (dm) {
-        const yy = Number(dm[1]), mm = Number(dm[2]), dd = Number(dm[3])
-        if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) date = `${yy}-${pad2(mm)}-${pad2(dd)}`
-      } else if (rawDate) {
-        skipped++; continue
+      if (rawDate) {
+        const dm = /^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})(?!\d)/.exec(rawDate)
+        date = dm ? realDate(Number(dm[1]), Number(dm[2]), Number(dm[3])) : ''
+        if (!date) { skipped++; continue }
       }
 
-      let cents = Math.round(parsedNum * 100)
+      let cents = Math.round(Number(rawAmt) * 100)
+      if (!cents || Math.abs(cents) > MAX_AMOUNT) { skipped++; continue }
+      // 不计收支 and / are neither income nor spending. Guessing by the sign would count them as income.
+      if (rawType === '/' || /不计/.test(rawType)) { skipped++; continue }
       let kind = cents > 0 ? 'inc' : 'exp'
-      if (/支出|消费|out|exp/i.test(rawType)) { kind = 'exp'; cents = -Math.abs(cents) }
-      else if (/收入|入账|退款|in|inc/i.test(rawType)) { kind = 'inc'; cents = Math.abs(cents) }
-      else if (/划转|转账|move/i.test(rawType)) { kind = 'move'; cents = -Math.abs(cents) }
+      if (/校准/.test(rawType)) kind = 'adj'
+      else if (/支出|消费|^(out|exp|expense|debit)$/i.test(rawType)) { kind = 'exp'; cents = -Math.abs(cents) }
+      else if (/收入|入账|退款|^(in|inc|income|credit)$/i.test(rawType)) { kind = 'inc'; cents = Math.abs(cents) }
+      else if (/划转|转账|^(move|transfer)$/i.test(rawType)) { kind = 'move'; cents = -Math.abs(cents) }
 
-      const cat = rawCat || (kind === 'inc' ? '外快报销' : kind === 'move' ? '内部划转' : '日用采买')
-      if (Math.abs(cents) > 999999999) { skipped++; continue }
-      items.push({ date, name: rawName.slice(0, 60), cat: cat.slice(0, 40), kind, amount: cents })
+      items.push({ date, name: named, cat: importedCat(cleanText(unguard(at(r, colCat)), 40), kind), kind, amount: cents })
     }
     return { items, skipped }
   }
@@ -440,7 +479,7 @@ const LedgerModel = (() => {
     for (const e of ledger.entries) {
       const kindLbl = e.kind === 'inc' ? '收入' : e.kind === 'move' ? '内部划转' : e.kind === 'adj' ? '余额校准' : '支出'
       lines.push([
-        esc(e.date), esc(e.name), esc(kindLbl), esc(e.cat), esc(fmtNum(e.amount)), esc(acctMap.get(e.acct) || `#${e.acct}`)
+        esc(e.date), esc(e.name), esc(kindLbl), esc(e.cat), fmtNum(e.amount), esc(acctMap.get(e.acct) || `#${e.acct}`)
       ].join(','))
     }
     return lines.join('\n')
@@ -458,6 +497,7 @@ const LedgerModel = (() => {
     clamp, pad2, todayIso, yearMonthOf, shiftMonth, recentSixMonths,
     shortMonthLabel, fullMonthLabel, daysInMonth,
     fmtCents, fmtYuanInt, catVisual,
+    MAX_AMOUNT, MAX_ENTRIES, GOAL_CAT, cleanText, decodeCsvBytes,
     emptyLedger, buildSampleLedger, normalizeLedger,
     computeMonthlySeries, computeCategoryBreakdown, computeNetWorthCents,
     computeAccountMonthStats, computeGaugeModel,

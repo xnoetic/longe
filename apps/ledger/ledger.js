@@ -8,7 +8,7 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 
 const ACCT_SWITCH_META = [
   { key: 'inNet',    title: '计入总净资产',     desc: '关闭后该账户余额不计入顶部净资产合计' },
-  { key: 'inBudget', title: '计入月度预算统计', desc: '关闭后该账户支出不占用本月预算额度' },
+  { key: 'inBudget', title: '计入月度预算统计', desc: '关闭后该账户的收支不计入月度收支与预算' },
 ]
 
 const ui = {
@@ -30,6 +30,7 @@ const ui = {
   entryCommitted: false,
   ledgerFilter: 'all',
   ledgerQuery: '',
+  ledgerShown: 200,
   acctPanel: null,
   ledger: M.emptyLedger(),
   displayBalances: new Map(),
@@ -187,7 +188,7 @@ async function reloadLatestFromDisk() {
   storeState.problem = null
   storeState.retry = 0
   await bootFromWorker()
-  showToast('已载入最新账本', `当前修订 #${storeState.revision}`)
+  if (!storeState.closed) showToast('已载入最新账本', `当前修订 #${storeState.revision}`)
 }
 
 async function forceSaveOverConflict() {
@@ -207,19 +208,34 @@ async function forceSaveOverConflict() {
 
 async function restoreBackupDay(day) {
   try {
+    clearTimeout(storeState.timer)
+    await storeState.running
+    clearTimeout(storeState.timer)
     const res = await askWorker('restoreCopy', { day })
     storeState.revision = res.revision
     storeState.closed = null
     storeState.problem = null
     storeState.dirty = false
     await bootFromWorker()
-    showToast(`已从 ${day} 每日副本恢复`, `新修订 #${storeState.revision}`)
+    if (!storeState.closed) showToast(`已从 ${day} 每日副本恢复`, `新修订 #${storeState.revision}`)
   } catch (err) {
     showToast('副本恢复失败', reasonText(err))
   }
 }
 
+// Longe stays open for days. The six months end with the current one, not with the one it was opened in.
+function rollMonths() {
+  const nowYm = M.todayIso().slice(0, 7)
+  if (nowYm === ui.anchorYm) return false
+  const shown = ui.months[ui.monthIdx], wasLatest = ui.monthIdx === ui.months.length - 1
+  ui.anchorYm = nowYm
+  ui.months = M.recentSixMonths(nowYm)
+  ui.monthIdx = wasLatest ? ui.months.length - 1 : Math.max(0, ui.months.indexOf(shown))
+  return true
+}
+
 async function refreshOnFocus() {
+  if (rollMonths()) refreshAllStats()
   if (storeState.closed || storeState.dirty || storeState.running || storeState.problem) return
   if (typeof Longe !== 'undefined' && Longe.checking) return
   try {
@@ -227,6 +243,8 @@ async function refreshOnFocus() {
     storeState.copies = meta.copies || []
     if (meta.revision !== storeState.revision) {
       const loaded = await readLedgerRemote()
+      // R-4. Something was recorded here while the other copy was being read: keep it, and let the save report the conflict.
+      if (storeState.dirty || storeState.running || storeState.problem || storeState.closed) return
       applyLoadedLedger(loaded)
     }
   } catch { /* ignore transient focus probe */ }
@@ -256,6 +274,9 @@ function applyLoadedLedger(loaded) {
 async function bootFromWorker() {
   byId('saved').dataset.state = 'saving'
   byId('saved').textContent = '正在打开…'
+  delete byId('saved').dataset.key
+  // R-3. Until the file is read the page shows an empty ledger. Nothing may be recorded into it.
+  byId('appRoot').inert = true
   try {
     let copies = []
     try {
@@ -277,6 +298,8 @@ async function bootFromWorker() {
     storeState.closed = { code: err.code || 'silent', message: reasonText(err) }
     renderSavedStatus()
     renderBanner()
+  } finally {
+    byId('appRoot').inert = false
   }
 }
 
@@ -479,10 +502,12 @@ function animateAcctBalance(acctId, fromCents, toCents) {
   const t0 = performance.now()
   function step(now) {
     const p = M.clamp((now - t0) / 520)
-    ui.displayBalances.set(acctId, Math.round(fromCents + (toCents - fromCents) * (1 - (1 - p) ** 3)))
-    syncCardFaces()
+    const shown = p < 1 ? Math.round(fromCents + (toCents - fromCents) * (1 - (1 - p) ** 3)) : toCents
+    ui.displayBalances.set(acctId, shown)
+    // Only the number moves. Counting every entry again on each frame would stall a long ledger.
+    const el = cardElMap.get(acctId)?.querySelector('.a-bal')
+    if (el) el.textContent = M.fmtCents(shown)
     if (p < 1) requestAnimationFrame(step)
-    else { ui.displayBalances.set(acctId, toCents); syncCardFaces() }
   }
   requestAnimationFrame(step)
 }
@@ -500,6 +525,12 @@ function remainingDaysNote(ym) {
     return { remDays: rem, pacePct: Math.round((today.getDate() / totalDays) * 100) }
   }
   return { remDays: 1, pacePct: ym < todayYm ? 100 : 0 }
+}
+
+// R-5. Nothing of the owner's would be lost by replacing it.
+function untouched() {
+  const { accounts, entries, goal } = ui.ledger
+  return !entries.length && accounts.length === 1 && !accounts[0].balance && !goal.saved && !storeState.copies.length
 }
 
 function renderHeaderAndContext() {
@@ -525,7 +556,7 @@ function renderHeaderAndContext() {
   byId('monthLabel').textContent = M.fullMonthLabel(curYm)
   byId('prevMonthBtn').disabled = ui.monthIdx === 0
   byId('nextMonthBtn').disabled = ui.monthIdx === ui.months.length - 1
-  byId('sampleBtn').textContent = ui.ledger.entries.length === 0 ? '载入示例数据' : '重置为示例'
+  byId('sampleBtn').textContent = untouched() ? '载入示例数据' : '重置与恢复'
 }
 
 function renderBalanceSlab() {
@@ -726,6 +757,7 @@ function deleteTransaction(txId) {
     acct.balance -= tx.amount
     animateAcctBalance(acct.id, oldBal, acct.balance)
   }
+  if (tx.kind === 'move' && !tx.peerAcct && tx.cat === M.GOAL_CAT) ui.ledger.goal.saved = Math.max(0, ui.ledger.goal.saved + tx.amount)
   if (tx.kind === 'move' && tx.peerAcct) {
     const peer = ui.ledger.accounts.find(a => a.id === tx.peerAcct)
     if (peer) {
@@ -747,21 +779,8 @@ function renderLedgers() {
     : '<p class="empty-note">暂无流水，点上方分类印章记下第一笔</p>'
   bindDel(ov)
 
-  const q = ui.ledgerQuery.trim().toLowerCase()
-  const filtered = ui.ledger.entries.filter(tx => {
-    if (ui.ledgerFilter === 'exp' && tx.kind !== 'exp') return false
-    if (ui.ledgerFilter === 'inc' && tx.kind !== 'inc') return false
-    if (ui.ledgerFilter === 'move' && tx.kind !== 'move' && tx.kind !== 'adj') return false
-    const acctName = ui.ledger.accounts.find(a => a.id === tx.acct)?.name || ''
-    return !q || (tx.name + ' ' + tx.cat + ' ' + acctName + ' ' + tx.date).toLowerCase().includes(q)
-  })
-  byId('ledgerCount').textContent = `共 ${filtered.length} 笔`
-  const fl = byId('fullLedger')
-  fl.innerHTML = filtered.length
-    ? filtered.map(tx => txRowHTML(tx, false, true)).join('')
-    : '<p class="empty-note">没有匹配的流水记录</p>'
-  bindDel(fl)
-
+  if (ui.tab === 1) renderFullLedger(bindDel)
+  if (ui.tab !== 2) return
   const activeId = ui.ledger.accounts[ui.activeAcct]?.id
   const acctTxs = ui.ledger.entries.filter(tx => tx.acct === activeId || (tx.kind === 'move' && tx.peerAcct === activeId))
   byId('cardTxCount').textContent = `${acctTxs.length} 笔`
@@ -770,6 +789,25 @@ function renderLedgers() {
     ? acctTxs.slice(0, 6).map(tx => txRowHTML(tx, true, true)).join('')
     : '<p class="empty-note">本账户暂无流水记录</p>'
   bindDel(cl)
+}
+
+function renderFullLedger(bindDel) {
+  const names = new Map(ui.ledger.accounts.map(a => [a.id, a.name]))
+  const q = ui.ledgerQuery.trim().toLowerCase()
+  const filtered = ui.ledger.entries.filter(tx => {
+    if (ui.ledgerFilter === 'exp' && tx.kind !== 'exp') return false
+    if (ui.ledgerFilter === 'inc' && tx.kind !== 'inc') return false
+    if (ui.ledgerFilter === 'move' && tx.kind !== 'move' && tx.kind !== 'adj') return false
+    return !q || `${tx.name} ${tx.cat} ${names.get(tx.acct) || ''} ${tx.date}`.toLowerCase().includes(q)
+  }).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
+  byId('ledgerCount').textContent = `共 ${filtered.length} 笔`
+  const fl = byId('fullLedger')
+  fl.innerHTML = filtered.length
+    ? filtered.slice(0, ui.ledgerShown).map(tx => txRowHTML(tx, false, true)).join('')
+      + (filtered.length > ui.ledgerShown ? `<button type="button" class="btn btn-sm" id="ledgerMoreBtn">再显示 200 笔（还有 ${filtered.length - ui.ledgerShown} 笔）</button>` : '')
+    : '<p class="empty-note">没有匹配的流水记录</p>'
+  bindDel(fl)
+  fl.querySelector('#ledgerMoreBtn')?.addEventListener('click', () => { ui.ledgerShown += 200; renderLedgers() })
 }
 
 function renderCashflowView() {
@@ -940,7 +978,7 @@ function syncEntryAccountLabel() {
   if (ui.entrySeal === null) return
   const s = M.QUICK_SEALS[ui.entrySeal], a = ui.ledger.accounts[ui.activeAcct]
   byId('enAcctLabel').textContent = `记入 ${a.name} · ${s.isIncome ? '收入' : '支出'}`
-  const valid = Number(ui.entryAmount) > 0 && Number(ui.entryAmount) <= 9999999
+  const valid = Math.round(Number(ui.entryAmount) * 100) > 0 && Number(ui.entryAmount) <= 9999999
   const msg = byId('enStatusMsg')
   if (ui.entryCommitted) { msg.textContent = '已写入本地账本'; msg.classList.remove('is-blocked') }
   else if (!valid) { msg.textContent = '请输入 0.01 至 9,999,999 之间的金额'; msg.classList.add('is-blocked') }
@@ -1022,10 +1060,24 @@ function nextEntryId() {
   return Math.max(Date.now(), ui.ledger.entries.reduce((m, e) => Math.max(m, e.id || 0), 0) + 1)
 }
 
+// R-6. Past a limit the worker refuses the whole ledger, and everything recorded afterwards with it. Say so first.
+function noRoom(count) {
+  if (ui.ledger.entries.length + count <= M.MAX_ENTRIES) return false
+  showToast('记录条数已达上限', `一本账最多 ${M.MAX_ENTRIES.toLocaleString('en-US')} 条，现有 ${ui.ledger.entries.length.toLocaleString('en-US')} 条`)
+  return true
+}
+/** Cents from a typed amount, or null after telling the owner why it was not taken. */
+function typedCents(input, min) {
+  const cents = input.value.trim() === '' ? NaN : Math.round(Number(input.value) * 100)
+  if (cents >= min && cents <= M.MAX_AMOUNT) return cents
+  showToast('金额没有记入', min > 0 ? '请输入 0.01 至 9,999,999.99 之间的金额' : '请输入不超过 9,999,999.99 的金额')
+  return null
+}
+
 function commitQuickEntry() {
   if (ui.entryCommitted || ui.entrySeal === null) return
   const amtYuan = Number(ui.entryAmount)
-  if (!(amtYuan > 0 && amtYuan <= 9999999)) { resetSlideVisual(); return }
+  if (!(Math.round(amtYuan * 100) > 0 && amtYuan <= 9999999) || noRoom(1)) { resetSlideVisual(); return }
 
   const s = M.QUICK_SEALS[ui.entrySeal], acct = ui.ledger.accounts[ui.activeAcct]
   const cents = Math.round(amtYuan * 100), signed = s.isIncome ? cents : -cents
@@ -1044,7 +1096,7 @@ function commitQuickEntry() {
   syncEntryAccountLabel()
   animateAcctBalance(acct.id, oldBal, acct.balance)
 
-  const title = (memoInput.value || '').trim().slice(0, 60) || ui.entryNote
+  const title = M.cleanText(memoInput.value, 60) || ui.entryNote
   const entry = {
     id: nextEntryId(), name: title, cat: s.catName, kind: s.isIncome ? 'inc' : 'exp',
     amount: signed, date: dateStr, acct: acct.id,
@@ -1053,6 +1105,7 @@ function commitQuickEntry() {
   ui.newEntryIds.add(entry.id)
   setTimeout(() => ui.newEntryIds.delete(entry.id), 520)
 
+  rollMonths()
   const ym = dateStr.slice(0, 7)
   const hitIdx = ui.months.indexOf(ym)
   if (hitIdx >= 0) ui.monthIdx = hitIdx
@@ -1211,14 +1264,14 @@ function openModal(type) {
       const { items, skipped } = M.parseCsvText(area.value, M.todayIso())
       parsedItems = items
       if (!items.length) {
-        summary.innerHTML = `<span>${skipped ? `未能识别有效记录（跳过 ${skipped} 行格式错误）。` : '请粘贴或选择 CSV 文件以预览解析结果。'}</span>`
+        summary.innerHTML = `<span>${skipped ? `未能识别有效记录（跳过 ${skipped} 行无法识别或不计收支的内容）。` : '请粘贴或选择 CSV 文件以预览解析结果。'}</span>`
         listEl.innerHTML = ''
         commitBtn.disabled = true
         return
       }
       const expSum = items.filter(x => x.kind === 'exp').reduce((s, x) => s + Math.abs(x.amount), 0)
       const incSum = items.filter(x => x.kind === 'inc').reduce((s, x) => s + x.amount, 0)
-      summary.innerHTML = `<span>解析出 <b>${items.length}</b> 条有效记录（支出 ${escHtml(M.fmtCents(expSum))}，收入 ${escHtml(M.fmtCents(incSum))}${skipped ? `，已跳过 ${skipped} 行坏数据` : ''}）。</span>`
+      summary.innerHTML = `<span>解析出 <b>${items.length}</b> 条有效记录（支出 ${escHtml(M.fmtCents(expSum))}，收入 ${escHtml(M.fmtCents(incSum))}${skipped ? `，已跳过 ${skipped} 行无法识别或不计收支的内容` : ''}）。</span>`
       listEl.innerHTML = items.map((r, i) => `
         <label class="import-row">
           <input type="checkbox" data-imp="${i}" checked />
@@ -1235,13 +1288,16 @@ function openModal(type) {
       const file = e.target.files?.[0]
       if (!file) return
       const reader = new FileReader()
-      reader.onload = () => { area.value = String(reader.result || ''); refreshPreview() }
-      reader.readAsText(file, 'utf-8')
+      reader.onload = () => { area.value = M.decodeCsvBytes(new Uint8Array(reader.result)); refreshPreview() }
+      reader.readAsArrayBuffer(file)
     })
     byId('impCancelBtn').addEventListener('click', closeModal)
     commitBtn.addEventListener('click', () => {
       const picked = [...modalBody.querySelectorAll('[data-imp]:checked')].map(el => parsedItems[Number(el.dataset.imp)]).filter(Boolean)
       if (!picked.length) return closeModal()
+      if (noRoom(picked.length)) return
+      // Oldest first, so the newest of the batch ends up on top whichever way the file was sorted.
+      picked.sort((a, b) => a.date.localeCompare(b.date))
       const acctId = Number(byId('impAcctSelect').value)
       const acct = ui.ledger.accounts.find(a => a.id === acctId) || ui.ledger.accounts[0]
       const oldBal = acct.balance
@@ -1298,9 +1354,10 @@ function openModal(type) {
     byId('naCancelBtn').addEventListener('click', closeModal)
     byId('naCreateBtn').addEventListener('click', () => {
       if (ui.ledger.accounts.length >= 50) { showToast('账户数已达上限', '最多创建 50 个本地账户'); return }
-      const name = (byId('naName').value || '').trim().slice(0, 60) || '新建账户'
-      const typeLabel = (byId('naKind').value || '').trim().slice(0, 60) || '本地记账户'
-      const bal = Math.round((Number(byId('naBal').value) || 0) * 100)
+      const name = M.cleanText(byId('naName').value, 60) || '新建账户'
+      const typeLabel = M.cleanText(byId('naKind').value, 60) || '本地记账户'
+      const bal = typedCents(byId('naBal'), -M.MAX_AMOUNT)
+      if (bal === null) return
       const id = ui.ledger.accounts.reduce((m, a) => Math.max(m, a.id), 0) + 1
       ui.ledger.accounts.push({ id, glaze: id % 3, name, type: typeLabel, balance: bal, alertFloor: 0, inNet: true, inBudget: true, lastReconciled: '刚创建' })
       ui.displayBalances.set(id, bal)
@@ -1313,26 +1370,43 @@ function openModal(type) {
       showToast(`已新建账户「${name}」`, `初始余额 ${M.fmtCents(bal)}`)
     })
     setTimeout(() => byId('naName').focus(), 40)
-  } else if (type === 'confirmSample') {
-    modalTitle.textContent = '载入示例数据'
+  } else if (type === 'reset') {
+    // R-5, T-9. Each of these replaces the whole ledger, so each asks once more on its own button.
+    modalTitle.textContent = '重置与恢复'
+    const days = storeState.copies.map(c => `
+      <div class="file-row"><span class="sec-sub">${escHtml(c.day)} 的副本 · ${c.accountCount} 个账户 · ${c.entryCount} 条记录</span>
+        <button type="button" class="btn btn-sm" data-reset="copy" data-day="${escHtml(c.day)}">恢复</button></div>`).join('')
     modalBody.innerHTML = `
-      <div class="notice-box"><span>当前账本已有 ${ui.ledger.entries.length} 条记录。载入 6 个月合成示例数据将替换当前账本内容（前一日如有记录会保留在每日副本中）。</span></div>
+      <div class="notice-box"><span>当前账本有 ${ui.ledger.accounts.length} 个账户、${ui.ledger.entries.length} 条记录。下面每一项都会整份替换它，今天的改动找不回来，需要时先导出。</span></div>
+      ${days || '<p class="sec-sub">还没有每日副本。从第二天起，首次保存前会自动留下前一天的账本，保留最近 7 份。</p>'}
       <div class="panel-actions">
-        <button type="button" class="btn btn-sm" id="csCancelBtn">取消</button>
-        <button type="button" class="btn btn-seal btn-sm" id="csConfirmBtn">确认载入示例</button>
+        <button type="button" class="btn btn-sm" id="resetCancelBtn">取消</button>
+        <button type="button" class="btn btn-sm" data-reset="sample">载入示例数据</button>
+        <button type="button" class="btn btn-sm" data-reset="empty">清空账本</button>
       </div>
     `
-    byId('csCancelBtn').addEventListener('click', closeModal)
-    byId('csConfirmBtn').addEventListener('click', () => { loadSampleNow(); closeModal() })
+    byId('resetCancelBtn').addEventListener('click', closeModal)
+    const choices = [...modalBody.querySelectorAll('[data-reset]')]
+    const labels = new Map(choices.map(b => [b, b.textContent]))
+    choices.forEach(b => b.addEventListener('click', () => {
+      if (!b.classList.contains('btn-seal')) {
+        choices.forEach(x => { x.classList.toggle('btn-seal', x === b); x.textContent = x === b ? `确认${labels.get(x)}` : labels.get(x) })
+        return
+      }
+      closeModal()
+      if (b.dataset.reset === 'copy') restoreBackupDay(b.dataset.day)
+      else if (b.dataset.reset === 'sample') loadSampleNow()
+      else { replaceLedger(M.emptyLedger()); showToast('已清空账本', '现在是一本空账，可以直接记一笔') }
+    }))
   }
   modalBackdrop.classList.add('is-open')
 }
 
 function closeModal() { modalBackdrop.classList.remove('is-open') }
 
-function loadSampleNow() {
-  const sample = M.buildSampleLedger(new Date())
-  ui.ledger = sample
+function replaceLedger(next) {
+  ui.ledger = next
+  rollMonths()
   ui.activeAcct = 0
   ui.monthIdx = 5
   ui.displayBalances.clear()
@@ -1342,6 +1416,10 @@ function loadSampleNow() {
   mountCardsForTab(false)
   renderDeckDots()
   refreshAllStats()
+}
+
+function loadSampleNow() {
+  replaceLedger(M.buildSampleLedger(new Date()))
   showToast('已载入 6 个月示例账本', '可体验影青釉池趋势、账户叠卡与预算联动')
 }
 
@@ -1377,14 +1455,14 @@ document.querySelectorAll('#periodTray button').forEach(b => b.addEventListener(
 
 document.querySelectorAll('[data-goal-add]').forEach(b => b.addEventListener('click', () => {
   const addCents = Math.min(ui.ledger.goal.target - ui.ledger.goal.saved, Number(b.dataset.goalAdd) * 100)
-  if (addCents <= 0) return
+  if (addCents <= 0 || noRoom(1)) return
   ui.ledger.goal.saved += addCents
-  const acct = ui.ledger.accounts[0]
+  const acct = ui.ledger.accounts.find(a => a.inNet) || ui.ledger.accounts[0]
   const oldBal = acct.balance
   acct.balance -= addCents
   animateAcctBalance(acct.id, oldBal, acct.balance)
   const entry = {
-    id: nextEntryId(), name: `划入·${ui.ledger.goal.name}`, cat: '存钱划转', kind: 'move',
+    id: nextEntryId(), name: `划入·${ui.ledger.goal.name}`, cat: M.GOAL_CAT, kind: 'move',
     amount: -addCents, date: M.todayIso(), acct: acct.id,
   }
   ui.ledger.entries.unshift(entry)
@@ -1407,8 +1485,8 @@ byId('newAcctBtn').addEventListener('click', () => openModal('newAcct'))
 byId('acctPageNewBtn').addEventListener('click', () => openModal('newAcct'))
 byId('primaryRecordBtn').addEventListener('click', () => openQuickEntry(0))
 byId('sampleBtn').addEventListener('click', () => {
-  if (ui.ledger.entries.length === 0) loadSampleNow()
-  else openModal('confirmSample')
+  if (untouched()) loadSampleNow()
+  else openModal('reset')
 })
 
 byId('enCloseBtn').addEventListener('click', closeQuickEntry)
@@ -1442,8 +1520,11 @@ byId('reconcileBtn').addEventListener('click', () => {
 byId('recCancelBtn').addEventListener('click', () => { ui.acctPanel = null; renderAccountControls() })
 byId('recConfirmBtn').addEventListener('click', () => {
   const a = ui.ledger.accounts[ui.activeAcct]
-  const targetCents = Math.round((Number(recInput.value) || 0) * 100)
+  const targetCents = typedCents(recInput, -M.MAX_AMOUNT)
+  if (targetCents === null) return
   const diff = targetCents - a.balance
+  if (Math.abs(diff) > M.MAX_AMOUNT) { showToast('差额过大，没有校准', '单笔差额不能超过 9,999,999.99 元'); return }
+  if (diff !== 0 && noRoom(1)) return
   if (diff === 0) {
     a.lastReconciled = `${M.todayIso()} 已对账`
     ui.acctPanel = null
@@ -1479,8 +1560,8 @@ byId('moveConfirmBtn').addEventListener('click', () => {
   const src = ui.ledger.accounts[ui.activeAcct]
   const dstId = Number(byId('moveTargetSelect').value)
   const dst = ui.ledger.accounts.find(x => x.id === dstId)
-  const amtCents = Math.round((Number(byId('moveAmtInput').value) || 0) * 100)
-  if (!dst || amtCents <= 0) return
+  const amtCents = typedCents(byId('moveAmtInput'), 1)
+  if (!dst || amtCents === null || noRoom(1)) return
   const oldSrc = src.balance, oldDst = dst.balance
   src.balance -= amtCents
   dst.balance += amtCents
@@ -1508,11 +1589,12 @@ byId('alertFloorSlider').addEventListener('input', e => {
 
 document.querySelectorAll('#ledgerFilterTray button').forEach(b => b.addEventListener('click', () => {
   ui.ledgerFilter = b.dataset.lfilter
+  ui.ledgerShown = 200
   document.querySelectorAll('#ledgerFilterTray button').forEach(x => x.setAttribute('aria-pressed', String(x === b)))
   updatePlate(byId('ledgerFilterTray'))
   renderLedgers()
 }))
-byId('ledgerQuery').addEventListener('input', e => { ui.ledgerQuery = e.target.value; renderLedgers() })
+byId('ledgerQuery').addEventListener('input', e => { ui.ledgerQuery = e.target.value; ui.ledgerShown = 200; renderLedgers() })
 
 byId('budgetCapSlider').addEventListener('input', e => {
   ui.ledger.budgetCap = Number(e.target.value) * 100

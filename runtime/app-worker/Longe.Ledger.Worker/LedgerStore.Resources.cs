@@ -80,9 +80,11 @@ internal sealed partial class LedgerStore
             }
 
             // 1. overview
-            var netAssets = accts.Values.Where(a => a.InNet).Sum(a => a.Balance);
+            var saved = LedgerFiles.GoalSaved(root);
+            var netAssets = accts.Values.Where(a => a.InNet).Sum(a => a.Balance) + saved;
             var ov = new StringBuilder();
             ov.AppendLine($"计入总资产合计：¥{LedgerFiles.FmtYuan(netAssets)}");
+            if (saved != 0) ov.AppendLine($"其中存钱计划已划入：¥{LedgerFiles.FmtYuan(saved)}");
             ov.AppendLine($"账户数：{accts.Count}");
             ov.AppendLine();
             foreach (var a in accts.Values)
@@ -98,8 +100,9 @@ internal sealed partial class LedgerStore
                 bud.AppendLine();
                 foreach (var prop in cbEl.EnumerateObject())
                 {
-                    if (prop.Value.TryGetInt64(out var cents))
-                        bud.AppendLine($"- {prop.Name}：¥{LedgerFiles.FmtYuan(cents)}");
+                    // R-1. The page scales every category with the monthly cap (10,000.00 is the base). Say the same numbers.
+                    if (prop.Value.ValueKind == JsonValueKind.Number && prop.Value.TryGetInt64(out var cents))
+                        bud.AppendLine($"- {prop.Name}：¥{LedgerFiles.FmtYuan((long)Math.Round(cents * (budgetCap / 1_000_000m), MidpointRounding.AwayFromZero))}");
                 }
             }
             items.Add(MakeItem("budgets", "月度与分类预算", bud.ToString().TrimEnd()));

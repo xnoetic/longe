@@ -16,8 +16,8 @@
 | --- | --- | --- |
 | S-1 | 完成 | A-1。随附安装一次、卸/停不重装、空账本开局、重置为示例与纯离线零外网（`LedgerTests`、`A91_`、`bundled.test.mjs`、`desk.test.mjs`、`ledger.test.mjs` 通过）。 |
 | S-2 | 完成 | A-2。影青釉池趋势仪（净结余/支出/收入三态切换与 6 个月趋势）、翻页结余、月度预算进度与分类环图（`ledger-model.test.mjs`、`ledger.test.mjs` 与明暗截图目检通过）。 |
-| S-3 | 完成 | A-3。快速记一笔、完整记账表单、明细筛选/搜索/删除与重开不丢（`ledger.test.mjs` 通过）。 |
-| S-4 | 完成 | A-4。三叠账户卡、新建账户、余额校准（不计当月收支）与内部划转（`ledger-model.test.mjs`、`ledger.test.mjs` 通过）。 |
-| S-5 | 完成 | A-5。总预算与分项预算联动、CSV 导入（UTF-8 BOM/引号逗号/坏行计数）与导出（公式注入中和）（`ledger-model.test.mjs`、`ledger.test.mjs`、`LedgerTests` 通过）。 |
+| S-3 | 完成 | A-3。账户叠卡、新建账户、余额校准（空输入不当作 0，不计当月收支）与内部划转（`ledger-model.test.mjs`、`ledger.test.mjs` 通过）。 |
+| S-4 | 完成 | A-4。明细筛选/搜索/删除回滚、CSV 导入（说明行、GB18030、收/支方向、坏行计数）与导出（公式注入中和、金额为数字、可导回）（`ledger-model.test.mjs`、`ledger.test.mjs`、`LedgerTests` 通过）。微信、支付宝的真实账单文件未验证，测试用的是按其格式编写的样例。 |
+| S-5 | 完成 | A-5。总预算与分项预算联动并落盘（`ledger.test.mjs`、`LedgerTests` 通过）。 |
 | S-6 | 完成 | A-6。分片大账本逐字节往返、修订乐观锁冲突刷新、暂不可写显式重试、损坏/更高版本拒绝覆盖与每日副本恢复（`LedgerTests`、`ledger.test.mjs` 通过）。 |
 | S-7 | 完成 | A-7。宿主 R-43 压缩包导出含 `export/transactions.csv` 与 `export/ledger-summary.md`，`longe.resource.read@1` 以 `secret` 密级提供只读投影、按码点分片与游标搜索（`LedgerTests` 通过；真实外部模型未实测）。 |

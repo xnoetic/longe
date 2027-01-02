@@ -127,6 +127,12 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
     await tile.click()
     const f = appFrame(p)
     await f.locator('#saved[data-state="saved"]').waitFor({ timeout: 30000 })
+    // Right after a frame is shown, headless Chrome may still hand clicks to the page around it. Wait until one gets in.
+    await f.locator('body').evaluate(() => { window.addEventListener('pointerdown', () => { document.documentElement.dataset.reached = '1' }, true) })
+    await until(async () => {
+      await f.locator('#pageSub').click()
+      return await f.locator('html[data-reached]').count() > 0
+    }, 'clicks reach the ledger')
     return f
   }
 
@@ -222,10 +228,32 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   await frame.locator('#recConfirmBtn').click()
   await saved(frame)
 
+  // R-6: an emptied field is not a balance of zero.
+  const balBefore = readDiskLedger().ledger.accounts.map(a => a.balance)
+  await frame.locator('#reconcileBtn').click()
+  await frame.locator('#reconcilePanel.is-open').waitFor()
+  await frame.locator('#recActualInput').fill('')
+  await frame.locator('#recConfirmBtn').click()
+  await frame.locator('body').filter({ hasText: '金额没有记入' }).waitFor()
+  await page.waitForTimeout(1200)
+  assert.deepEqual(readDiskLedger().ledger.accounts.map(a => a.balance), balBefore)
+
   // Verify monthly expense is completely unaffected by transfer & reconciliation.
   await frame.locator('#mainNav [data-tab="0"]').click()
   await frame.locator('#view-0.is-active').waitFor()
   assert.equal(await frame.locator('#ioOutVal').innerText(), expBeforeTransfer, 'Internal transfer and balance reconciliation must not inflate monthly expense')
+
+  // R-1: deleting a deposit gives the money back to the account and takes it out of the plan.
+  const goalBefore = readDiskLedger().ledger
+  await frame.locator('#view-0 [data-goal-add="200"]').click()
+  await until(() => readDiskLedger().ledger.goal.saved === goalBefore.goal.saved + 20000, 'deposit saved')
+  await frame.locator('#mainNav [data-tab="1"]').click()
+  await frame.locator('#ledgerQuery').fill('存钱划转')
+  await frame.locator('#fullLedger .tx-row').first().hover()
+  await frame.locator('#fullLedger .tx-row button').first().click()
+  await until(() => readDiskLedger().ledger.goal.saved === goalBefore.goal.saved, 'deposit taken back')
+  assert.deepEqual(readDiskLedger().ledger.accounts.map(a => a.balance), goalBefore.accounts.map(a => a.balance))
+  await frame.locator('#ledgerQuery').fill('')
 
   // A-4: Ledger tab -> search, CSV paste import preview & commit, export modal.
   await frame.locator('#mainNav [data-tab="1"]').click()
@@ -322,6 +350,14 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   }
   await setTheme('#themeDark', 'dark', 'ledger-dark.png')
   await setTheme('#themeLight', 'light', 'ledger-light.png')
+
+  // R-5: a used ledger is only replaced after a second click, and can go back to an empty one.
+  await frame.locator('#sampleBtn', { hasText: '重置与恢复' }).click()
+  await frame.locator('[data-reset="empty"]').click()
+  assert.ok(readDiskLedger().ledger.entries.length > 0)
+  await frame.locator('[data-reset="empty"]', { hasText: '确认清空账本' }).click()
+  await until(() => readDiskLedger().ledger.entries.length === 0, 'ledger emptied')
+  await saved(frame)
 
   assert.deepEqual(outside, [], 'Ledger must make zero network requests outside Longe')
   assert.deepEqual(pageErrors, [], 'Ledger must have zero uncaught page errors')
