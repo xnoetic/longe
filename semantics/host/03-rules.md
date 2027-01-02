@@ -71,7 +71,7 @@
 - S-10 系统拒绝开窗时立即关闭对应的 `pending` 视图，原视图和未提交输入继续可用。标题、通知和预览只显示该视图所属工作区的内容，不泄露其他工作区正文。
 - S-11 恢复布局只保存必要的引用、位置和焦点，不保存正文、凭据或批准能力。按 [D-72](../decisions.md) 第二点守住五条：
   1. 每条布局记录带应用身份（随附工作台用包身份，其余应用用完整 `packageId@publisherFingerprint`），绝不保存随机 `viewId`、代次、租约或票据；恢复时按当前这一代重新登记，应用不在了、已停用、已卸载或需修复就丢弃该条并回应用管理，不能借布局找回旧授权。
-  2. 面板位置使用带前缀的名字（Longe 一类如 `longe.panel.terminal`、`longe.panel.files`、`longe.panel.trace`、`longe.panel.info`、`longe.panel.results`，各应用一类如 `app.<packageId>.<slot>`），不写死为四种。
+  2. 面板位置使用带前缀的名字（Longe 一类如 `longe.panel.terminal`、`longe.panel.files`、`longe.panel.trace`、`longe.panel.liupei`、`longe.panel.info`、`longe.panel.results`，各应用一类如 `app.<packageId>.<slot>`），不写死为四种。
   3. 读到不认识的条目安全跳过并记录跳过计数，其余条目照常恢复。
   4. 新布局字段独立存储（`workbench-layout-v1.json` 与 `layouts/<key>.json`），不沿用 `shell-rail-v1.json` 中不带应用的会话和项目编号（保持 D-16 / D-103 升级与回退兼容）。
   5. 随附工作台布局按 D-59 存于用户档案固定位置（`workbench-layout-v1.json`，不因开发签名轮换丢失），其余应用按完整身份存于 `layouts/<sha256(appIdentity)>.json`。
