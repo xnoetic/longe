@@ -235,7 +235,9 @@ test('S-70..S-72 / A-118 A-120: personal remote access UI defaults OFF, shows re
     assert.ok(headingHeight < 40, `Settings sidebar heading wrapped (${headingHeight}px)`)
     for (const width of [1120, 390]) {
       await page.setViewportSize({ width, height: 860 })
-      await review.scrollIntoViewIfNeeded()
+      // Settings redraws this card whenever the Host state changes, which can replace the button halfway through a scroll.
+      // A trial click scrolls to it without pressing, and starts over on the new one.
+      await review.click({ trial: true })
       await page.evaluate(async () => { await Promise.all(document.getAnimations().filter(a =>
         a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))) })
       const overflow = await review.evaluate(button => {

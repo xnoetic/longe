@@ -12,14 +12,14 @@ public sealed partial class AgentDesk
         (!model.Profile.External || grant.External);
 
     private LibraryLink? SkillToolLink(Conversation s,IModel model,AccessGrant grant,string executor,bool write,MethodStamp? method)=>
-        CanUseSkillTools(s,model,grant,executor,write,method) && binding.LibrarySource?.Current() is {LocalAccess:true} link
+        currentRemoteCaller==null && CanUseSkillTools(s,model,grant,executor,write,method) && binding.LibrarySource?.Current() is {LocalAccess:true} link
             ? link : null;
 
     // A result queued after an earlier tool call is still in the next request. Recheck at dispatch,
     // including retries, so a disconnect/reconnect cannot deliver the old document to the model.
     private void CheckSkillDelivery(Job job)
     {
-        if (job.HasSkillData && (job.SkillLink==null || job.SkillLink!=
+        if (job.HasSkillData && (job.SkillLink==null || job.Session.IsRemoteTurnClamped || job.SkillLink!=
                 SkillToolLink(job.Session,job.Model,job.Grant,job.Executor,job.Write,job.Method)))
             throw new DeskError("REVOKED");
     }
@@ -38,7 +38,7 @@ public sealed partial class AgentDesk
         lock (sync)
         {
             Check(job);
-            if (source==null || link==null || link!=SkillToolLink(job.Session,job.Model,job.Grant,job.Executor,job.Write,job.Method))
+            if (source==null || link==null || job.Session.IsRemoteTurnClamped || link!=SkillToolLink(job.Session,job.Model,job.Grant,job.Executor,job.Write,job.Method))
                 return SkillFailure("技能库接线已失效，请重新连接后再试。","REVOKED");
         }
 
@@ -78,7 +78,7 @@ public sealed partial class AgentDesk
         lock (sync)
         {
             Check(job);
-            var permitted=CanUseSkillTools(job.Session,job.Model,job.Grant,job.Executor,job.Write,job.Method);
+            var permitted=!job.Session.IsRemoteTurnClamped && CanUseSkillTools(job.Session,job.Model,job.Grant,job.Executor,job.Write,job.Method);
             var allowed=(bool)source.AtBoundary(link,sameWire=>LibrarySkillRules.DeliverReference(sameWire,!result.Failed,permitted));
             if (result.Failed && call.Name==LocalSkillTools.Read && job.Review is { } review) review.ReadFailed=true;
             if (!allowed) return result.Failed ? result : SkillFailure("技能库接线或读取权限已变化，请重新查询。","REVOKED");

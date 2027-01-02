@@ -18,7 +18,7 @@ import { createWirings } from './wirings.js'
 import { createAppWorkers } from './appworker.js'
 import { createDeskband } from './deskband.js'
 import { createSurfaceCopies } from './kept-ui.js'
-import { agentMark } from './deskart.js'
+import { agentMark, appMark } from './deskart.js'
 import { mountM3Panels } from './m3-panels.js'
 import { createRemoteController } from './remote.js'
 import { createStandardRegistry, matchesReferenceOwner, parseReferenceUri } from './references.js'
@@ -107,6 +107,8 @@ async function api(path, body, raw = false, started = null) {
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
+      path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
       // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
       path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
@@ -272,6 +274,10 @@ function glyph(app) {
   const id = app.id || snapshot?.applications?.find(a => a.key === app.key)?.id || ''
   const agent = ['codex','claude','pi'].find(name => id === 'ai.longe.agent.'+name)
   if (agent) { item.replaceChildren(agentMark(agent));item.classList.add('ofAgent') }
+  else {
+    const art = appMark(id)
+    if (art) { item.replaceChildren(art);item.classList.add('ofApp') }
+  }
   return item
 }
 function pageTitle(title) {
@@ -681,6 +687,7 @@ function syncWorkbenchChrome(){
     other.port.postMessage({preferences:{theme:mode}})
   }
 }
+let settingsSeen={}
 function syncChrome(){
   dark=resolveDark()
   const page=homePage(),home=!!page && active===page
@@ -694,7 +701,12 @@ function syncChrome(){
   rightPanel.sync({isHome:home,usable:!!page,connected:!connection.unavailable,isDark:root.classList.contains('dark'),stopped:connection.ended,
     terminalAllowed:!!page && !page.expired && !connection.ended && !connection.unavailable})
   syncWorkbenchChrome()
-  settingsPage?.sync({reason:'preferences'})
+  // D-106. This runs each time a task reports something, and Settings draws its open tab anew. Only what the tab depends
+  // on is a reason to, or what is being typed there would be lost and a press would miss its button.
+  const seen={page,themeMode,dark,ended:!!connection.ended,away:!!connection.unavailable}
+  const same=Object.keys(seen).every(k=>seen[k]===settingsSeen[k])
+  settingsSeen=seen
+  settingsPage?.sync(same ? {} : {reason:'preferences'})
   if (snapshot && !isDetachedWindow) deskband.update()
 }
 function setThemeMode(mode){
@@ -1029,7 +1041,8 @@ const remote = createRemoteController({
       remoteSettingsRef.sync({ reason: 'state' })
     }
   },
-  onChange: () => changes.postMessage('remote')
+  onChange: () => changes.postMessage('remote'),
+  lendSession: give => { if (token && !connection.ended) give(token) }
 })
 function applyDeveloper(view) {
   if (typeof view?.enabled !== 'boolean') return
@@ -2441,11 +2454,18 @@ async function scoped(target,payload,data) {
   const clear=()=> {
     if (JSON.parse(sessionStorage.getItem(key)||'null')?.request===input.request) sessionStorage.removeItem(key)
   }
+  const asked=target.asked=(target.asked || 0)+1
   try {
     const result=await request('service',op,input)
     if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
+        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
+          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
+        }
+        // Answers can overtake each other. The rail only ever moves on to a newer list.
+        if (asked<(target.listed || 0)) return result
+        target.listed=asked
         target.sessions=result.sessions
         restoreSessionReference(target)
         target.projectTree=result.projectTree
@@ -2454,9 +2474,6 @@ async function scoped(target,payload,data) {
           organizationBroken:!!result.organizationBroken,
           tags:result.tags||[],
           groups:result.groups||[]
-        }
-        if (Array.isArray(result.reconciledDetachments) && result.reconciledDetachments.length) {
-          notice(result.reconciledDetachments.map(d=>'已将跨项目会话移出「'+(d.groupName||'会话组')+'」，原有标签已保留。').join(' '))
         }
         renderNavigation()
         wakeAdopt?.()
@@ -2468,13 +2485,18 @@ async function scoped(target,payload,data) {
         if (op==='taskBoard' && input?.action==='snapshot') return result
         changes.postMessage('sessions')
       } else if (op==='snapshot') {
-        target.tutorial=!!result.tutorial
-        target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
-        if (target.selected!==session) {
-          delete target.pendingDraft
-          target.selected=session
-          renderNavigation()
-          syncChrome()
+        // D-33. The conversation read last is the one on show. An answer that was asked for before the page moved on
+        // must not take the rail, the side panel and the terminal back to the one it left.
+        if (target.selected===session || asked>(target.moved || 0)) {
+          target.tutorial=!!result.tutorial
+          target.layoutSelection = { session, workspace: result.workspace || '', folder: result.folder }
+          if (target.selected!==session) {
+            delete target.pendingDraft
+            target.selected=session
+            target.moved=target.asked
+            renderNavigation()
+            syncChrome()
+          }
         }
         finishLayoutRestore(target)
         wakeAdopt?.()
@@ -3322,6 +3344,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         rightPanel.setSummary(null)
         if (target.selected !== null) {
           target.selected = null
+          // D-33. An answer asked for before the page went blank must not bring back what it left.
+          target.moved = target.asked || 0
           renderNavigation()
         }
         syncChrome()

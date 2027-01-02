@@ -261,8 +261,8 @@ test('S-3, A-7, A-8, A-15, A-16 / what changed in the folder is shown before it 
   rmSync(source,{ recursive:true })
   await tap(page,'检查更新')
   await said(page,'原来的文件夹找不到了。库里的两版不变。')
-  // Close the old origin before restarting on another port. Its outstanding storage poll
-  // must finish under the old route, while the new window may only use the new origin.
+  // Close the old origin before restarting on another port. A window left open keeps asking the old one,
+  // which then counts as outside, while the new window may only use the new origin.
   await page.close()
   own.run('bash','build/local.sh','down')
   own.up = false

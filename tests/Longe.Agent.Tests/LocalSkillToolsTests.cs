@@ -376,4 +376,35 @@ public sealed class LocalSkillToolsTests
         Assert.False(LocalSkillTools.TryValidate(Use("propose_skill",new {markdown=exact+"多"}),out _));
         Assert.False(LocalSkillTools.TryValidate(Use("propose_skill",new {markdown=Draft,path="new"}),out _));
     }
+
+    [Fact]
+    public async Task R11_R73_RemoteCallerCannotReviewOrReadLocalSkills()
+    {
+        var library=new Library();
+        var model=new Model();
+        await using var t=Open(library,model);
+        var wsId=t.Desk.AuthorizeProjectFolder(t.Root);
+        var remote=new RemoteCallerContext("dev-1","Phone",1,IsOperator:true,EffectiveCap:"ask",AllowedWorkspaces:[wsId]);
+        var remoteSession=Wire.Id();
+        t.Desk.InvokeRemoteCommand("create",JsonSerializer.SerializeToElement(new {session=remoteSession,workspaceId=wsId},TestWire.Json),remote);
+        t.Id=remoteSession;
+        t.Route(model.Profile.Id,[]);
+
+        var reviewReq=t.Request("审查本机技能") with {SkillReview=new()};
+        var ex=Assert.Throws<DeskError>(()=>t.Desk.InvokeRemoteCommand("submit",
+            JsonSerializer.SerializeToElement(reviewReq,TestWire.Json),remote));
+        Assert.Equal("REMOTE_CONTENT_FORBIDDEN",ex.Code);
+        Assert.Empty(library.Requests);
+
+        var plainReq=t.Request("普通远端问题");
+        var reply=t.Desk.InvokeRemoteCommand("submit",JsonSerializer.SerializeToElement(plainReq,TestWire.Json),remote);
+        Assert.Equal("accepted",reply.GetProperty("state").GetString());
+        Assert.Equal("completed",(await t.Wait()).GetProperty("phase").GetString());
+        var offered=Assert.Single(model.Turns).Tools;
+        Assert.DoesNotContain(LocalSkillTools.List,offered);
+        Assert.DoesNotContain(LocalSkillTools.Read,offered);
+        Assert.DoesNotContain(LocalSkillTools.Propose,offered);
+        Assert.DoesNotContain(LocalSkillTools.Review,offered);
+        Assert.DoesNotContain(LocalSkillTools.Publish,offered);
+    }
 }

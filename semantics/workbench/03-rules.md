@@ -802,3 +802,32 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 ## R-72 在回答里复制界面（D-137）
 
 只在 R-68 的合格界面旁显示两个由工作台绘制的按钮。由用户选择目的地，转交时只带会话、回答序号及当前数据交给宿主复核。未确认、已失效或正在提交中不能再写。留存执行宿主 R-104，原回答不改写，无痕时先说明会在本机留下副本。不新增任何模型工具。
+
+## 远程直连工作台与无头金库（M18，D-141，#422、#423）
+
+依据 [D-141](../decisions.md) 与[远程守护进程方案](../../docs/remote-daemon.md)第 4 至 7 节，新词见[词表](01-glossary.md#远程直连工作台有效档位钳制与无头金库m18422423) T-132 至 T-136，场景见 F-22（S-109 至 S-112）。跳过 PR #408 与 #421 在用的 R-69 至 R-72。
+
+## R-73 远端可见内容边界、双角色派发与三游标断线续流（要形式化）
+
+1. **传输无关派发与内容过滤（D-141 Q7 方案 A）。** `RemoteWorkbenchDispatcher` 直接对接 `AgentDesk`，不经回环 HTTP 转发，不借用本地 UI 票据。`DesktopOperationPolicy` 增加 `RemoteViewer` 与 `RemoteOperator` 默认拒绝白名单，并按设备 `allowedWorkspaces` 过滤项目（越界返 `403 REMOTE_WORKSPACE_FORBIDDEN`）。仅本机记忆、无痕会话与未绑定项目的会话绝不在远端列表出现，直接查询或操作返 `403 REMOTE_CONTENT_FORBIDDEN`。`viewer` 调用任何写、控、改档或审批动词均返 `403 REMOTE_ROLE_FORBIDDEN` 且零副作用。
+2. **只读白名单与读不落账。** `POST /remote/v1/workbench/query` 仅接受 `list`、`snapshot`、`lookup`、`search`、`files`、`attachment`、`materialCard`、`memoryList`、`output`，调用前后日志行数、回执数、一次性凭证消费数与模型请求数增量恒为 `0`。
+3. **幂等提交、作废与三游标断线续流。** `submit`/`steer`/`answer` 以 `(sessionId, requestId)` 幂等去重（`create` 以 `(deviceId, requestId)`）；载荷摘要与设备作为比对项，全同回放原结果，任一不同返 `409 CONFLICT`。断网进入 `OutcomeUnknown` 先调只读 `lookup`，查无时同内容重发沿用原 `requestId`，改内容须先 `void` 原号得到确定结果再换新号，严禁自动换号重发。WebSocket `/remote/v1/stream` 与 HTTPS 分块流 `/remote/v1/events` 采用引用计数订阅（断连绝不取消在途任务），逐帧复核 `(deviceId, sessionGen)`，分离 `committedSeq` 与 `(streamEpoch, deltaSeq)`，为单帧、单附件与单连接待发队列设硬上限（慢客户端超限断开重连，不阻塞模型流与其他订阅者）。
+
+## R-74 远端回合状态 `RemoteTurnState`、设备档位上限与本机改档放开（要形式化）
+
+1. **三态机与有效档位。** 每个回合持持久状态 `RemoteTurnState`：`LocalOnly`（纯本机）、`Clamped(deviceId, gen, cap, seq)`（远端受理 `submit`/`steer`/`answer` 或计划批准即进入，有效档位 `min(StoredMode, cap)`，严格序 `plan < ask < acceptEdits < full`，多台设备先后介入取最严 `cap`，缺失 `maxMode` 按 `ask`，派生子任务与重启续跑继承，不改主人落盘档位）与 `Released(accessSeq)`（有效档位恢复会话存储档位）。查看、停止、拒绝与批准单个文件/命令/联网项不触发钳制。
+2. **本机改档立即放行（D-141 Q8，维持 D-45）。** 从 `Clamped` 出发，只有日志序号严格晚于最近一次远端指令的本机受信界面选 `acceptEdits` / `full` 才能进入 `Released`，并立即放行新档位覆盖的待审项（切换前须列出待放行项与来源设备）；主人修改设备上限时，降低立即作用于进行中的回合，升高只作用于之后的回合；会话原本已是 `full` 不构成放开，须在 `Clamped` 下再选一次同档（改变原有 `ChangeAccess` 同档直接返回的逻辑）并写日志；放开请求带所见 `seq`，其后又有新远端指令返 `STALE`；改 `plan` 恒立即收紧；下一条远端指令到来重新进入 `Clamped`。
+3. **远端确认升档与吊销收尾（D-141 Q1）。** 远端 `operator` 可切到不超过 `maxMode` 的任一档（写入会话档位）；升到 `acceptEdits` 或 `full` 须由主机校验 `confirmed: true` 与 `expectedSeq`（缺项返 `400 REMOTE_CONFIRMATION_REQUIRED`，超上限返 `403 REMOTE_CAPABILITY_FORBIDDEN`）。吊销设备时作废其未执行排队消息，停止最近一条指令来自它的回合，其待审项转 `Superseded(DeviceRevoked)`，之后本机改档不得放行；已启动命令不强杀，界面列出。
+
+## R-75 远端结构化审批封闭种类、载荷绑定、单次生效与双账本审计（要形式化）
+
+1. **封闭种类表与沙箱/执行者边界。** 远端 `operator` 仅可批准 `fileWrite`、`fileCreate`、`command`、`projectPlan`、`projectPlanAmend` 与仅限本次的联网（`AskOnce`）；整段会话联网、外部资源写入、六辔、任务板仅限本机批准，远端批准返 `403 REMOTE_CAPABILITY_FORBIDDEN`。远端可拒绝任意待审项（含带 `EscalationReason` 的越界申请）以防任务卡死。改动内容超过 256K 字符时远端只得到截断内容并带 `contentTruncated`，此项只能在本机批准。有效档位低于 `full` 时命令在 D-115 沙箱内运行；单次沙箱放宽与越界写入仅限 `maxMode=full` 设备批准（其余返 `403 REMOTE_SANDBOX_RELAX_FORBIDDEN`），命令转后台仅限 `maxMode=full` 设备批准（其余返 `403 REMOTE_CAPABILITY_FORBIDDEN`）；无法接入逐次确认卡的 M7 外部本机 CLI 执行者（R-51）在远端触发写操作返 `403 REMOTE_EXECUTOR_RESTRICTED`；由外部本机 Agent 执行的会话，远端也不能新建、发送、插话或答复。
+2. **独立输入类型、载荷绑定与单次原子 CAS。** `POST /remote/v1/workbench/approve` 使用独立输入类型，不直接反序列化成本机 `ReviewInput`；批准 `projectPlan` 必带不超过上限的 `mode`，批准文件/命令可选带 `mode`（升档须 `confirmed: true`），其他种类带 `mode` 或任意请求带 `revise` 一律返 `403 REMOTE_CAPABILITY_FORBIDDEN`。服务端恒定时间比对 `(requestId, sessionId, taskId, decisionId, expectedKind, expectedSeq, payloadSha256)` 与 `(deviceId, sessionGen)` 活性（缺字段返 `400 REMOTE_CONFIRMATION_REQUIRED`，失配或已决议返 `409 STALE_DECISION`），以 `Pending` 为前态原子 CAS，多设备并发批准至多执行 1 次并向订阅连接广播 `decisionResolved`。
+3. **双账本溯源。** 每次远端批准/拒绝同步写入会话 `Journal` 与宿主 `RearviewLedger`（含 `actor="remote"`、`deviceId`、`deviceName`、`sessionGen`、`decisionId`、`payloadSha256`），可供 `./lg` 诊断核查。
+
+## R-76 无桌面 Linux 信封加密盲金库与命令沙箱拒读凭据（扩展 R-8 与 D-115）
+
+1. **R-8 无损扩展（D-141 Q3）。** macOS 维持 `DeviceKeychain`，有可用 Secret Service 的 Linux 桌面维持 `LinuxSecretService`；仅无 Secret Service 的无头 Linux 允许显式启用 `HeadlessEnvelopeSecretStore`（每条目独立 `AES-256-GCM` DEK 绑定 `(profileFingerprint, serviceName, partition)` AAD，由 32 字节 KEK 包裹落入 `0700` `vault-v1/`）。各处密钥存储统一经同一工厂选后端，切换后端不自动搬迁旧密钥并列出需重录项。KEK 文件须经 `LocalPathProbe` 核验为常规文件、非符号链接、属主 `== geteuid()`、权限 `0400`/`0600`、不在仓库或全局可写临时目录；`systemd` `LoadCredentialEncrypted` 仅在实测可用时提供、不可用时报错不降级。严禁从环境变量、`.env` 或命令行参数直读模型 API Key，录入关回显或走 `--stdin` 并清零缓冲。
+2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；Linux 上完全访问或单次放宽的命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
+
+R-73 至 R-75 的离散授权、钳制放开与并发审批不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成确定性向量供 `Formal.Replay.Tests` 逐条回放。
