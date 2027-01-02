@@ -320,6 +320,7 @@ def formal():
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
+                                ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
@@ -658,6 +659,14 @@ def browser():
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
         output(image + ".png")
+    # semantics/host F-28 (D-138, R-105, S-112..S-113). 3-open prompt, read-only exclusion,
+    # mechanical packaging with stripped buttons, install confirmation and restart persistence.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "surface-to-app.xml"),"tests/browser/surface-to-app.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","surface-to-app.xml"])
+    if len(list(ET.parse(output("surface-to-app.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing surface-to-app checks in real pages")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",

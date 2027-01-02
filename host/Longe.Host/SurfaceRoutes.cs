@@ -10,15 +10,18 @@ internal sealed record SurfaceRequest(string Action, string? Session = null, lon
     string? BoardId = null, int? BoardRevision = null, string? RequestId = null);
 internal sealed record SurfaceInfo(string Title, bool Incognito);
 internal sealed record SurfaceSummary(string Id, string Title, long Revision);
-internal sealed record SurfaceDetail(string Id, string Title, long Revision, string Ui);
+internal sealed record SurfaceDetail(string Id, string Title, long Revision, string Ui,
+    int OpenCount = 0, bool Interactive = false, bool PromptDismissed = false,
+    string? InstalledAppKey = null, bool ShouldPrompt = false, bool PackAvailable = false);
+internal sealed record SurfacePacked(SignedBundle Package, Preview Review, string[] RemovedButtons);
 internal sealed record SurfaceList(SurfaceSummary[] Items);
 internal sealed record SurfaceBoard(string Id, string Name, int Revision);
 internal sealed record SurfaceTargets(SurfaceBoard[] Boards);
 internal sealed record SurfaceDelivery(string BoardId, int Base, string RequestId, string Title, string Payload);
 internal sealed record SurfaceDelivered(string BoardId, int Revision, string CardId);
 
-// R-104. Only the local owner UI has this route. Application pages and the Agent receive
-// neither a direct worker endpoint nor a general write permission.
+// R-104, R-105. Only the local owner UI has this route. Application pages and the Agent receive
+// neither a direct worker endpoint nor a general write or packaging permission.
 internal static class SurfaceRoutes
 {
     internal static void Map(WebApplication app, ApplicationCenter center, string home, StorageHealth health,
@@ -32,6 +35,15 @@ internal static class SurfaceRoutes
             try { return await Handle(input, store, center, borrow, token).ConfigureAwait(false); }
             catch (DeskError e) { throw new HostError(e.Code,e.Code == "BAD_INPUT" ? 400 : 409); }
         });
+    }
+
+    private static SurfaceDetail DetailOf(KeptSurface item, ApplicationCenter center)
+    {
+        var interactive = GeneratedUiValidator.HasEditableControls(item.Ui);
+        var installedKey = center.FindInstalledPackageKey(SurfaceAppPacker.PackageIdFor(item.Id));
+        var shouldPrompt = SurfaceAppPolicy.ShouldPrompt(interactive, item.OpenCount, item.PromptDismissed, installedKey != null);
+        return new SurfaceDetail(item.Id, item.Title, item.Revision, item.Ui,
+            item.OpenCount, interactive, item.PromptDismissed, installedKey, shouldPrompt, center.CanLocalPack());
     }
 
     private static string TitleOf(string ui)
@@ -71,7 +83,27 @@ internal static class SurfaceRoutes
         switch (input.Action)
         {
             case "list": return Results.Json(store.List(), types.SurfaceList);
-            case "read": return Results.Json(store.Read(input.Id), types.SurfaceDetail);
+            case "read": return Results.Json(DetailOf(store.ReadRecord(input.Id), center), types.SurfaceDetail);
+            case "open": return Results.Json(DetailOf(store.OpenRecord(input.Id), center), types.SurfaceDetail);
+            case "dismissPrompt": return Results.Json(store.DismissPrompt(input), types.SurfaceSummary);
+            case "pack":
+            {
+                var item = store.ReadRecord(input.Id);
+                if (input.Revision != null && item.Revision != input.Revision) throw new HostError("STALE");
+                var interactive = GeneratedUiValidator.HasEditableControls(item.Ui);
+                var packAvailable = center.CanLocalPack();
+                if (!SurfaceAppPolicy.CanPack(true, true, interactive, store.Writable, packAvailable))
+                {
+                    if (!interactive) throw new HostError("BAD_INPUT",400);
+                    if (!store.Writable) throw new HostError("STORAGE_PAUSED");
+                    throw new HostError("DENIED",403,new DeveloperModeRefusalDetail(false));
+                }
+                if (input.Title != null && !SurfaceStore.ValidTitle(input.Title))
+                    throw new HostError("BAD_INPUT",400);
+                var built = SurfaceAppPacker.Build(item, input.Title, input.State);
+                var packed = center.PackLocalSnapshot(built.Snapshot);
+                return Results.Json(new SurfacePacked(packed.Package, packed.Preview, built.RemovedButtons), types.SurfacePacked);
+            }
             case "save": case "remove": return Results.Json(store.Update(input), types.SurfaceSummary);
             case "boards":
                 using (var empty = JsonDocument.Parse("{}"))

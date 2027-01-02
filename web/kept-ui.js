@@ -1,6 +1,6 @@
-// R-104. Only the host asks where to put the current values. A caller cannot pick a board,
-// mint a component, supply code, or get a list of the owner's previously kept surfaces.
-export function createSurfaceCopies({api,node,button,modal,close,notice,report,theme,delivered}) {
+// R-104, R-105. Only the host asks where to put the current values or packs a kept surface.
+// A caller cannot pick a board, mint a component, supply code, pack, install, or list kept surfaces.
+export function createSurfaceCopies({api,node,button,modal,close,notice,report,theme,delivered,review,openApp}) {
   const dialog=document.getElementById('modal')
   const send=(action,data={})=>api('surfaces',{...data,action})
   let choosing=false, selection=0
@@ -10,6 +10,8 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     DISABLED:'请先在应用管理里启用思维白板。',
     NO_APP:'请先在应用管理里打开思维白板。',
     PROVIDER_STOPPED:'请先在应用管理里打开思维白板。',
+    DENIED:'当前无法在本机打包应用，请先检查本机打包设置。',
+    STORAGE_PAUSED:'存储已暂停，请先检查本机存储。',
     READ_ONLY:'内容暂时无法读取，原件已保留。',
     CAPTURE_TOO_LARGE:'内容太大，无法保存。',
     BAD_INPUT:'请检查填写的内容。',
@@ -101,7 +103,7 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     const area=node('div',null,'keptList')
     if(!items.length)area.append(node('p','在回答的界面旁点「留着」，就能从这里继续使用。'))
     for(const item of items){
-      const row=button(null,()=>open(item.id),'keptOpen')
+      const row=button(null,()=>open(item.id,true),'keptOpen')
       row.append(node('span',item.title),node('span','打开'))
       area.append(row)
     }
@@ -115,18 +117,78 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     source=await response.text()
     return source
   }
-  async function open(id){
+  async function open(id,countOpen=true){
     const mine=++selection
-    const [item,renderer]=await Promise.all([send('read',{id}),runtime()])
+    const [item,renderer]=await Promise.all([send(countOpen?'open':'read',{id}),runtime()])
     if(mine!==selection||!dialog.open)return
     const frame=node('iframe');frame.id='keptFrame';frame.title=item.title
     frame.setAttribute('sandbox','allow-scripts');frame.referrerPolicy='no-referrer'
     const area=node('div',null,'keptArea'),hint=node('p',null,'surfaceNote')
-    hint.setAttribute('role','status');hint.textContent='正在打开…';area.append(frame,hint)
+    hint.setAttribute('role','status');hint.textContent='正在打开…'
     const channel=new MessageChannel(),port=channel.port1
-    let values=null,revision=item.revision,writing=false,changed=0,available=true
+    let values=null,revision=item.revision,writing=false,packing=false,changed=0,available=true
+    const controls=[]
+    function setBusy(busy){
+      for(const btn of controls) btn.disabled=busy
+      save.disabled=busy||values===null
+    }
+    async function packAsApp(event){
+      if(!event.isTrusted||writing||packing||!available||!review)return
+      packing=true;setBusy(true);hint.className='surfaceNote';hint.textContent='正在打包应用…'
+      try{
+        const packed=await send('pack',{id,revision,...(values!==null?{state:values}:{})})
+        if(!available)return
+        const removed=Array.isArray(packed.removedButtons)?packed.removedButtons:[]
+        const note=removed.length
+          ?'已移除无法在独立应用中使用的对话按钮：'+removed.join('、')+'。安装后原案头副本仍会保留。'
+          :'由案头留存的界面机械打包，安装后作为独立应用运行并保存修改，原案头副本仍会保留。'
+        release()
+        review(packed.review,packed.package,'案头留存 · '+item.title,note)
+      }catch(error){
+        if(!available)return
+        packing=false;setBusy(false)
+        hint.className='surfaceCaution';errorIn(hint,error)
+      }
+    }
+    // R-105. Show the 3-open reminder only for interactive surfaces that are neither dismissed nor installed.
+    let promptBar=null
+    if(item.installedAppKey){
+      const bar=node('div',null,'surfaceInstalled')
+      bar.append(node('span','已做成独立应用。'))
+      if(openApp){
+        const launch=button('打开应用',()=>{release();close();openApp(item.installedAppKey)},'secondary')
+        controls.push(launch);bar.append(launch)
+      }
+      area.append(bar)
+    }else if(item.shouldPrompt){
+      promptBar=node('section',null,'surfacePrompt')
+      promptBar.setAttribute('aria-label','做成应用提醒')
+      const text=node('p','这张界面已打开 '+item.openCount+' 次，要做成独立应用吗？')
+      const actions=node('div',null,'surfacePromptActions')
+      const makeBtn=button('做成应用',packAsApp,'primary')
+      const skipBtn=button('不用',async event=>{
+        if(!event.isTrusted||writing||packing||!available)return
+        writing=true;setBusy(true)
+        try{
+          await send('dismissPrompt',{id,revision,confirmed:true})
+          if(!available)return
+          promptBar.remove();promptBar=null
+          if(footerPack)footerPack.hidden=false
+          hint.className='surfaceNote';hint.textContent='不再对这张界面提醒做成应用。'
+        }catch(error){
+          if(available){hint.className='surfaceCaution';errorIn(hint,error)}
+        }finally{
+          if(available){writing=false;setBusy(false)}
+        }
+      },'secondary')
+      controls.push(makeBtn,skipBtn)
+      actions.append(skipBtn,makeBtn)
+      promptBar.append(text,actions)
+      area.append(promptBar)
+    }
+    area.append(frame,hint)
     const remove=button('移除',()=>{
-      if(writing)return
+      if(writing||packing)return
       release()
       const confirm=button('确认移除',async()=>{
         if(confirm.disabled)return
@@ -135,20 +197,32 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
         catch(error){errorIn(warn,error)}
       },'primary')
       const warn=node('p',null,'surfaceCaution');warn.hidden=true
-      modal('从案头移除「'+item.title+'」？',[node('p','原回答和已送到白板的副本不受影响。'),warn],[button('取消',()=>open(id),'secondary'),confirm])
+      modal('从案头移除「'+item.title+'」？',[node('p','原回答和已送到白板的副本不受影响。'),warn],[button('取消',()=>open(id,false),'secondary'),confirm])
     },'secondary')
+    let footerPack=null
+    if(item.interactive&&!item.installedAppKey&&review){
+      footerPack=button('做成应用',packAsApp,'secondary')
+      if(item.shouldPrompt)footerPack.hidden=true
+      controls.push(footerPack)
+    }
+    const back=button('返回列表',()=>{if(!writing&&!packing){release();return list()}},'secondary')
     const save=button('保存',async()=>{
-      if(writing||values===null||!available)return
+      if(writing||packing||values===null||!available)return
       const before=changed
       let savedOk=false
-      save.disabled=remove.disabled=writing=true
+      writing=true;setBusy(true)
       try{
         const saved=await send('save',{id,revision,confirmed:true,state:values})
         if(!available)return
-        revision=saved.revision;savedOk=true;hint.textContent=changed===before?'已保存。':'还有改动没有保存。'
-      }catch(error){errorIn(hint,error)}
-      finally{writing=false;remove.disabled=false;save.disabled=savedOk&&changed===before}
+        revision=saved.revision;savedOk=true;hint.className='surfaceNote';hint.textContent=changed===before?'已保存。':'还有改动没有保存。'
+      }catch(error){hint.className='surfaceCaution';errorIn(hint,error)}
+      finally{
+        if(available){
+          writing=false;setBusy(false);save.disabled=savedOk&&changed===before
+        }
+      }
     },'primary')
+    controls.push(remove,back)
     save.disabled=true
     function release(){
       available=false;port.close();dialog.removeEventListener('close',release);frame.onload=null;frame.remove()
@@ -159,7 +233,7 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
       if(data?.height)frame.style.height=Math.max(150,Math.min(720,data.height))+'px'
       if(data?.ready)hint.textContent='修改后点「保存」，只更新案头这一份。'
       if(typeof data?.state==='string'){
-        values=data.state;changed++;save.disabled=writing;hint.textContent='有改动尚未保存。'
+        values=data.state;changed++;save.disabled=writing||packing;hint.className='surfaceNote';hint.textContent='有改动尚未保存。'
       }
     }
     frame.onload=()=>{
@@ -168,7 +242,7 @@ export function createSurfaceCopies({api,node,button,modal,close,notice,report,t
     }
     // The sandbox gets no account, app, or communication bridge. Its only port carries local state and height.
     frame.srcdoc='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\';script-src \'unsafe-inline\';style-src \'unsafe-inline\';base-uri \'none\';form-action \'none\'"><style>body{margin:0}</style><body><div id="surface"></div><script>'+renderer+'\n;('+isolated.toString()+')()<\/script></body></html>'
-    modal(item.title,[area],[remove,button('返回列表',()=>{release();return list()},'secondary'),save])
+    modal(item.title,[area],[remove,...(footerPack?[footerPack]:[]),back,save])
     dialog.addEventListener('close',release,{once:true})
   }
   return {copy,list:()=>list().catch(report)}

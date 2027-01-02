@@ -366,6 +366,34 @@ public sealed partial class ApplicationCenter
         return PackSnapshot(snapshot,facts);
     }
 
+    /// <summary>R-105. Whether local surface packaging is currently available for this profile.</summary>
+    public bool CanLocalPack() => !unavailable && PrivateDirectory(directory) && Facts().Mode;
+
+    /// <summary>R-105. Locate the installed key for a locally packaged surface app, if currently installed.</summary>
+    public string? FindInstalledPackageKey(string packageId)
+    {
+        if (IsUnavailable || LocalKey.Fingerprint(home) is not { } fp) return null;
+        var key = Key(packageId + "@" + fp);
+        if (!slots.TryGetValue(key, out var slot)) return null;
+        try
+        {
+            var state = slot.Service.State().State;
+            return state is "removed" or "fresh" ? null : key;
+        }
+        catch (Exception error) when (BadFile(error) || error is HostError) { return null; }
+    }
+
+    /// <summary>R-105. Mechanically pack an in-memory local bundle snapshot using the profile's local key
+    /// and return the signed bundle and install preview without installing anything.</summary>
+    public Packed PackLocalSnapshot(LocalContentSnapshot snapshot)
+    {
+        if (unavailable || !PrivateDirectory(directory)) throw new HostError("READ_ONLY");
+        var facts = Facts();
+        if (!facts.Mode) throw new HostError("DENIED",403,new DeveloperModeRefusalDetail(false));
+        storage?.Require(StorageWork.Change);
+        return PackSnapshot(snapshot,facts);
+    }
+
     private Packed PackSnapshot(LocalContentSnapshot snapshot, HostFacts facts)
     {
         SignedBundle package;

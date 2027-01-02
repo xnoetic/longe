@@ -1078,3 +1078,14 @@ import Formal
 #print axioms Formal.SurfaceCopy.board_requires_choice
 #print axioms Formal.SurfaceCopy.invalid_rejected
 #print axioms Formal.SurfaceCopy.read_only
+#print axioms Formal.SurfaceApp.readonly_never_prompts
+#print axioms Formal.SurfaceApp.below_three_never_prompts
+#print axioms Formal.SurfaceApp.dismissed_never_prompts
+#print axioms Formal.SurfaceApp.installed_never_prompts
+#print axioms Formal.SurfaceApp.third_open_prompts
+#print axioms Formal.SurfaceApp.untrusted_never_packs
+#print axioms Formal.SurfaceApp.invalid_never_packs
+#print axioms Formal.SurfaceApp.readonly_never_packs
+#print axioms Formal.SurfaceApp.paused_never_packs
+#print axioms Formal.SurfaceApp.unavailable_never_packs
+#print axioms Formal.SurfaceApp.unconfirmed_never_installs
