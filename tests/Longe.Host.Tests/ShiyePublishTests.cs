@@ -30,7 +30,6 @@ public sealed class ShiyePublishTests : IDisposable
     {
         home = Path.Combine(Path.GetTempPath(), "longe-publish-host-" + Guid.NewGuid().ToString("N"));
         DevelopmentProfile.InitializeHost(home);
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()

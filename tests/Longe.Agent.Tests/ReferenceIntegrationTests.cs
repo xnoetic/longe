@@ -359,7 +359,7 @@ public sealed class ReferenceIntegrationTests
             var identity = $"{pkgId}@{providerFp}";
             var appKey = new string('1', 64);
             var consentDigest = new string('c', 64);
-            var provider = new ExternalResourceProvider(appKey, identity, "灯下", "本机开发者", 1,
+            var provider = new ExternalResourceProvider(appKey, identity, "灯下", "本机打包", 1,
                 consentDigest, ResourceGrantPolicy.InterfaceId, "OK", true, true);
             var root = Path.Combine(Path.GetTempPath(), "longe-dx-" + Wire.Id());
             Directory.CreateDirectory(root);

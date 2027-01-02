@@ -18,9 +18,6 @@ public sealed partial class CenterScenarios : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home,VerifiedPackage.TrustFile),author.ExportSubjectPublicKeyInfo());
-        // R-22. These scenarios install packages signed by the profile's development key, so the owner
-        // has opened developer mode in an earlier session. Scenarios about the switch itself reset it.
-        DevelopmentProfile.Store(home,DeveloperModeRecord.File,new DeveloperModeRecord(true,[]));
     }
 
     // R-14. The former api/data pairs as contract ranges; any other pair has no supported contract.

@@ -52,50 +52,49 @@ POST_SAMPLES = {
     200: ("layout", "layout/restore", "windows/register", "windows/close",
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void",
-          "agent-access/turn-off-unused"),
-    400: ("developer", "developer/pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
+          "agent-access/turn-off-unused",
+          "daemon/notices/{id}/dismiss", "daemon/pair/{id}/cancel", "shiye/suban/agent-preference"),
+    400: ("pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
           "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
           "agent-access/mode", "agent-access/container",
-          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out"),
+          "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out",
+          "remote-bridge/pair"),
     401: ("session",),
-    403: ("shutdown", "authority", "developer/folder", "preferences/instructions-folder",
+    403: ("shutdown", "authority", "pack/folder", "preferences/instructions-folder",
           "remote/cards/{cardId}/confirm", "remote/cards/{cardId}/reject", "remote/devices/{deviceId}/revoke",
           "remote/emergency-disconnect", "remote/enabled", "remote/pair", "remote/pair/{id}/cancel",
-          "daemon/enable", "daemon/disable", "daemon/pair", "daemon/pair/{id}/cancel", "daemon/pair/{id}/confirm",
-          "daemon/devices/{deviceId}/update", "daemon/devices/{deviceId}/revoke",
-          "daemon/disconnect-all", "daemon/preserved-commands/{id}/stop", "daemon/notices/{id}/dismiss",
-          "models/key/set", "models/key/clear", "projects", "projects/remove",
-          "shiye/suban/agent-preference", "shiye/suban/typeset",
-          "remote-bridge/pair", "remote-bridge/hosts/{hostId}/address", "remote-bridge/hosts/{hostId}/remove",
-          "remote-bridge/hosts/{hostId}/connect", "remote-bridge/hosts/{hostId}/query",
-          "remote-bridge/hosts/{hostId}/command", "remote-bridge/hosts/{hostId}/approve",
-          "remote-bridge/hosts/{hostId}/events",
           "team/connect", "team/decision", "team/disconnect", "team/forget", "team/invite", "team/object",
           "team/policy", "team/preview", "team/private", "team/quote", "team/revoke",
-          "m3/transfer/preview"),
+          "m3/transfer/preview", "daemon/enable", "daemon/disable", "daemon/disconnect-all", "daemon/pair",
+          "projects"),
     404: ("layout/apps/{key}", "wiring/revoke", "usage", "call", "picker", "service", "shelf", "views",
           "views/{viewId}/attach", "views/{viewId}/close", "worker/retry",
           "network/request", "accounts/consent-preview", "accounts/connect",
-          "accounts/login/{loginId}/cancel", "accounts/status"),
+          "accounts/login/{loginId}/cancel", "accounts/status",
+          "daemon/devices/{deviceId}/revoke", "daemon/devices/{deviceId}/update", "daemon/pair/{id}/confirm",
+          *(f"remote-bridge/hosts/{{hostId}}/{step}" for step in
+            ("address", "approve", "command", "connect", "events", "query", "remove"))),
     409: ("terminal/claim", "terminal/close", "terminal/input", "terminal/open", "terminal/resize",
           "terminal/shell", "wiring/confirm", "actions", "storage/clean",
-          "storage/sessions/delete", "trial",
+          "storage/sessions/delete", "trial", "shiye/suban/typeset",
           *(f"m3/transfer/{step}" for step in
             ("meaning", "plan", "approve", "reject", "recompute", "verify", "revoke", "cancel"))),
+    # The synthetic profile has no workbench, so its project, model-key and command owners are absent.
+    503: ("daemon/preserved-commands/{id}/stop", "models/key/clear", "models/key/set", "projects/remove"),
 }
 MISSING_GET = ("layout/apps/{key}", "export/{key}", "files/{key}", "history/{key}", "open/{key}",
-               "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}")
-DENIED_GET = ("daemon/devices/{deviceId}/revoke-preview",
-              "remote-bridge/hosts/{hostId}/pending", "remote-bridge/hosts/{hostId}/projects")
+               "receipt/{key}/{requestId}", "source/{key}", "views/{viewId}", "accounts/login/{loginId}",
+               "daemon/devices/{deviceId}/revoke-preview", "remote-bridge/hosts/{hostId}/pending",
+               "remote-bridge/hosts/{hostId}/projects")
+NO_WORKBENCH_GET = ("/api/projects", "/api/models/providers")
 STALE_GET = ("m3/transfer/{transferId}",)
 EXPECTED_STATUS = {("POST", "/api/" + path): status
                    for status, paths in POST_SAMPLES.items() for path in paths}
 EXPECTED_STATUS.update({("GET", "/api/" + path): 404 for path in MISSING_GET})
-EXPECTED_STATUS.update({("GET", "/api/" + path): 403 for path in DENIED_GET})
 EXPECTED_STATUS.update({("GET", "/api/" + path): 409 for path in STALE_GET})
 WS_MESSAGES = {
     "client": ("hello", "attend", "ready", "leave", "call", "connections", "answer", "worker"),
@@ -473,14 +472,15 @@ def ws_frames(sock, port: int, origin: str | None, messages: list[dict], *, peer
 def fill_route(path: str) -> str:
     return (path
             .replace("{deviceId}", "d" * 32)
-            .replace("{hostId}", "h" * 32)
             .replace("{cardId}", "c" * 32)
             .replace("{id}", "b" * 32)
             .replace("{key}", "0" * 64)
             .replace("{requestId}", "0" * 32)
             .replace("{transferId}", "0" * 32)
             .replace("{viewId}", "0" * 32)
-            .replace("{loginId}", "0" * 32))
+            .replace("{loginId}", "0" * 32)
+            .replace("{hostId}/pending", "{hostId}/pending?sessionId=" + "0" * 32)
+            .replace("{hostId}", "0" * 32))
 
 
 def sample_body(path: str) -> bytes:
@@ -495,6 +495,22 @@ def sample_body(path: str) -> bytes:
                                     "session": "d" * 32, "uri": "longe://note/missing"},
         "/api/remote/enabled": {"enabled": True, "confirmed": False},
         "/api/remote/cards/{cardId}/confirm": {"targetVersion": "one", "payloadHash": "d" * 64},
+        # M18. Bind each real request, but never confirm, listen, pair or reach another host.
+        **{"/api/daemon/" + action: {"confirmed": False} for action in ("enable", "disable", "disconnect-all")},
+        "/api/daemon/pair/{id}/confirm": {"approve": False},
+        "/api/projects": {"path": "/"},
+        "/api/projects/remove": {"idOrPath": "missing"},
+        "/api/models/key/set": {"route": "missing", "key": "synthetic"},
+        "/api/models/key/clear": {"route": "missing"},
+        "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:1"},
+        "/api/remote-bridge/hosts/{hostId}/approve": {
+            "requestId": "parity", "sessionId": "0" * 32, "taskId": "missing", "decisionId": "missing",
+            "approve": False, "expectedKind": "fileWrite", "expectedSeq": 1, "payloadSha256": "0" * 64},
+        "/api/remote-bridge/hosts/{hostId}/command": {"operation": "state", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/query": {"operation": "state", "input": {}},
+        "/api/remote-bridge/hosts/{hostId}/events": {"subscriptions": []},
+        # Name the built-in agent, which needs a running workbench: never start a real local agent here.
+        "/api/shiye/suban/typeset": {"bookId": "missing", "noteId": "missing", "agentId": "longe"},
         "/api/team/connect": {"mode": "invalid"},
         "/api/team/object": {"kind": "slot", "id": "x"},
         "/api/team/preview": {"model": None, "body": "test"},
@@ -514,8 +530,7 @@ def sample_body(path: str) -> bytes:
         "/api/authority": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "operation": "picker", "input": {}},
         "/api/picker": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "operation": "picker", "input": {}},
         "/api/preview": {"manifest": "{}", "signature": ""},
-        "/api/developer": {"enabled": True, "confirmed": False},
-        "/api/developer/pack": {"folder": "/nonexistent"},
+        "/api/pack": {"folder": "/nonexistent"},
         "/api/trial": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
         "/api/actions": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
         "/api/void": {"key": "0" * 64, "change": {"requestId": "0" * 32, "action": "install", "revision": 0, "generation": 0, "digest": None}},
@@ -547,28 +562,6 @@ def sample_body(path: str) -> bytes:
         "/api/agent-access/mode": {"packageId": "", "interfaceId": "", "mode": ""},
         "/api/agent-access/container": {"packageId": "ai.longe.missing", "containerId": "../bad", "access": "off"},
         "/api/agent-access/turn-off-unused": {"days": 30},
-        "/api/daemon/enable": {"confirmed": False},
-        "/api/daemon/disable": {"confirmed": False},
-        "/api/daemon/pair": {},
-        "/api/daemon/pair/{id}/confirm": {"approve": False},
-        "/api/daemon/devices/{deviceId}/update": {},
-        "/api/daemon/devices/{deviceId}/revoke": {},
-        "/api/daemon/disconnect-all": {"confirmed": False},
-        "/api/models/key/set": {"route": "openai", "key": "parity-placeholder"},
-        "/api/models/key/clear": {"route": "openai"},
-        "/api/projects": {"path": "/nonexistent"},
-        "/api/projects/remove": {"idOrPath": "missing"},
-        "/api/shiye/suban/agent-preference": {},
-        "/api/shiye/suban/typeset": {"bookId": "missing", "noteId": "missing"},
-        "/api/remote-bridge/pair": {},
-        "/api/remote-bridge/hosts/{hostId}/address": {"address": "127.0.0.1:17311"},
-        "/api/remote-bridge/hosts/{hostId}/query": {"operation": "state", "input": {}},
-        "/api/remote-bridge/hosts/{hostId}/command": {"operation": "state", "input": {}},
-        "/api/remote-bridge/hosts/{hostId}/approve": {
-            "requestId": "0" * 32, "sessionId": "s1", "taskId": "t1", "decisionId": "d1",
-            "approve": False, "expectedKind": "command", "expectedSeq": 1, "payloadSha256": "0" * 64,
-        },
-        "/api/remote-bridge/hosts/{hostId}/events": {"subscriptions": []},
         # Binds the full request, then stops at the read permission before touching any folder.
         "/api/m3/transfer/preview": {"workspaceRoot": "/nonexistent", "semanticPackage": "semantics", "files": [],
                                      "candidates": [{"target": "a.md", "content": "x"}],
@@ -686,14 +679,13 @@ def exercise_host(port: int, owner: str, routes: list[tuple[str, str, str]], hom
         if path == "/api/shutdown":
             # Negative auth check only here; real shutdown runs in stop_host.
             st, hdrs, body = http_call(port, method, actual_path, ui_headers, b"{}")
-        elif path in ("/api/developer/folder", "/api/preferences/instructions-folder"):
+        elif path in ("/api/pack/folder", "/api/preferences/instructions-folder"):
             # Native macOS osascript folder picker cannot run headless; verify UI-only auth guard (403).
             st, hdrs, body = http_call(port, method, actual_path, lg_headers, b"{}")
-        elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/", "/api/shiye/suban/")) and path != "/api/remote/enabled") or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
-            # Exercise the group-level UI/cli-admin guard with an ordinary lg owner credential.
-            # Never start daemons, create pairings, connect remote hosts, or mutate projects/keys in this sweep.
-            req_path = actual_path + ("?sessionId=s1" if path == "/api/remote-bridge/hosts/{hostId}/pending" else "")
-            st, hdrs, body = http_call(port, method, req_path, lg_headers, sample_body(path) if method == "POST" else None)
+        elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")) and path != "/api/remote/enabled":
+            # Exercise the group-level UI guard with a real owner credential. Never
+            # create or join a team, start inference, or connect to a relay in this sweep.
+            st, hdrs, body = http_call(port, method, actual_path, lg_headers, sample_body(path))
         elif path == "/api/lifecycle":
             st, hdrs, body = http_call(port, method, actual_path, lg_headers)
             snapshot = json.loads(body)
@@ -803,7 +795,7 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
                 and data["instance"] == "<INSTANCE>", check + " health")
     elif path == "/api/terminal/follow":
         require(status == 200 and bool(entry.get("ndjsonFirstFrameKeys")), check + " stream")
-    elif path in ("/api/developer/folder", "/api/preferences/instructions-folder", "/api/shutdown"):
+    elif path in ("/api/pack/folder", "/api/preferences/instructions-folder", "/api/shutdown"):
         require(status == 403, check + " refuses wrong client")
     elif path == "/api/session":
         require(status == 401, check + " invalid ticket")
@@ -820,17 +812,7 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         data = entry.get("json", {})
         require(status == 200 and data.get("enabled") is False and data.get("accessMode") == "ask"
                 and data.get("devices") == [] and data.get("activeSessions") == [], check + " remote off")
-    elif path == "/api/daemon":
-        data = entry.get("json", {})
-        require(status == 200 and data.get("enabled") is False and data.get("devices") == []
-                and data.get("activeSessions") == [], check + " remote daemon off")
-    elif path == "/api/daemon/preserved-commands":
-        require(status == 200 and entry.get("json") == {"commands": []}, check + " preserved commands empty")
-    elif path == "/api/remote-bridge/hosts":
-        require(status == 200 and entry.get("json") == {"hosts": []}, check + " remote bridge hosts empty")
-    elif method == "GET" and path in ("/api/projects", "/api/models/providers"):
-        require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no workbench desk")
-    elif (method == "POST" and path.startswith(("/api/team/", "/api/remote/", "/api/daemon/", "/api/remote-bridge/", "/api/models/key/", "/api/shiye/suban/"))) or (method == "POST" and path in ("/api/projects", "/api/projects/remove")) or (method == "GET" and path in ("/api/daemon/devices/{deviceId}/revoke-preview", "/api/remote-bridge/hosts/{hostId}/pending", "/api/remote-bridge/hosts/{hostId}/projects")):
+    elif method == "POST" and path.startswith(("/api/team/", "/api/remote/")):
         require(status == 403 and entry.get("json", {}).get("code") == "DENIED", check + " no implicit consent")
     elif path == "/api/rail/groups":
         require(status == 200 and entry.get("json") == {"collapsedGroups": [], "revision": 0},
@@ -859,6 +841,12 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         data = entry.get("json", {})
         require(status == 200 and data.get("available") is False and data.get("sources") == [],
                 check + " initial shiye migration status")
+    elif path == "/api/daemon":
+        data = entry.get("json", {})
+        require(status == 200 and data.get("enabled") is False and data.get("listenerState") == "Disabled"
+                and data.get("hostIdentity") is None and data.get("devices") == [], check + " daemon off")
+    elif method == "GET" and path in NO_WORKBENCH_GET:
+        require(status == 503 and entry.get("json", {}).get("code") == "UNAVAILABLE", check + " no workbench")
     elif (method == "GET" and "{" not in path) or path == "/api/ticket":
         require(status == 200 and "json" in entry, check + " live response")
     elif status == 200:

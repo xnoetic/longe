@@ -12,7 +12,7 @@
 | A-6 | 停用再启用后标题和正文保留，Agent 须重新申请授权。 | `tests/browser/shiye.test.mjs` |
 | A-7 | 卸载再本机重装后原文保留，旧会话再次总结被拒。 | `tests/browser/shiye.test.mjs` |
 | A-8 | 审批复用不认应用的 `#62` 一次性回执与 `#63` 当轮冻结能力快照。 | `ResourceGrantTests` + `HarnessProtocolTests` |
-| A-9 | `longe.resource.read@1` 为正式接口，关闭开发者模式亦可准入安装受信发布者签名的拾页包（D-64 第三点）。 | `ShiyeResourceTests` |
+| A-9 | `longe.resource.read@1` 为正式接口，受信发布者签名的拾页包在 `experimental` 为空时通过准入并正常安装（D-64 第三点）。 | `ShiyeResourceTests` |
 | A-10 | 合成数据可由 `./lg data seed shiye` 预览与 `--write` 生成。 | `tests/lg.test.mjs` + 实测 |
 | A-11 | 沙箱页面不能直接经 `window.Longe.call` 调用 `longe.resource.read@1`。 | `ShiyeResourceTests` |
 | A-12 | `STORAGE_PAUSED` 下仍可立即撤回单本授权（Host R-27）。 | `ResourceGrantTests` |

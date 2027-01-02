@@ -155,8 +155,6 @@ public sealed class AgentAccessTests : IDisposable
         const string iface = Admission.ResourceReadInterface;
         await using var host = await StartHostAsync("ai.longe.workbench", package);
         var center = host.Center;
-        if (!center.DeveloperState().Enabled)
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
         var directory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "..", "..", "..", "..", "..", "tests", "applications", "legacy-shiye"));
         var bundle = (await center.PackAsync(new PackRequest(directory))).Package;

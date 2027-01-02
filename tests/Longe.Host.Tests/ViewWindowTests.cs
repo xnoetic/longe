@@ -19,8 +19,6 @@ public sealed class ViewWindowTests : IDisposable
     {
         DevelopmentProfile.InitializeHost(home);
         File.WriteAllBytes(Path.Combine(home, VerifiedPackage.TrustFile), author.ExportSubjectPublicKeyInfo());
-        // R-22. Packages here are signed by the profile's development key.
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
     }
 
     public void Dispose()

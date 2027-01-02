@@ -101,6 +101,8 @@ public sealed partial class AgentDesk
             UnavailableReason: workbenchReason));
 
         // 2. 本机已装 Agent（Codex / Claude Code / pi）
+        // D-145（拾页 R-25 / R-26）显式例外：拾页单篇无项目目录、关闭工具的纯文本素版排印仅检查本机 CLI 安装，
+        // 不受工作台 R-50 第 4 条外壳启停状态与 R-51 会话级外发点头确认限制，不走工作台 LocalAgent.Check。
         foreach (var kind in LocalAgents.All)
         {
             var found = locate(kind.Program) != null;
@@ -169,6 +171,8 @@ public sealed partial class AgentDesk
 
         if (LocalAgents.Named(agentId) is { } localKind)
         {
+            // D-145（拾页 R-25 / R-26）显式例外：受信界面主动触发的单篇纯文本排印无项目目录且关闭工具，
+            // 仅检查本机 CLI 已安装即可直调，不走工作台 LocalAgent.Check（不适用工作台 R-50 第 4 条与 R-51）。
             var locate = findLocal ?? LocalAgents.Find;
             if (locate(localKind.Program) == null)
                 throw new DeskError("AGENT_MISSING", $"这台电脑上还没装 {localKind.Label}");

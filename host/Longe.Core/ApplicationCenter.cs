@@ -9,11 +9,10 @@ namespace Longe.Core;
 public sealed record AppLabel(string Identity, string Name);
 // T-14, T-15. Capabilities is the verified declaration (when a package is installed).
 // AvailableCapabilities is an observation for the owner, never a credential.
-// R-16, R-18, R-20, R-22. Dependencies with how each stands, enabled applications depending on this one,
-// and whether it relies on developer mode. Observations for the owner, never a credential.
+// R-16, R-18, R-20. Each dependency’s status and the enabled applications that depend on this one.
 public sealed record AppSummary(string Key, string Id, string Name, string[] Capabilities,
     HostState Installation, bool Running, string? Problem, string[] AvailableCapabilities, bool HasSessions=false,
-    DependencyStatus[]? Dependencies=null, DependencyIssue[]? Dependents=null, bool Developer=false)
+    DependencyStatus[]? Dependencies=null, DependencyIssue[]? Dependents=null)
 {
     // R-38, R-40. Its worker, while it is enabled and brings one.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -157,7 +156,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             key != Key(label.Identity) || !label.Identity.EndsWith("@" + VerifiedPackage.Hash(trust),StringComparison.Ordinal))
             throw new HostError("READ_ONLY");
         // R-11, R-22. The bundled catalogue's key stands for its publisher; this profile's key is the
-        // local development key, trusted only while developer mode is on.
+        // local signing key.
         var source = VerifiedPackage.Local(label.Identity,trust,bundle != null ? Signer.Bundled : Signer.Local,Facts) with
             { Publisher=bundle?.Publisher ?? VerifiedPackage.LocalPublisher };
         HostService service = null!;
@@ -178,7 +177,6 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         }
         try
         {
-            Volatile.Write(ref mode,ReadMode());
             LoadLoopbackOrigins();
             LoadAccounts();
             LoadManuscriptTypesetConsents();
@@ -223,13 +221,6 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             }
             if (unavailable) return;
             LoadWiring();
-            // R-23, R-28. An interrupted close of developer mode finishes before any re-check,
-            // unless storage is paused (then start stays read-only and ResumeAsync finishes it).
-            if (storage?.Snapshot.AdmissionPaused != true)
-            {
-                try { await ResumeClosingAsync(); }
-                catch (Exception error) when (BadFile(error) || error is HostError) { damaged = true; }
-            }
             foreach (var (key,slot) in loaded)
             {
                 try
@@ -262,11 +253,6 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         try
         {
             if (IsUnavailable) return;
-            if (storage?.Snapshot.AdmissionPaused != true && Volatile.Read(ref mode).Phase == DeveloperModePhase.Closing)
-            {
-                try { await ResumeClosingAsync(); }
-                catch (Exception error) when (BadFile(error) || error is HostError) { }
-            }
             string[] pendingKeys;
             lock (waiting) pendingKeys = waiting.ToArray();
             foreach (var key in pendingKeys)
@@ -403,7 +389,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 summary.Add(new AppSummary(pair.Key,slot.Label.Identity.Split('@')[0],meta?.Name ?? slot.Label.Name,
                     meta?.Capabilities ?? [],state,lease != null,slot.Problem,lease?.Capabilities.ToArray() ?? [],
                     extensions != null && Directory.Exists(Owner(pair.Key,slot).Store),
-                    Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps,node.Dev),Dependents(nodes,node.Id),node.Dev)
+                    Statuses(nodes,node.Id,Split(node.Id).Publisher,node.Deps),Dependents(nodes,node.Id))
                     { Worker=lease == null ? null : slot.Worker.View(),Files=Keeps(slot,state.Data.Saved),
                       Network=meta?.Network is { Length: > 0 } net ? net : null,
                       Accounts=meta?.Accounts is { Length: > 0 } ? AppAccountPolicy.NormalizeAll(meta.Network, meta.Accounts) : null });
@@ -435,8 +421,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         var action = state?.State switch
         {
             null or "fresh" => "install",
-            // R-22 (versionGate). Newer upgrades; the same version with other content reinstalls in developer mode.
-            "active" => Core.DeveloperMode.VersionGate(Facts().Mode,Version3.Parse(state.Version) ?? default,
+            // R-22 (versionGate). Newer upgrades; the same version with other content reinstalls.
+            "active" => LocalPackage.VersionGate(Version3.Parse(state.Version) ?? default,
                 candidate.Semantic,candidate.Digest == state.Digest) is "replace" ? "replace" : "upgrade",
             "removed" => "reinstall",
             "repair" => "restore", "disabled" => throw new HostError("DISABLED"),
@@ -453,7 +439,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         var accountsWidened = AccountWideningFor(key,action,candidate);
         return new Preview(key,candidate.Application!,Included(candidate.Owner)?.Publisher ?? VerifiedPackage.LocalPublisher,candidate.KeyFingerprint,
             action,candidate.Digest,rev,generation,state?.Version,Seal(key,action,candidate.Digest,rev,generation),
-            Statuses(Nodes(),candidate.Owner,candidate.KeyFingerprint,candidate.Requires,candidate.ReliesOnMode),
+            Statuses(Nodes(),candidate.Owner,candidate.KeyFingerprint,candidate.Requires),
             candidate.Contract.Version.ToString(),candidate.Signer,candidate.Experimental.ToArray())
             { Takeover=takeover,Losing=losing,NetworkWidened=networkWidened,AccountsWidened=accountsWidened };
     }
@@ -827,7 +813,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
         await resuming.WaitAsync();
         try
         {
-            await modeGate.WaitAsync();
+            await loopbackGate.WaitAsync();
             try
             {
                 Slot[] all;
@@ -855,8 +841,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             }
             finally
             {
-                modeGate.Release();
-                modeGate.Dispose();
+                loopbackGate.Release();
+                loopbackGate.Dispose();
             }
         }
         finally

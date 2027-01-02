@@ -368,7 +368,7 @@ function packIdempotent(sourceDir, destination) {
 }
 
 function hasLoopbackAllowed(origin) {
-  const file = join(home, 'developer-loopback.json')
+  const file = join(home, 'app-network-loopback.json')
   if (!existsSync(file)) return false
   try {
     const data = JSON.parse(readFileSync(file, 'utf8'))
@@ -454,7 +454,7 @@ export function dengxiaSeed() {
     mockReaderFolder: {
       folder: mockFolder,
       origin: MOCK_ORIGIN,
-      note: `在「设置 → 应用管理 → 开发者模式」允许 ${MOCK_ORIGIN} 后再打包此文件夹或重跑 ./lg data seed --write。`
+      note: `在「设置 → 应用管理 → 本机地址」允许 ${MOCK_ORIGIN} 后再打包此文件夹或重跑 ./lg data seed --write。`
     },
     mockServer: {
       script: mockServerScript,
