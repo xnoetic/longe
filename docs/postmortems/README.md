@@ -95,6 +95,7 @@
 
 ### Workbench / Agent
 
+- [414-agui-handoff.md](414-agui-handoff.md) — 工作台外部交接没有接通真实宿主
 - [010-answer-during-command-drain.md](010-answer-during-command-drain.md) — 后台命令收尾时，已经显示的回答从会话中短暂消失
 - [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
@@ -130,6 +131,11 @@
 - [294-continue-draft-attachments.md](294-continue-draft-attachments.md) — 点击「继续」会带上未发送的草稿附件（PR #294）
 
 ### Worker
+
+- [410-agui-admission.md](410-agui-admission.md) — 无效版本受理和断线后文本缺失
+- [412-agui-receipts.md](412-agui-receipts.md) — 访谈问题过早消费、续答重试与停止归属
+- [413-agui-interop.md](413-agui-interop.md) — 客户端没有真正走完续答与恢复
+- [415-agui-baici.md](415-agui-baici.md) — 从回答正文误提取卡片与可见历史不一致
 
 - [371-worker-a11-script-race.md](371-worker-a11-script-race.md) — A-11 的外部回合抢先取走无效标签工具调用（#294、#295）
 

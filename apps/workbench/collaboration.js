@@ -110,6 +110,14 @@ function renderLeadPanel(root){
     ['unverified','未核验（缺证据）',grouped.unverified||[]],
     ['cascadeCancelled','级联中止',grouped.cascadeCancelled||[]]
   ]
+  // R-71. Reuse the existing summary. A missing or older grant keeps its ordinary progress.
+  const progress=data.progress
+  const attributed=new Map()
+  if(progress?.activityType==='longe.subagent.progress.v1'&&progress.threadId===session&&progress.runId){
+    for(const row of progress.items||[]){
+      if(row.threadId===session&&row.runId===progress.runId&&row.subagentRunId)attributed.set(row.subagentRunId,row)
+    }
+  }
   const groupsWrap=clbEl('div','clbGroups')
   for(const [key,title,items] of buckets){
     const card=clbEl('div','clbGroupCard')
@@ -128,7 +136,9 @@ function renderLeadPanel(root){
           const deps=ch.brief.dependsOnChildIds?.length?`｜依赖：${ch.brief.dependsOnChildIds.join('、')}`:''
           row.append(clbEl('p','clbBrief',`简报：${ch.brief.goal}｜判据：${(ch.brief.acceptanceCriteria||[]).join('；')}｜禁碰：${(ch.brief.forbiddenPaths||[]).join('、')||'无'}｜预算：${ch.brief.budgetCapRequests} 次 / ${ch.brief.budgetCapTokens} tokens｜接缝：${(ch.brief.seamInvariants||[]).join('；')}${deps}`))
         }
-        if(ch.lastReplySummary)row.append(clbEl('p','clbSummary',ch.lastReplySummary))
+        const item=attributed.get(ch.childSessionId)
+        const summary=item?item.summary:ch.lastReplySummary
+        if(summary)row.append(clbEl('p','clbSummary',summary))
         card.append(row)
       }
     }

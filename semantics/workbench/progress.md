@@ -24,6 +24,7 @@
 | F-17 | 验收通过 | M15、#339 第 2 部分：工作台 `typeset_manuscript` 工具（复用 Host 按文件代发链）、双重授权门禁（书稿写入授权 + 每份书稿试排同意）、一轮 20 次上限与频率限制尊重、轨迹逐次可见且可随时停止、待决差异卡接受后自动唤醒复试、缺登录/缺同意原处受信按钮与依据仅记格式版本号不写正文；已通过 Lean 328 向量回放、`ManuscriptTypesetAgentTests` 与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 与真实在线模型未验证）。 |
 | F-18 | 验收通过 | M15、#340、#341：书稿发布红线（M15-13），Agent 绝无对外发布工具也无一次性发布许可，即便完全访问档位叠加读写授权与试排同意、已通过试排的书稿同样发不出去，回执仅存拾页不写会话轨迹；已通过 `ExternalPublish.lean` 形式化证明、`ManuscriptTypesetAgentTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`，macOS arm64；真实在线模型、线上 `dengxia.ai` 与 Linux/Windows 实机未验证）。 |
 | F-19 | 验收通过 | #394、D-135　桌面 Longe Agent 按需取本地白瓷画法、目录和样例，一次修正、文字回退、按钮草稿与工具轨迹已接入；已在 macOS arm64 通过 Lean 32 向量回放与公理审计、`Longe.Agent.Tests` 白瓷专项、`workbench-generated-ui.test.mjs` 真实 Chromium 验收及本机完整门禁验证（真实在线模型与 Linux/Windows 实机未验证）。 |
+| F-20 | 已实现 | M17（#398、#399、#404–#407）：工作台受限消费外部 AG-UI（`ExternalAgUiConsumer` + Port 6 受信门禁）、白瓷 `longe.baici.v1` 锁定 27 组件校验/回退/6 字段零回传与多 Agent `(threadId, runId, subagentRunId)` 迟到事件隔离及真实 `LeadCoordinatorService` 投影已在本机 macOS arm64 通过单测与真实 Chromium 验收。待裁定项 #36（外发范围）与 #37（第三方白瓷来源）尚未定稿，真实第三方线上服务未实测，阶段暂记「已实现」。 |
 | F-21 | 已实现 | #421　由用户决定把交互界面留在案头或送到现有白板。真实桌面入口配本机模拟模型，未使用线上业务数据。 |
 | F-22 | 已实现 | M18、#422–#430　D-141 落地：远程工作台派发、WSS + HTTPS NDJSON 三游标断线续流、`RemoteTurnState` 钳制与本机放开、绑定摘要单次审批与双账本审计、无头信封金库均已在 macOS arm64 通过 Lean 333 向量回放、单测与双实例 E2E（六项零容忍计数 `= 0`）；完整 28 分钟 `build/verify.sh`、物理 Linux 与真机 iOS Safari/Firefox 未验证。 |
 | F-23 | 语义定稿 | M19、#433、#435、#436、#441、#443　D-144：GitHub 页交来的材料卡由宿主现查仓库定密级，可选单个文件；合并提示点击后才检查本机 `gh`，只预填不发送。会话级只读检索与 Agent 写提议只有宿主接口，还没有接到 Agent 工具（#441 未完成）。 |
@@ -123,6 +124,9 @@
 | S-100 | 完成 | #394　真实工作台与本机模拟模型绘制并调整月供，重启按初值回看，未追加模型请求。 |
 | S-101 | 完成 | #394　首次校验失败可修正一次，再错保留文字。普通代码和未完成的描述不生成界面。 |
 | S-102 | 完成 | #394　选套餐后只填可编辑的原话，不自动发送，已有文字、附件和其他会话不被覆盖。 |
+| S-103 | 完成 | #404：Lean 外部交接与零副作用证明、`ExternalAgUiConsumerTests`（含 Port 6 受信边界）及 `workbench-external-ag-ui.test.mjs` 真实 Chromium 验收通过；外发范围待裁定 #36 暂按逐次确认选中文本收紧，真实第三方线上服务未实测。 |
+| S-104 | 完成 | #405：`AgUiBaiciContractTests`、`AgUiBaiciDeliveryTests`、`ExternalAgUiConsumerTests` 及 `ag-ui-baici.test.mjs` 真实 Chromium 6 字段零回传与负对照通过；第三方白瓷来源待裁定 #37 暂限受信 Longe 源，桌面内建 `draw_ui` 未变动。 |
+| S-105 | 完成 | #406：`AgUiSubagentProgressTests` 四组并发/迟到/脱敏/无归属回退矩阵与 `LeadAgUiProgressTests` 真实 `LeadCoordinatorService` 投影及原子级联停机回执对拍通过；Worker 分布式多 Agent 路径尚不存在、以合成事件对拍。 |
 | S-106 | 完成 | #421　点两种操作各取当时的值。原回答和已有草稿保持不变。 |
 | S-107 | 完成 | #420　路径不存在时给至多 3 条项目内近似路径，目录、行数、先读后改和输出游标写明边界与下一步；项目外、链接、Longe 目录和 `.ssh` 等不进候选，回话不随项目外文件变化，已通过 `ProjectToolsNearPathTests`（macOS arm64）。 |
 | S-108 | 完成 | #419　绑定冻结计划的执行轮，交卷前打回一次结构化工单。 |

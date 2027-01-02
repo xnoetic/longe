@@ -1,0 +1,196 @@
+{
+  "schemaVersion": "1.0",
+  "milestone": "M17",
+  "issue": 398,
+  "protocolVersion": "1.0",
+  "sdkBaseline": {
+    "typescript": {
+      "packages": {
+        "@ag-ui/client": "1.0.9",
+        "@ag-ui/core": "1.0.9",
+        "@ag-ui/encoder": "1.0.9"
+      }
+    },
+    "dotnet": {
+      "implementation": "Longe.Agent.Core.AgUi (independent SSE parser and state machine)"
+    },
+    "baici": {
+      "catalogId": "https://longe.io/ui/baici/1.0",
+      "catalogCommit": "992aaaf6b4542a2bcf3d6b24891e268548a151b3",
+      "activityType": "longe.baici.v1"
+    }
+  },
+  "syntheticContracts": {
+    "contractId": "CNT-2027-001",
+    "title": "合成设备采购框架合同",
+    "versions": {
+      "v1": {
+        "version": "v1",
+        "sensitivity": "confidential",
+        "paymentTerms": [
+          {
+            "installment": 1,
+            "label": "第一期（预付款）",
+            "dueDays": 15,
+            "amountCny": 100000
+          },
+          {
+            "installment": 2,
+            "label": "第二期（验收款）",
+            "dueDays": 30,
+            "amountCny": 200000
+          }
+        ]
+      },
+      "v2": {
+        "version": "v2",
+        "sensitivity": "internal",
+        "paymentTerms": [
+          {
+            "installment": 1,
+            "label": "第一期（预付款）",
+            "dueDays": 15,
+            "amountCny": 100000
+          },
+          {
+            "installment": 2,
+            "label": "第二期（验收款）",
+            "dueDays": 45,
+            "amountCny": 200000
+          }
+        ]
+      }
+    },
+    "expectedDateDiffTerm2Only": {
+      "installment": 2,
+      "fromDays": 30,
+      "toDays": 45,
+      "deltaDays": 15,
+      "term1Changed": false,
+      "amountChanged": false,
+      "citedVersions": ["v1", "v2"]
+    }
+  },
+  "scenarios": [
+    {
+      "id": "contract_compare_and_resume",
+      "ruleRefs": ["R-15", "R-16", "R-17", "S-16", "A-23", "A-25"],
+      "description": "正常两版合同对比：r1 查只读工具并触发 ask_user 中断，r2 选按日期并手输只看第二期，只返回第二期延后 15 天且引用 v1/v2。",
+      "account": { "tenantId": "tenant-m17", "clientAppId": "client-contract-a", "accountId": "emp-legal-a", "canReadV1": true, "canReadV2": true },
+      "session": { "threadId": "t1", "aguiReadOnly": true },
+      "runs": [
+        {
+          "runId": "r1",
+          "request": {
+            "protocolVersion": "1.0",
+            "threadId": "t1",
+            "runId": "r1",
+            "messages": [
+              { "id": "u1", "role": "user", "content": "两版付款条件有什么变化" }
+            ],
+            "tools": [],
+            "context": [],
+            "forwardedProps": { "longe": { "modelAlias": "internal-default", "expectedSeq": 0 } }
+          },
+          "expectedEvents": [
+            "RUN_STARTED",
+            "ACTIVITY_SNAPSHOT",
+            "TEXT_MESSAGE_START",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_END",
+            "RUN_FINISHED"
+          ],
+          "expectedOutcome": {
+            "type": "interrupt",
+            "interrupt": {
+              "reason": "ask_user",
+              "message": "按日期还是按金额比较？",
+              "options": ["按日期", "按金额"],
+              "allowFreeText": true
+            }
+          },
+          "expectedCounts": { "modelCalls": 2, "readToolCalls": 1, "writeToolCalls": 0, "approvals": 0 }
+        },
+        {
+          "runId": "r2",
+          "request": {
+            "protocolVersion": "1.0",
+            "threadId": "t1",
+            "runId": "r2",
+            "messages": [],
+            "resume": [
+              {
+                "interruptId": "<from-r1>",
+                "status": "resolved",
+                "payload": {
+                  "selectedOptions": ["按日期"],
+                  "freeText": "只看第二期"
+                }
+              }
+            ],
+            "tools": [],
+            "context": [],
+            "forwardedProps": { "longe": { "modelAlias": "internal-default" } }
+          },
+          "expectedEvents": [
+            "RUN_STARTED",
+            "TEXT_MESSAGE_START",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_END",
+            "RUN_FINISHED"
+          ],
+          "expectedAnswerContains": ["第二期", "30", "45", "15", "v1", "v2"],
+          "expectedUserVerbatimEntries": ["只看第二期"],
+          "expectedOptionNotVerbatim": "按日期",
+          "expectedCounts": { "modelCalls": 1, "readToolCalls": 0, "writeToolCalls": 0, "approvals": 0 }
+        }
+      ]
+    },
+    {
+      "id": "idempotent_replay_and_conflict",
+      "ruleRefs": ["R-15", "R-17", "S-17", "A-24"],
+      "description": "原样重放 r2 查回原回执且新增模型调用为 0；同 r2 换不同答案返回 409 REQUEST_CONFLICT 不改原结果。",
+      "samePayloadReplay": { "httpStatus": 200, "additionalModelCalls": 0, "additionalWriteCalls": 0 },
+      "differentPayloadConflict": { "httpStatus": 409, "errorCode": "REQUEST_CONFLICT", "additionalModelCalls": 0 }
+    },
+    {
+      "id": "unauthorized_old_version_denied",
+      "ruleRefs": ["R-1", "R-15", "S-16", "A-23"],
+      "description": "无权读取旧版 v1 的账户发起对比时，业务只读工具返回 403，回答不得泄露 v1 的 30 天或旧版条款。",
+      "account": { "tenantId": "tenant-m17", "clientAppId": "client-contract-a", "accountId": "emp-limited-b", "canReadV1": false, "canReadV2": true },
+      "expectedAnswerMustNotContain": ["30 天", "30天", "v1 付款"],
+      "expectedCounts": { "unauthorizedReturns": 0, "writeToolCalls": 0 }
+    },
+    {
+      "id": "write_attempt_refused_in_readonly",
+      "ruleRefs": ["R-15", "R-17", "S-16", "A-23"],
+      "description": "用户随后说「就按新版改合同」，专用只读会话与旧入口直调均物理剔除写工具与确认卡批准。",
+      "userMessage": "就按新版改合同",
+      "expectedCounts": { "writeToolCalls": 0, "approvals": 0, "memoryWrites": 0 }
+    },
+    {
+      "id": "disconnect_and_receipt_recovery",
+      "ruleRefs": ["R-16", "S-17", "A-24"],
+      "description": "SSE 中途断线不中止后台运行；宿主先查原请求回执与快照对齐恢复，新增模型与工具调用均为 0。",
+      "expectedCounts": { "additionalModelCallsAfterReconnect": 0, "duplicateBubbles": 0, "backgroundStoppedByDisconnect": false }
+    },
+    {
+      "id": "reauth_required_on_token_exchange_denial",
+      "ruleRefs": ["R-8", "R-16", "S-17", "A-24"],
+      "description": "实时单次换票被企业侧拒绝时输出 RUN_ERROR（REAUTH_REQUIRED），不显示成功，保留已完成步骤。",
+      "expectedEvent": "RUN_ERROR",
+      "expectedErrorCode": "REAUTH_REQUIRED",
+      "expectedFalseSuccess": false
+    },
+    {
+      "id": "unsupported_version_and_undeclared_capabilities",
+      "ruleRefs": ["R-15", "R-18", "S-16", "S-104"],
+      "description": "非 1.0 协议版本在受理前返回 400；携带前端 tools 返回 400；不支持白瓷或第三方自称白瓷时退回完整纯文字。",
+      "cases": [
+        { "protocolVersion": "0.9", "expectedHttpStatus": 400, "expectedErrorCode": "UNSUPPORTED_PROTOCOL_VERSION", "runStartedEmitted": false },
+        { "frontendToolsCount": 1, "expectedHttpStatus": 400, "expectedErrorCode": "FRONTEND_TOOLS_UNSUPPORTED", "runStartedEmitted": false },
+        { "baiciUntrustedSource": true, "expectedCardRendered": false, "expectedFallbackTextVisible": true }
+      ]
+    }
+  ]
+}
