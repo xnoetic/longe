@@ -4,7 +4,7 @@ import { observeConnection } from './connection.js'
 import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
-import { present, dismissAuthority, explain as explainAuthority } from './authority.js'
+import { present, dismissAuthority, confirmGitHubWrite, explain as explainAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
 import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
@@ -3001,39 +3001,15 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   }
   return value
 }
-// M19 #440 (R-115). Host-owned GitHub write confirmation dialog for high-impact actions and Agent proposals.
-function confirmGitHubTicketModal(ticket) {
-  return new Promise(resolve => {
-    const body = []
-    body.push(node('p', ticket.summaryText || '请核对即将发往 GitHub 的操作。'))
-    const dl = node('dl')
-    const rows = [
-      ['执行账户', `${ticket.accountDisplayName}（ID ${ticket.accountSubject}）`],
-      ['目标', ticket.targetLabel],
-      ['动作', ticket.action]
-    ]
-    if (ticket.headSha) rows.push(['提交（headSha）', ticket.headSha.slice(0, 12)])
-    if (ticket.bodyPreview) rows.push(['内容摘要', ticket.bodyPreview])
-    for (const [k, v] of rows) {
-      dl.append(node('dt', k), node('dd', v, k === '提交（headSha）' || k === '目标' ? 'mono' : ''))
-    }
-    body.push(dl)
-    const done = accepted => { close(); resolve(accepted) }
-    modal('确认发送到 GitHub', body, [
-      button('取消', () => done(false), 'secondary'),
-      button('确认发送', () => done(true), 'primary')
-    ])
-  })
-}
-
-async function runGitHubActionBridge(appKey, generation, leaseToken, action, input) {
+// M19 #440 (R-115). The same path for a page in this window and one in its own.
+async function runGitHubActionBridge(appKey, generation, leaseToken, action, input, signal) {
   if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
     throw failure('BAD_INPUT')
   const res = await api('github/action/execute', {
     key: appKey, generation, token: leaseToken, action, input
   })
   if (res.phase === 'confirmation_required' && res.confirmation) {
-    const ok = await confirmGitHubTicketModal(res.confirmation)
+    const ok = await confirmGitHubWrite(res.confirmation, signal)
     if (!ok) {
       await api('github/action/cancel', { ticketId: res.confirmation.ticketId }).catch(() => {})
       throw Object.assign(failure('GITHUB_CONFIRMATION_INVALID'), { detail: '你取消了本次 GitHub 发送确认。' })
@@ -3751,9 +3727,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
+      // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+      if (['githubAction','githubReconcile','githubPending'].includes(operation) &&
+          !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
+        return reply({ error:'DENIED', detail:message('DENIED') })
       if (operation==='githubAction') {
         try {
-          const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision)
+          const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision, target.networkAbort.signal)
           if (pages.has(target) && !target.expired) reply({ value })
         } catch (error) {
           const code = error.code || 'BAD_INPUT'
@@ -4991,7 +4971,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
-      present, dismissAuthority, changes, storage,
+      present, dismissAuthority, runGitHubActionBridge, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       copyGeneratedUi:surfaceCopies.copy,
       onUnauthorized: fn => { onUnauthorized = fn },

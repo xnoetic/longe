@@ -63,7 +63,7 @@ public sealed record GitHubActionTicketView(
     string Digest,
     string? HeadSha,
     string? SummaryText,
-    string? BodyPreview,
+    GitHubActionInput Input,
     string CreatedAt);
 
 public sealed record GitHubActionResultView(
@@ -112,8 +112,9 @@ public sealed record PersistedGitHubActionRecord(
     int? Number,
     string Digest,
     string? HeadSha,
-    string? BodyText,
-    string? TitleText,
+    string? ContentPreview,
+    string? BodySha256,
+    string? TitleSha256,
     string? StateTarget,
     string? ReviewEvent,
     string[]? Labels,
@@ -182,8 +183,17 @@ public sealed partial class ApplicationCenter
             TicketId, State.ToString(), Caller.ToString(), Action,
             Input.Owner, Input.Repo, Input.Number, TargetLabel,
             AccountSubject, AccountDisplayName, Digest, HeadSha,
-            SummaryText, TruncateText(Input.Body ?? Input.Title, 400), CreatedAt.ToString("O"));
+            SummaryText, Input, CreatedAt.ToString("O"));
     }
+
+    private static readonly TimeSpan GitHubTicketLifetime = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan GitHubUnresolvedRetention = TimeSpan.FromDays(30);
+    private const int MaxGitHubTickets = 32;
+    private const int MaxGitHubLedgerRecords = 128;
+    // A write the user is watching waits this long for its turn; past it, saying "rate limited" beats hanging.
+    private static readonly TimeSpan MaxGitHubWriteWait = TimeSpan.FromSeconds(20);
+
+    private bool githubActionLedgerReadable = true;
 
     private void LoadGitHubActionLedger()
     {
@@ -201,15 +211,57 @@ public sealed partial class ApplicationCenter
                 SaveGitHubActionLedgerLocked();
             }
         }
-        catch { }
+        catch
+        {
+            // R-115: this file may be the only trace of a write nobody saw the answer to. Set it aside, never
+            // overwrite it; if even that fails, refuse new writes rather than lose the old ones.
+            try { File.Move(path, path + ".damaged-" + NetworkClock.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture)); }
+            catch { githubActionLedgerReadable = false; }
+        }
     }
+
+    private static bool IsUnresolvedGitHubRecord(PersistedGitHubActionRecord r) =>
+        r.State is "inFlight" or "unknownOutcome" or "notFoundUncertain";
 
     private void SaveGitHubActionLedgerLocked()
     {
-        var trimmed = githubActionLedger.Count > 128
-            ? githubActionLedger.Skip(githubActionLedger.Count - 128).ToArray()
-            : githubActionLedger.ToArray();
-        DevelopmentProfile.Store(home, GitHubActionLedgerRecord.File, new GitHubActionLedgerRecord(1, trimmed));
+        if (!githubActionLedgerReadable) throw new HostError("READ_ONLY");
+        var oldest = NetworkClock.GetUtcNow() - GitHubUnresolvedRetention;
+        githubActionLedger.RemoveAll(r => r.State != "inFlight" && ReadGitHubRecordTime(r) is { } at && at < oldest);
+        // Finished records make room first; an unresolved one is never dropped for space.
+        for (var i = 0; i < githubActionLedger.Count && githubActionLedger.Count > MaxGitHubLedgerRecords;)
+        {
+            if (IsUnresolvedGitHubRecord(githubActionLedger[i])) i++;
+            else githubActionLedger.RemoveAt(i);
+        }
+        DevelopmentProfile.Store(home, GitHubActionLedgerRecord.File, new GitHubActionLedgerRecord(1, [.. githubActionLedger]));
+    }
+
+    private static DateTimeOffset? ReadGitHubRecordTime(PersistedGitHubActionRecord r) =>
+        DateTimeOffset.TryParse(r.CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
+
+    /// <summary>R-115, R-116. Sign-out takes the account's tickets and write records with it.</summary>
+    private void ForgetGitHubActionsFor(string issuer, string clientId, string subject)
+    {
+        lock (githubActionGate)
+        {
+            foreach (var id in githubTickets.Values
+                         .Where(t => t.Issuer == issuer && t.ClientId == clientId && t.AccountSubject == subject)
+                         .Select(t => t.TicketId).ToArray())
+                githubTickets.Remove(id);
+            if (githubActionLedger.RemoveAll(r => r.Issuer == issuer && r.ClientId == clientId && r.AccountSubject == subject) > 0)
+                SaveGitHubActionLedgerLocked();
+        }
+    }
+
+    private void PruneGitHubTicketsLocked()
+    {
+        var oldest = NetworkClock.GetUtcNow() - GitHubTicketLifetime;
+        foreach (var id in githubTickets.Values.Where(t => t.CreatedAt < oldest).Select(t => t.TicketId).ToArray())
+            githubTickets.Remove(id);
+        foreach (var id in githubTickets.Values.OrderBy(t => t.State == GitHubActionTicketState.Pending).ThenBy(t => t.CreatedAt)
+                     .Take(Math.Max(0, githubTickets.Count - MaxGitHubTickets)).Select(t => t.TicketId).ToArray())
+            githubTickets.Remove(id);
     }
 
     /// <summary>R-115. Lists pending confirmation tickets and unresolved unknownOutcome records for trusted UI.</summary>
@@ -218,6 +270,7 @@ public sealed partial class ApplicationCenter
         if (unavailable) throw new HostError("READ_ONLY");
         lock (githubActionGate)
         {
+            PruneGitHubTicketsLocked();
             var tickets = githubTickets.Values
                 .Where(t => t.State == GitHubActionTicketState.Pending)
                 .OrderByDescending(t => t.CreatedAt)
@@ -229,7 +282,7 @@ public sealed partial class ApplicationCenter
                 .Select(r => new GitHubActionRecordView(
                     r.RecordId, r.State, r.Action, r.Owner, r.Repo, r.Number,
                     r.AccountSubject, r.AccountDisplayName, r.Digest, r.HeadSha,
-                    TruncateText(r.BodyText ?? r.TitleText, 240), r.CreatedAt, r.SettledUrl, r.Note))
+                    r.ContentPreview, r.CreatedAt, r.SettledUrl, r.Note))
                 .ToArray();
             return new GitHubActionPendingView(tickets, unknowns);
         }
@@ -315,7 +368,7 @@ public sealed partial class ApplicationCenter
         var (master, _, provider) = RequireActiveGitHubMasterAny();
         var digest = ComputeGitHubActionDigest(req.Action, req.Input);
         var prefix = string.IsNullOrWhiteSpace(req.SourceLabel) ? "Agent 提议" : req.SourceLabel!.Trim();
-        var summary = $"{prefix}：{DescribeGitHubAction(req.Action, req.Input, isPullRequest: false, isSelfAuthoredIssue: false, master.DisplayName ?? master.Subject!)}";
+        var summary = $"{prefix}：{DescribeGitHubAction(req.Action, req.Input, isPullRequest: false, isSelfAuthoredIssue: null, master.DisplayName ?? master.Subject!)}";
         var ticket = CreatePendingTicket(
             GitHubActionCaller.AgentPropose, WellKnownAccountProviders.OfficialGitHubPackageId,
             req.Action, kind, req.Input, master.Issuer, master.ClientId, provider.ApiOrigin,
@@ -335,6 +388,7 @@ public sealed partial class ApplicationCenter
         ActiveGitHubTicket ticket;
         lock (githubActionGate)
         {
+            PruneGitHubTicketsLocked();
             if (!githubTickets.TryGetValue(req.TicketId, out ticket!))
                 throw new HostError("GITHUB_CONFIRMATION_INVALID", 409);
             if (ticket.State != GitHubActionTicketState.Pending)
@@ -415,6 +469,7 @@ public sealed partial class ApplicationCenter
         {
             rec = githubActionLedger.FirstOrDefault(r => string.Equals(r.RecordId, req.RecordId, StringComparison.Ordinal))
                 ?? throw new HostError("BAD_INPUT", 404);
+            if (rec.State is not ("unknownOutcome" or "notFoundUncertain")) throw new HostError("BAD_INPUT", 409);
         }
 
         var (master, triple, provider) = RequireActiveGitHubMasterAny(rec.Issuer, rec.ClientId);
@@ -431,7 +486,7 @@ public sealed partial class ApplicationCenter
             if (idx >= 0)
             {
                 githubActionLedger[idx] = matched
-                    ? rec with { State = "settled", SettledUrl = htmlUrl, Note = "已在 GitHub 核对到该操作结果。" }
+                    ? rec with { State = "settled", ContentPreview = null, SettledUrl = htmlUrl, Note = "已在 GitHub 核对到该操作结果。" }
                     : rec with { State = "notFoundUncertain", Note = "没有查到，可能仍会出现；请勿盲目重复提交，由你决定是否重发。" };
                 SaveGitHubActionLedgerLocked();
             }
@@ -458,94 +513,120 @@ public sealed partial class ApplicationCenter
         string? headSha,
         CancellationToken ct)
     {
-        var recordId = Guid.NewGuid().ToString("N");
-        var now = NetworkClock.GetUtcNow();
         var targetLabel = input.Number is { } n ? $"{input.Owner}/{input.Repo}#{n}" : $"{input.Owner}/{input.Repo}";
 
-        // R-115: Persist inFlight/unknownOutcome record BEFORE sending the HTTP write request!
-        var persisted = new PersistedGitHubActionRecord(
-            recordId, "inFlight", action, master.Issuer, master.ClientId, provider.ApiOrigin,
-            master.Subject!, master.DisplayName ?? master.Subject!,
-            input.Owner, input.Repo, input.Number, digest, headSha,
-            input.Body, input.Title, input.State, input.ReviewEvent, input.Labels, input.Label,
-            now.ToString("O"));
-        lock (githubActionGate)
-        {
-            githubActionLedger.Add(persisted);
-            SaveGitHubActionLedgerLocked();
-        }
-
+        // R-115: until the record below is written nothing has been sent, so a cancel while queued leaves no trace.
         await githubWriteQueueGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             // Serial throttle: >= 1s between writes + respect upstream Retry-After!
-            var minGap = GitHubWriteMinIntervalOverride ?? DefaultGitHubWriteMinInterval;
-            var current = NetworkClock.GetUtcNow();
-            var earliest = lastGitHubWriteSentUtc + minGap;
+            var earliest = lastGitHubWriteSentUtc + (GitHubWriteMinIntervalOverride ?? DefaultGitHubWriteMinInterval);
             if (githubRetryAfterUtc > earliest) earliest = githubRetryAfterUtc;
-            var delay = earliest - current;
+            var delay = earliest - NetworkClock.GetUtcNow();
+            if (delay > MaxGitHubWriteWait) throw new HostError("NETWORK_RATE_LIMITED", 429);
             if (delay > TimeSpan.Zero)
                 await Task.Delay(delay, ct).ConfigureAwait(false);
 
             var exchange = TokenExchange();
-            var acquired = await exchange.AcquireAccessTokenAsync(
-                triple, WellKnownAccountProviders.OfficialGitHubPackageId, "github",
-                provider.ApiOrigin, [], forceRefresh: false, ct).ConfigureAwait(false);
-            if (acquired.AccessToken == null)
-            {
-                if (acquired.SignedOutTriple) HandleTripleSignedOutFromInvalidGrant(triple);
-                UpdateActionRecordState(recordId, "failed", null, acquired.ErrorCode);
-                throw new HostError(acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED",
-                    StatusForNetworkError(acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED"));
-            }
+            var accessToken = await AcquireGitHubAccessTokenAsync(exchange, triple, provider, forceRefresh: false, ct).ConfigureAwait(false);
+
+            // The queue may have outlasted an account switch or a sign-out. Never send as someone no longer chosen.
+            var (currentMaster, _, _) = RequireActiveGitHubMasterAny(master.Issuer, master.ClientId);
+            if (!string.Equals(currentMaster.Subject, master.Subject, StringComparison.Ordinal) ||
+                !string.Equals(currentMaster.CredentialId, master.CredentialId, StringComparison.Ordinal))
+                throw new HostError("GITHUB_CONFIRMATION_INVALID", 409);
 
             var (httpMethod, path, jsonPayload) = BuildGitHubWritePayload(kind, input);
             var bodyBytes = jsonPayload != null ? Encoding.UTF8.GetBytes(jsonPayload) : null;
             var dest = new NetworkDestination("github-action", provider.ApiOrigin, [path], [httpMethod]);
             var client = new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin);
 
-            lastGitHubWriteSentUtc = NetworkClock.GetUtcNow();
-            AppNetworkSendResult sent;
-            try
+            // R-115: Persist the inFlight record BEFORE sending the HTTP write request!
+            var recordId = Guid.NewGuid().ToString("N");
+            lock (githubActionGate)
             {
-                sent = await client.SendAsync(
-                    dest, path, "", httpMethod, bodyBytes, bodyBytes != null ? "application/json" : null,
-                    NetworkCaps, NetworkTimeout, ct,
-                    authorizationBearer: acquired.AccessToken,
-                    echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, acquired.AccessToken, body, rawHeaders),
-                    isGitHubApiDestination: true).ConfigureAwait(false);
-            }
-            catch (AppNetworkTransportException)
-            {
-                // Network drop / timeout / connection reset after write attempt -> UNKNOWN OUTCOME (NEVER auto-retry!)
-                UpdateActionRecordState(recordId, "unknownOutcome", null, "请求发出后网络异常或超时，结果不明。");
-                throw new HostError("GITHUB_WRITE_OUTCOME_UNKNOWN", 502, recordId);
-            }
-            catch (OperationCanceledException)
-            {
-                UpdateActionRecordState(recordId, "unknownOutcome", null, "请求在途中被中断，结果不明。");
-                throw new HostError("GITHUB_WRITE_OUTCOME_UNKNOWN", 502, recordId);
+                if (githubActionLedger.Count(IsUnresolvedGitHubRecord) >= MaxGitHubLedgerRecords)
+                    throw new HostError("GITHUB_WRITE_OUTCOME_UNKNOWN", 409);
+                githubActionLedger.Add(new PersistedGitHubActionRecord(
+                    recordId, "inFlight", action, master.Issuer, master.ClientId, provider.ApiOrigin,
+                    master.Subject!, master.DisplayName ?? master.Subject!,
+                    input.Owner, input.Repo, input.Number, digest, headSha,
+                    TruncateText(input.Title ?? input.Body, 240), HashGitHubText(input.Body), HashGitHubText(input.Title),
+                    input.State, input.ReviewEvent, input.Labels, input.Label,
+                    NetworkClock.GetUtcNow().ToString("O")));
+                try { SaveGitHubActionLedgerLocked(); }
+                catch
+                {
+                    githubActionLedger.RemoveAll(r => r.RecordId == recordId);
+                    throw;
+                }
             }
 
-            if (sent.Response.Headers.TryGetValue("retry-after", out var retryAfterStr) &&
-                int.TryParse(retryAfterStr.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var retrySecs) &&
-                retrySecs > 0)
+            AppNetworkSendResult sent;
+            for (var refreshed = false; ; refreshed = true)
             {
-                githubRetryAfterUtc = NetworkClock.GetUtcNow().AddSeconds(Math.Min(retrySecs, 120));
+                lastGitHubWriteSentUtc = NetworkClock.GetUtcNow();
+                try
+                {
+                    var bearer = accessToken;
+                    sent = await client.SendAsync(
+                        dest, path, "", httpMethod, bodyBytes, bodyBytes != null ? "application/json" : null,
+                        NetworkCaps, NetworkTimeout, ct,
+                        authorizationBearer: bearer,
+                        echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, bearer, body, rawHeaders),
+                        isGitHubApiDestination: true).ConfigureAwait(false);
+                }
+                catch (AppNetworkTransportException err) when (err.Code is "NETWORK_ADDRESS_REFUSED" || err.Detail is "dns_failed")
+                {
+                    // Refused before a connection existed.
+                    UpdateActionRecordState(recordId, "failed", null, "没有连上 GitHub，请求未发出。");
+                    throw new HostError(err.Code, StatusForNetworkError(err.Code));
+                }
+                catch (AppNetworkTransportException err) when (err.Code is "NETWORK_REDIRECT_REFUSED")
+                {
+                    // GitHub answers 301/307 for a renamed repository without performing the write.
+                    UpdateActionRecordState(recordId, "failed", null, "仓库已改名或移动，GitHub 没有执行；请刷新后在新地址重试。");
+                    throw new HostError(err.Code, StatusForNetworkError(err.Code));
+                }
+                catch (Exception err) when (err is AppNetworkTransportException or OperationCanceledException)
+                {
+                    // Network drop / timeout / unusable answer after the write attempt -> UNKNOWN OUTCOME (NEVER auto-retry!)
+                    UpdateActionRecordState(recordId, "unknownOutcome", null, "请求发出后没有得到可用的答复，结果不明。");
+                    throw new HostError("GITHUB_WRITE_OUTCOME_UNKNOWN", 502, recordId);
+                }
+
+                // 401 means GitHub did nothing. R-113: one refresh, one more try, never a third.
+                if (sent.Response.Status != 401 || refreshed) break;
+                try
+                {
+                    accessToken = await AcquireGitHubAccessTokenAsync(exchange, triple, provider, forceRefresh: true, ct).ConfigureAwait(false);
+                }
+                catch (Exception err) when (err is HostError or OperationCanceledException)
+                {
+                    UpdateActionRecordState(recordId, "failed", null, "登录已失效，GitHub 没有执行。");
+                    throw;
+                }
             }
 
             var status = sent.Response.Status;
-            if (status >= 500)
+            var limited = NoteGitHubRateLimit(status, sent.Response.Headers);
+            if (status >= 500 || status == 408)
             {
                 // 5xx -> server may still have committed the write; NEVER auto-retry!
                 UpdateActionRecordState(recordId, "unknownOutcome", null, $"远端返回 HTTP {status}，结果不明。");
                 throw new HostError("GITHUB_WRITE_OUTCOME_UNKNOWN", 502, recordId);
             }
-            if (status >= 400)
+            if (status is < 200 or >= 300)
             {
-                // Explicit 4xx refusal -> did not land; mark failed so user can fix and retry.
+                // Explicit refusal -> did not land; mark failed so user can fix and retry.
                 UpdateActionRecordState(recordId, "failed", null, $"远端拒绝 HTTP {status}");
-                throw new HostError(status == 401 ? "ACCOUNT_SIGNIN_REQUIRED" : "BAD_INPUT", status);
+                throw status switch
+                {
+                    401 => new HostError("ACCOUNT_SIGNIN_REQUIRED", 401),
+                    _ when limited => new HostError("NETWORK_RATE_LIMITED", 429),
+                    403 => new HostError("DENIED", 403),
+                    _ => new HostError("BAD_INPUT", status is >= 400 ? status : 409)
+                };
             }
 
             string? htmlUrl = null;
@@ -555,13 +636,8 @@ public sealed partial class ApplicationCenter
                 try
                 {
                     using var doc = JsonDocument.Parse(sent.Response.Body);
-                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (doc.RootElement.TryGetProperty("html_url", out var u) && u.ValueKind == JsonValueKind.String)
-                            htmlUrl = u.GetString();
-                        if (doc.RootElement.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt64(out var idVal))
-                            remoteId = idVal;
-                    }
+                    htmlUrl = ReadOptionalString(doc.RootElement, "html_url");
+                    remoteId = ReadOptionalLong(doc.RootElement, "id");
                 }
                 catch (JsonException)
                 {
@@ -580,6 +656,46 @@ public sealed partial class ApplicationCenter
         }
     }
 
+    private async Task<string> AcquireGitHubAccessTokenAsync(
+        TokenExchangeClient exchange, AccountTriple triple, WellKnownAccountProvider provider, bool forceRefresh, CancellationToken ct)
+    {
+        var acquired = await exchange.AcquireAccessTokenAsync(
+            triple, WellKnownAccountProviders.OfficialGitHubPackageId, "github",
+            provider.ApiOrigin, [], forceRefresh: forceRefresh, ct).ConfigureAwait(false);
+        if (acquired.AccessToken is { } token) return token;
+        if (acquired.SignedOutTriple) HandleTripleSignedOutFromInvalidGrant(triple);
+        var code = acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED";
+        throw new HostError(code, StatusForNetworkError(code));
+    }
+
+    /// <summary>R-115. Remembers how long GitHub asked us to wait. True when this answer was a rate-limit refusal.</summary>
+    private bool NoteGitHubRateLimit(int status, IReadOnlyDictionary<string, string> headers)
+    {
+        var now = NetworkClock.GetUtcNow();
+        if (headers.TryGetValue("retry-after", out var after) &&
+            int.TryParse(after.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var secs) && secs > 0)
+        {
+            githubRetryAfterUtc = now.AddSeconds(Math.Min(secs, 3600));
+            return status is 403 or 429;
+        }
+        if (status is 403 or 429 && headers.TryGetValue("x-ratelimit-remaining", out var left) && left.Trim() == "0")
+        {
+            if (headers.TryGetValue("x-ratelimit-reset", out var reset) &&
+                long.TryParse(reset.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var at) &&
+                at - now.ToUnixTimeSeconds() is > 0 and <= 3600)
+                githubRetryAfterUtc = now.AddSeconds(at - now.ToUnixTimeSeconds() + 1);
+            return true;
+        }
+        return status == 429;
+    }
+
+    /// <summary>GitHub stores CRLF as it likes; only the text itself is compared. Null for no text at all.</summary>
+    private static string? HashGitHubText(string? text)
+    {
+        var normal = text?.ReplaceLineEndings("\n").Trim();
+        return string.IsNullOrEmpty(normal) ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normal)));
+    }
+
     private void UpdateActionRecordState(string recordId, string state, string? url, string? note)
     {
         lock (githubActionGate)
@@ -593,6 +709,8 @@ public sealed partial class ApplicationCenter
                     SettledUrl = url ?? githubActionLedger[idx].SettledUrl,
                     Note = note
                 };
+                if (!IsUnresolvedGitHubRecord(githubActionLedger[idx]))
+                    githubActionLedger[idx] = githubActionLedger[idx] with { ContentPreview = null };
                 SaveGitHubActionLedgerLocked();
             }
         }
@@ -627,100 +745,98 @@ public sealed partial class ApplicationCenter
     private async Task<(bool Matched, string? HtmlUrl, long? RemoteId)> CheckRemoteActionOutcomeOnceAsync(
         WellKnownAccountProvider provider, AccountTriple triple, PersistedGitHubActionRecord rec, CancellationToken ct)
     {
-        var createdAt = DateTimeOffset.TryParse(rec.CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt)
-            ? dt.AddMinutes(-2) : DateTimeOffset.MinValue;
-        var expectedBody = rec.BodyText?.Trim() ?? "";
-
-        try
+        // Clocks differ a little; two minutes early is still this write.
+        var notBefore = (ReadGitHubRecordTime(rec) ?? DateTimeOffset.MinValue.AddMinutes(2)).AddMinutes(-2);
+        var since = Uri.EscapeDataString(notBefore.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+        var repo = $"/repos/{rec.Owner}/{rec.Repo}";
+        // A failed or unreadable query throws: "not found" is only ever said after really looking (R-115).
+        async Task<JsonDocument> Read(string path, JsonValueKind expected)
         {
-            switch (rec.Action)
+            var text = await SendGitHubHostReadAsync(provider, triple, path, ct).ConfigureAwait(false);
+            try
             {
-                case "comment":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/issues/{rec.Number}/comments?per_page=30", ct).ConfigureAwait(false);
-                    return MatchItemInArray(body, rec.AccountSubject, expectedBody, createdAt);
-                }
-                case "reviewComment":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/pulls/{rec.Number}/comments?per_page=30", ct).ConfigureAwait(false);
-                    return MatchItemInArray(body, rec.AccountSubject, expectedBody, createdAt);
-                }
-                case "submitReview":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/pulls/{rec.Number}/reviews?per_page=30", ct).ConfigureAwait(false);
-                    return MatchItemInArray(body, rec.AccountSubject, expectedBody, createdAt, rec.HeadSha);
-                }
-                case "createIssue":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/issues?state=all&per_page=20", ct).ConfigureAwait(false);
-                    using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.ValueKind != JsonValueKind.Array) return (false, null, null);
-                    foreach (var el in doc.RootElement.EnumerateArray())
-                    {
-                        if (!AuthorMatches(el, rec.AccountSubject)) continue;
-                        var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
-                        if (string.Equals(title?.Trim(), rec.TitleText?.Trim(), StringComparison.Ordinal))
-                            return (true, ReadOptionalString(el, "html_url"), ReadOptionalLong(el, "id"));
-                    }
-                    return (false, null, null);
-                }
-                case "setIssueState":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/issues/{rec.Number}", ct).ConfigureAwait(false);
-                    using var doc = JsonDocument.Parse(body);
-                    var st = ReadOptionalString(doc.RootElement, "state");
-                    if (string.Equals(st, rec.StateTarget, StringComparison.OrdinalIgnoreCase))
-                        return (true, ReadOptionalString(doc.RootElement, "html_url"), ReadOptionalLong(doc.RootElement, "id"));
-                    return (false, null, null);
-                }
-                case "addLabels":
-                case "removeLabel":
-                {
-                    var body = await SendGitHubHostReadAsync(provider, triple, $"/repos/{rec.Owner}/{rec.Repo}/issues/{rec.Number}/labels", ct).ConfigureAwait(false);
-                    using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.ValueKind != JsonValueKind.Array) return (false, null, null);
-                    var names = doc.RootElement.EnumerateArray()
-                        .Select(e => ReadOptionalString(e, "name"))
-                        .Where(s => !string.IsNullOrEmpty(s))
-                        .ToHashSet(StringComparer.Ordinal);
-                    var ok = rec.Action == "addLabels"
-                        ? (rec.Labels ?? []).All(l => names.Contains(l))
-                        : !string.IsNullOrEmpty(rec.Label) && !names.Contains(rec.Label);
-                    return (ok, null, null);
-                }
-                default:
-                    return (false, null, null);
+                var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.ValueKind == expected) return doc;
+                doc.Dispose();
             }
+            catch (JsonException) { }
+            throw new HostError("NETWORK_UNREACHABLE", 502);
         }
-        catch (HostError)
+
+        switch (rec.Action)
         {
-            throw;
-        }
-        catch
-        {
-            return (false, null, null);
+            case "comment":
+            {
+                using var doc = await Read($"{repo}/issues/{rec.Number}/comments?since={since}&per_page=100", JsonValueKind.Array).ConfigureAwait(false);
+                return MatchItemInArray(doc.RootElement, rec, notBefore);
+            }
+            case "reviewComment":
+            {
+                using var doc = await Read($"{repo}/pulls/{rec.Number}/comments?sort=created&direction=desc&since={since}&per_page=100", JsonValueKind.Array).ConfigureAwait(false);
+                return MatchItemInArray(doc.RootElement, rec, notBefore);
+            }
+            case "submitReview":
+            {
+                // Reviews only list oldest first and take no filter, so walk to the end, within reason.
+                for (var page = 1; page <= 10; page++)
+                {
+                    using var doc = await Read($"{repo}/pulls/{rec.Number}/reviews?per_page=100&page={page}", JsonValueKind.Array).ConfigureAwait(false);
+                    var hit = MatchItemInArray(doc.RootElement, rec, notBefore);
+                    if (hit.Matched || doc.RootElement.GetArrayLength() < 100) return hit;
+                }
+                throw new HostError("NETWORK_RESPONSE_TOO_LARGE", 502);
+            }
+            case "createIssue":
+            {
+                using var doc = await Read($"{repo}/issues?state=all&sort=created&direction=desc&since={since}&per_page=100", JsonValueKind.Array).ConfigureAwait(false);
+                return MatchItemInArray(doc.RootElement, rec, notBefore);
+            }
+            case "setIssueState":
+            {
+                using var doc = await Read($"{repo}/issues/{rec.Number}", JsonValueKind.Object).ConfigureAwait(false);
+                return string.Equals(ReadOptionalString(doc.RootElement, "state"), rec.StateTarget, StringComparison.OrdinalIgnoreCase)
+                    ? (true, ReadOptionalString(doc.RootElement, "html_url"), ReadOptionalLong(doc.RootElement, "id"))
+                    : (false, null, null);
+            }
+            case "addLabels":
+            case "removeLabel":
+            {
+                using var doc = await Read($"{repo}/issues/{rec.Number}/labels?per_page=100", JsonValueKind.Array).ConfigureAwait(false);
+                // GitHub matches label names without regard to case.
+                var names = doc.RootElement.EnumerateArray()
+                    .Select(e => ReadOptionalString(e, "name"))
+                    .Where(s => !string.IsNullOrEmpty(s))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var ok = rec.Action == "addLabels"
+                    ? (rec.Labels ?? []).All(l => names.Contains(l))
+                    : !string.IsNullOrEmpty(rec.Label) && !names.Contains(rec.Label);
+                return (ok, null, null);
+            }
+            default:
+                throw new HostError("GITHUB_ACTION_UNDECLARED", 400);
         }
     }
 
     private static (bool Matched, string? HtmlUrl, long? RemoteId) MatchItemInArray(
-        string json, string expectedAuthorId, string expectedBody, DateTimeOffset notBefore, string? expectedCommitId = null)
+        JsonElement items, PersistedGitHubActionRecord rec, DateTimeOffset notBefore)
     {
-        using var doc = JsonDocument.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return (false, null, null);
-        foreach (var el in doc.RootElement.EnumerateArray())
+        var expectedState = rec.ReviewEvent switch
         {
-            if (!AuthorMatches(el, expectedAuthorId)) continue;
+            "APPROVE" => "APPROVED",
+            "REQUEST_CHANGES" => "CHANGES_REQUESTED",
+            "COMMENT" => "COMMENTED",
+            _ => null
+        };
+        foreach (var el in items.EnumerateArray())
+        {
+            if (!AuthorMatches(el, rec.AccountSubject)) continue;
             var ts = ReadOptionalString(el, "submitted_at") ?? ReadOptionalString(el, "created_at");
-            if (DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var itemTime) &&
-                itemTime < notBefore)
-                continue;
-            if (!string.IsNullOrEmpty(expectedCommitId))
-            {
-                var cid = ReadOptionalString(el, "commit_id");
-                if (!string.Equals(cid, expectedCommitId, StringComparison.Ordinal)) continue;
-            }
-            var body = (ReadOptionalString(el, "body") ?? "").Trim();
-            if (string.Equals(body, expectedBody, StringComparison.Ordinal))
+            if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) || at < notBefore) continue;
+            if (rec.Action == "submitReview" &&
+                (!string.Equals(ReadOptionalString(el, "commit_id"), rec.HeadSha, StringComparison.Ordinal) ||
+                 !string.Equals(ReadOptionalString(el, "state"), expectedState, StringComparison.Ordinal))) continue;
+            if (rec.Action == "createIssue" && HashGitHubText(ReadOptionalString(el, "title")) != rec.TitleSha256) continue;
+            if (HashGitHubText(ReadOptionalString(el, "body")) == rec.BodySha256)
                 return (true, ReadOptionalString(el, "html_url"), ReadOptionalLong(el, "id"));
         }
         return (false, null, null);
@@ -742,28 +858,38 @@ public sealed partial class ApplicationCenter
         WellKnownAccountProvider provider, AccountTriple triple, string pathAndQuery, CancellationToken ct)
     {
         var exchange = TokenExchange();
-        var acquired = await exchange.AcquireAccessTokenAsync(
-            triple, WellKnownAccountProviders.OfficialGitHubPackageId, "github",
-            provider.ApiOrigin, [], forceRefresh: false, ct).ConfigureAwait(false);
-        if (acquired.AccessToken == null)
-        {
-            if (acquired.SignedOutTriple) HandleTripleSignedOutFromInvalidGrant(triple);
-            throw new HostError(acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED",
-                StatusForNetworkError(acquired.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED"));
-        }
         var qIdx = pathAndQuery.IndexOf('?');
         var path = qIdx >= 0 ? pathAndQuery[..qIdx] : pathAndQuery;
         var query = qIdx >= 0 ? pathAndQuery[(qIdx + 1)..] : "";
         var dest = new NetworkDestination("github-host-read", provider.ApiOrigin, [path], ["GET"]);
         var client = new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin);
-        var sent = await client.SendAsync(
-            dest, path, query, "GET", null, null, NetworkCaps, NetworkTimeout, ct,
-            authorizationBearer: acquired.AccessToken,
-            echoGuard: (b, h) => exchange.ContainsMasterOrAccessEcho(triple, acquired.AccessToken, b, h),
-            isGitHubApiDestination: true).ConfigureAwait(false);
-        if (sent.Response.Status < 200 || sent.Response.Status >= 300)
-            throw new HostError(sent.Response.Status == 401 ? "ACCOUNT_SIGNIN_REQUIRED" : "NETWORK_UNREACHABLE", sent.Response.Status);
-        return sent.Response.Body;
+        for (var refreshed = false; ; refreshed = true)
+        {
+            var bearer = await AcquireGitHubAccessTokenAsync(exchange, triple, provider, forceRefresh: refreshed, ct).ConfigureAwait(false);
+            AppNetworkSendResult sent;
+            try
+            {
+                sent = await client.SendAsync(
+                    dest, path, query, "GET", null, null, NetworkCaps, NetworkTimeout, ct,
+                    authorizationBearer: bearer,
+                    echoGuard: (b, h) => exchange.ContainsMasterOrAccessEcho(triple, bearer, b, h),
+                    isGitHubApiDestination: true).ConfigureAwait(false);
+            }
+            catch (AppNetworkTransportException err)
+            {
+                throw new HostError(err.Code, StatusForNetworkError(err.Code));
+            }
+            var status = sent.Response.Status;
+            if (status is >= 200 and < 300) return sent.Response.Body;
+            if (status == 401 && !refreshed) continue;
+            throw status switch
+            {
+                401 => new HostError("ACCOUNT_SIGNIN_REQUIRED", 401),
+                _ when NoteGitHubRateLimit(status, sent.Response.Headers) => new HostError("NETWORK_RATE_LIMITED", 429),
+                403 or 404 or 410 => new HostError("DENIED", 403),
+                _ => new HostError("NETWORK_UNREACHABLE", 502)
+            };
+        }
     }
 
     private (PersistedAccountMaster Master, AccountTriple Triple, WellKnownAccountProvider Provider)
@@ -823,6 +949,7 @@ public sealed partial class ApplicationCenter
         lock (githubActionGate)
         {
             githubTickets[ticketId] = ticket;
+            PruneGitHubTicketsLocked();
         }
         return ticket;
     }
@@ -832,6 +959,9 @@ public sealed partial class ApplicationCenter
         static bool ValidSeg(string? s) =>
             s is { Length: >= 1 and <= 128 } && s is not ("." or "..") &&
             s.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+        // "." and ".." would be folded out of the path, turning "remove one label" into "remove them all".
+        static bool ValidLabel(string? s) =>
+            !string.IsNullOrWhiteSpace(s) && s.Length <= 64 && s.Trim() is not ("." or "..") && !s.Any(char.IsControl);
         static bool ValidSha(string? s) =>
             s is { Length: >= 7 and <= 64 } && s.All(char.IsAsciiHexDigit);
 
@@ -859,11 +989,13 @@ public sealed partial class ApplicationCenter
             case GitHubActionKind.ReviewComment:
                 if (input.Number is not > 0 || string.IsNullOrWhiteSpace(input.Body) || input.Body.Length > 65536)
                     throw new HostError("BAD_INPUT", 400);
-                if (input.ReplyToCommentId is not > 0 && (string.IsNullOrWhiteSpace(input.Path) || !ValidSha(input.HeadSha) || input.Line is not > 0))
+                if (input.ReplyToCommentId is not > 0 && (string.IsNullOrWhiteSpace(input.Path) || !ValidSha(input.HeadSha) || input.Line is not > 0 ||
+                     input.Path.Length > 4096 || input.Side is not (null or "LEFT" or "RIGHT")))
                     throw new HostError("BAD_INPUT", 400);
                 break;
             case GitHubActionKind.CreateIssue:
-                if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 256 || (input.Body?.Length ?? 0) > 65536)
+                if (string.IsNullOrWhiteSpace(input.Title) || input.Title.Length > 256 || (input.Body?.Length ?? 0) > 65536 ||
+                    input.Labels is { } initial && (initial.Length > 20 || !initial.All(ValidLabel)))
                     throw new HostError("BAD_INPUT", 400);
                 break;
             case GitHubActionKind.SetIssueState:
@@ -872,22 +1004,40 @@ public sealed partial class ApplicationCenter
                 break;
             case GitHubActionKind.AddLabels:
                 if (input.Number is not > 0 || input.Labels is not { Length: >= 1 and <= 20 } ||
-                    input.Labels.Any(l => string.IsNullOrWhiteSpace(l) || l.Length > 64))
+                    !input.Labels.All(ValidLabel))
                     throw new HostError("BAD_INPUT", 400);
                 break;
             case GitHubActionKind.RemoveLabel:
-                if (input.Number is not > 0 || string.IsNullOrWhiteSpace(input.Label) || input.Label.Length > 64 ||
-                    input.Label.Contains('/') || input.Label.Contains(".."))
+                if (input.Number is not > 0 || !ValidLabel(input.Label))
                     throw new HostError("BAD_INPUT", 400);
                 break;
             case GitHubActionKind.SubmitReview:
                 if (input.Number is not > 0 || !ValidSha(input.HeadSha) ||
-                    input.ReviewEvent is not ("COMMENT" or "APPROVE" or "REQUEST_CHANGES"))
+                    input.ReviewEvent is not ("COMMENT" or "APPROVE" or "REQUEST_CHANGES") || (input.Body?.Length ?? 0) > 65536)
                     throw new HostError("BAD_INPUT", 400);
                 if (input.ReviewEvent is "COMMENT" or "REQUEST_CHANGES" && string.IsNullOrWhiteSpace(input.Body))
                     throw new HostError("BAD_INPUT", 400);
                 break;
         }
+        // Every field the action does not use is refused, so nothing typed elsewhere rides along unseen (R-115).
+        var allowed = kind switch
+        {
+            GitHubActionKind.Comment => "number body",
+            GitHubActionKind.ReviewComment => input.ReplyToCommentId is > 0 ? "number body reply" : "number body sha path line side",
+            GitHubActionKind.CreateIssue => "title body labels",
+            GitHubActionKind.SetIssueState => "number state",
+            GitHubActionKind.AddLabels => "number labels",
+            GitHubActionKind.RemoveLabel => "number label",
+            _ => "number body review sha"
+        };
+        foreach (var (name, present) in new[]
+                 {
+                     ("number", input.Number != null), ("body", input.Body != null), ("title", input.Title != null),
+                     ("state", input.State != null), ("labels", input.Labels != null), ("label", input.Label != null),
+                     ("review", input.ReviewEvent != null), ("sha", input.HeadSha != null), ("path", input.Path != null),
+                     ("line", input.Line != null), ("side", input.Side != null), ("reply", input.ReplyToCommentId != null)
+                 })
+            if (present && !allowed.Split(' ').Contains(name)) throw new HostError("BAD_INPUT", 400);
         return kind;
     }
 
@@ -985,23 +1135,26 @@ public sealed partial class ApplicationCenter
 
     public static string ComputeGitHubActionDigest(string action, GitHubActionInput input)
     {
-        var canonical = string.Join('\0',
-            action, input.Owner, input.Repo, input.Number?.ToString(CultureInfo.InvariantCulture) ?? "",
-            input.Body ?? "", input.Title ?? "", input.State ?? "",
-            string.Join(',', input.Labels ?? []), input.Label ?? "",
-            input.ReviewEvent ?? "", input.HeadSha ?? "", input.Path ?? "",
-            input.Line?.ToString(CultureInfo.InvariantCulture) ?? "", input.Side ?? "",
-            input.ReplyToCommentId?.ToString(CultureInfo.InvariantCulture) ?? "");
+        // Every field is length-prefixed, so no two different inputs can share one text.
+        var fields = new List<string?>
+        {
+            action, input.Owner, input.Repo, input.Number?.ToString(CultureInfo.InvariantCulture),
+            input.Body, input.Title, input.State, input.Label, input.ReviewEvent, input.HeadSha, input.Path,
+            input.Line?.ToString(CultureInfo.InvariantCulture), input.Side,
+            input.ReplyToCommentId?.ToString(CultureInfo.InvariantCulture)
+        };
+        fields.AddRange(input.Labels ?? []);
+        var canonical = string.Concat(fields.Select(f => f == null ? "-;" : $"{f.Length}:{f};"));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
-    private static string DescribeGitHubAction(string action, GitHubActionInput input, bool isPullRequest, bool isSelfAuthoredIssue, string displayName)
+    private static string DescribeGitHubAction(string action, GitHubActionInput input, bool isPullRequest, bool? isSelfAuthoredIssue, string displayName)
     {
         var target = input.Number is { } n ? $"{input.Owner}/{input.Repo}#{n}" : $"{input.Owner}/{input.Repo}";
         return action switch
         {
             "submitReview" => $"以 {displayName} 身份在 {target} 提交审查（{input.ReviewEvent}，提交 {TruncateText(input.HeadSha, 7)}）",
-            "setIssueState" => $"以 {displayName} 身份将{(isPullRequest ? " PR " : isSelfAuthoredIssue ? "本人 Issue " : "他人 Issue ")}{target} 设为 {input.State}",
+            "setIssueState" => $"以 {displayName} 身份将{(isPullRequest ? " PR " : isSelfAuthoredIssue switch { true => "本人 Issue ", false => "他人 Issue ", _ => " Issue 或 PR " })}{target} 设为 {input.State}",
             "comment" => $"以 {displayName} 身份在 {target} 发表评论",
             "reviewComment" => $"以 {displayName} 身份在 {target} 发表行内审阅评论",
             "createIssue" => $"以 {displayName} 身份在 {target} 新建 Issue「{TruncateText(input.Title, 60)}」",
