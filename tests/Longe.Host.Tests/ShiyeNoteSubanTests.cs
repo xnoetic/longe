@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-/// <summary>D-143, Shiye S-33 / S-34 / R-25 / R-26 / A-78 / A-79 / A-80.
+/// <summary>D-145, Shiye S-33 / S-34 / R-25 / R-26 / A-78 / A-79 / A-80.
 /// Pure LRU global Agent cache unit tests, profile persistence across restarts,
 /// STORAGE_PAUSED refusal, and end-to-end one-click Agent Suban typesetting against
 /// the real bundled <c>Longe.Shiye.Worker</c> and <c>Suban.Core</c>.</summary>

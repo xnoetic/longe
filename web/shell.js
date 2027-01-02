@@ -109,7 +109,7 @@ async function api(path, body, raw = false, started = null) {
       ['usage','actions','worker/retry'].includes(path) ? 50000 :
       // M18. The other owner may take 10 minutes to confirm a pairing; stopping a listener waits for its connections.
       path === 'remote-bridge/pair' ? 660000 : path.startsWith('daemon/') ? 60000 :
-      // Calendar R-8 & Shiye D-143. One busy query or Agent Suban typeset takes longer than 15 seconds.
+      // Calendar R-8 & Shiye D-145. One busy query or Agent Suban typeset takes longer than 15 seconds.
       path === 'shiye/suban/typeset' ? 240000 : path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -2655,7 +2655,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         typesetManuscript:manuscriptId=>call('typesetManuscript',{manuscriptId}),
         revokeTypesetConsent:manuscriptId=>call('revokeTypesetConsent',{manuscriptId}),
         openTypesetSetup:(manuscriptId,mode='all')=>call('typesetSetup',{manuscriptId,mode}),
-        // D-143, Shiye S-33 / S-34 / R-25 / R-26. One-click Agent Suban typesetting & global Agent cache.
+        // D-145, Shiye S-33 / S-34 / R-25 / R-26. One-click Agent Suban typesetting & global Agent cache.
         noteSubanAgents:()=>call('noteSubanAgents',{}),
         saveNoteSubanAgent:patch=>call('saveNoteSubanAgent',patch),
         typesetNoteSuban:payload=>call('typesetNoteSuban',payload),

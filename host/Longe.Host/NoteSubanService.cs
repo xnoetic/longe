@@ -7,7 +7,7 @@ using Suban;
 
 namespace Longe.Host;
 
-// D-143, Shiye S-33 / S-34 / R-25 / R-26.
+// D-145, Shiye S-33 / S-34 / R-25 / R-26.
 // Global cache of the last-used and recently-used Agents for Shiye Notes one-click Suban typesetting,
 // plus trusted Host orchestration calling the selected Agent and rendering canonical HTML via Suban.Core.
 
@@ -66,7 +66,7 @@ public sealed record NoteSubanTypesetResponse(
     PersistedNoteSubanPayload Result,
     SubanAgentsStateResponse AgentsState);
 
-/// <summary>D-143, Shiye R-26. Pure deterministic LRU global cache operations for Shiye Suban Agents.</summary>
+/// <summary>D-145, Shiye R-26. Pure deterministic LRU global cache operations for Shiye Suban Agents.</summary>
 public static class NoteSubanAgentCache
 {
     public const int MaxRecent = 4;
@@ -184,7 +184,7 @@ public static class NoteSubanAgentCache
     }
 }
 
-/// <summary>D-143, Shiye R-26. Additive profile-scoped global storage for Shiye Suban Agent cache
+/// <summary>D-145, Shiye R-26. Additive profile-scoped global storage for Shiye Suban Agent cache
 /// (<c>shiye-suban-agents-v1.json</c>), kept independent of <c>shell-preferences-v1.json</c> for rollback safety.</summary>
 internal sealed class NoteSubanAgentSettings(string home)
 {

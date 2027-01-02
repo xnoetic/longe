@@ -10,7 +10,7 @@ Longe 是从统一签名包分发应用的桌面产品。M1 提供独立的应�
 
 本项目基于 xp（XNoetic Platform，`xnoetic/xnoetic-platform`）开发，立项时对应 xp 提交 `ffe1fca4172f0940d347b7b47f0cb6856b7ffd04`。XP 提供源代码和方法，复制进来的资源由本仓库独立维护。
 
-拾页笔记的素版排版引擎通过公开仓库 `git submodule` 挂载在 `vendor/suban`（`xnoetic/suban`，[D-143](semantics/decisions.md)）。克隆或新建 worktree 后若 `vendor/suban` 为空，执行 `git submodule update --init --recursive`；上游 `xnoetic/suban` 更新后须同步推进 `vendor/suban` 指针，如涉及素版样式变动并按 [随附应用说明](apps/README.md) 重新签名拾页包后跑完本机验证。
+拾页笔记的素版排版引擎通过公开仓库 `git submodule` 挂载在 `vendor/suban`（`xnoetic/suban`，[D-145](semantics/decisions.md)）。克隆或新建 worktree 后若 `vendor/suban` 为空，执行 `git submodule update --init --recursive`；上游 `xnoetic/suban` 更新后须同步推进 `vendor/suban` 指针，如涉及素版样式变动并按 [随附应用说明](apps/README.md) 重新签名拾页包后跑完本机验证。
 
 ## 2. 人和 agent 的分工
 

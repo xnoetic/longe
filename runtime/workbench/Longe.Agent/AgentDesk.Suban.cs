@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Longe.Agent;
 
-/// <summary>D-143, Shiye R-25 / R-26. Single selectable Agent entry for Shiye Notes one-click Suban typesetting.</summary>
+/// <summary>D-145, Shiye R-25 / R-26. Single selectable Agent entry for Shiye Notes one-click Suban typesetting.</summary>
 public sealed record SubanAgentDescriptor(
     string Id,
     string Label,
@@ -15,7 +15,7 @@ public sealed record SubanAgentDescriptor(
     bool Ready,
     string? UnavailableReason = null);
 
-/// <summary>D-143, Shiye R-25. Raw text output produced by a selected Agent before local Suban rendering.</summary>
+/// <summary>D-145, Shiye R-25. Raw text output produced by a selected Agent before local Suban rendering.</summary>
 public sealed record SubanAgentExecutionResult(
     string AgentId,
     string AgentLabel,
@@ -42,7 +42,7 @@ public sealed partial class AgentDesk
     private const string SubanLiupeiPrompt =
         SubanSystemPrompt + "\n额外要求（六辔 Agent）：严格逐句核对用户原文与输出正文，绝不遗漏任何一句、绝不增写多余评语。";
 
-    /// <summary>D-143, Shiye R-26. Enumerates live available Agents (workbench built-ins, local CLI agents, and configured model routes)
+    /// <summary>D-145, Shiye R-26. Enumerates live available Agents (workbench built-ins, local CLI agents, and configured model routes)
     /// without starting any session or outbound network call.</summary>
     public SubanAgentDescriptor[] DescribeSubanAgents(Func<string, string?>? findLocal = null)
     {
@@ -149,7 +149,7 @@ public sealed partial class AgentDesk
         return [.. list];
     }
 
-    /// <summary>D-143, Shiye R-25. Executes a single text-in, text-out Suban typesetting request against the chosen Agent.
+    /// <summary>D-145, Shiye R-25. Executes a single text-in, text-out Suban typesetting request against the chosen Agent.
     /// Creates no workbench session. Model routes get no tools; installed Agents start with their tools turned off.</summary>
     public async Task<SubanAgentExecutionResult> RunSubanTypesetAsync(
         string agentId,

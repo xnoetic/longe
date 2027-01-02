@@ -35,7 +35,7 @@ test('R-88 / T-97: fragment whitelist strictly excludes active, media, form, sty
   assert.ok(ALLOWED_CLASSES.has('note'))
   assert.ok(ALLOWED_CLASSES.has('inote'))
   assert.ok(ALLOWED_CLASSES.has('cited'))
-  // D-143: Suban note typography semantic tags & classes are whitelisted without relaxing active/URL blocks.
+  // D-145: Suban note typography semantic tags & classes are whitelisted without relaxing active/URL blocks.
   for (const tag of ['h4', 'section', 'strong', 'ruby', 'rt', 'rp', 'details', 'summary']) {
     assert.ok(ALLOWED_TAGS.has(tag), `allowedTags should include Suban tag <${tag}>`)
   }

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Longe.Core;
 
-// D-143, Shiye R-25. Host-trusted worker helpers for reading one saved Shiye note and
+// D-145, Shiye R-25. Host-trusted worker helpers for reading one saved Shiye note and
 // persisting its locally rendered Suban typography snapshot (chunked <= 64 KiB, zero network in worker).
 
 public sealed record BundledShiyeNoteSnapshot(

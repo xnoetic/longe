@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Longe.Shiye.Worker;
 
-// D-143, Shiye S-33 / S-34 / R-25. Per-note cached Suban typography output stored strictly
+// D-145, Shiye S-33 / S-34 / R-25. Per-note cached Suban typography output stored strictly
 // inside the notebook JSON under private/. Worker performs ZERO network or model calls.
 
 internal sealed partial class ShiyeStore
@@ -35,7 +35,7 @@ internal sealed partial class ShiyeStore
             : "stale";
     }
 
-    /// <summary>D-143, Shiye R-25. Persists a Host-rendered Suban snapshot on one note without altering
+    /// <summary>D-145, Shiye R-25. Persists a Host-rendered Suban snapshot on one note without altering
     /// <c>note.UpdatedAt</c> or <c>book.UpdatedAt</c>, so the note digest remains invariant.</summary>
     private async Task<JsonElement> SaveNoteSubanAsync(JsonElement input, CancellationToken stop)
     {
@@ -104,7 +104,7 @@ internal sealed partial class ShiyeStore
         finally { gate.Release(); }
     }
 
-    /// <summary>D-143, Shiye R-25. Reads the stored Suban HTML (Hans or Hant) or Suban Markdown for one note,
+    /// <summary>D-145, Shiye R-25. Reads the stored Suban HTML (Hans or Hant) or Suban Markdown for one note,
     /// chunked strictly within the 64 KiB worker message limit, with live stale comparison.</summary>
     private async Task<JsonElement> NoteSubanAsync(string bookId, string noteId, string? script, int from, CancellationToken stop)
     {

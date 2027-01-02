@@ -155,7 +155,7 @@ internal sealed partial class ShiyeStore
         /// this was recorded.</summary>
         public string? Provenance { get; set; }
 
-        /// <summary>D-143, Shiye R-25: cached local Suban typography result for this note (null until typeset).</summary>
+        /// <summary>D-145, Shiye R-25: cached local Suban typography result for this note (null until typeset).</summary>
         public NoteSubanDoc? Suban { get; set; }
     }
 

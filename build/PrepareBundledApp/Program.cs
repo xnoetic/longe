@@ -69,7 +69,7 @@ async Task SkillLibraryAsync()
         file,archive,"apps/retired-skills-identities.json",project,wanted);
 }
 
-// M15-5 (#332), D-116, R-37, R-44, R-45, M15-11 (#339 Part 2), D-143. Shiye Notes with its background worker,
+// M15-5 (#332), D-116, R-37, R-44, R-45, M15-11 (#339 Part 2), D-145. Shiye Notes with its background worker,
 // private directory, single-source fragment sanitizer (`web/fragment-sanitizer.js`), and scoped Suban typography
 // stylesheets directly from `vendor/suban/src/Suban/wwwroot/`.
 async Task ShiyeAsync()
@@ -117,7 +117,7 @@ static string WrapFragmentSanitizer(string esmSource)
         "\nreturn { ALLOWED_TAGS, DROP_SUBTREE_TAGS, ALLOWED_CLASSES, ALLOWED_ATTRS_BY_TAG, FRAGMENT_WHITELIST, sanitizeFragment, sanitizeFragmentHtml };\n})();";
 }
 
-// D-143. Bundles real Suban stylesheets from vendor/suban/src/Suban/wwwroot/ scoped strictly inside .suban-reader,
+// D-145. Bundles real Suban stylesheets from vendor/suban/src/Suban/wwwroot/ scoped strictly inside .suban-reader,
 // keeping vendor/suban as the single typography source of truth while leaving apps/shiye/shiye.css 100% DESIGN.md-clean.
 static string BuildShiyeSubanCss(string tokensCss)
 {

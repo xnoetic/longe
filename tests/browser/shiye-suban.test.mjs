@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
-// D-143, Shiye S-33 / S-34 / R-25 / R-26 / A-78 / A-79 / A-80.
+// D-145, Shiye S-33 / S-34 / R-25 / R-26 / A-78 / A-79 / A-80.
 // Real Chromium E2E over the real Host, shell bridge, bundled worker-backed Shiye,
 // global Agent cache persistence across reload, scoped Suban CSS, live fragment sanitization,
 // Hans/Hant local switch, inline-note popup, split view, stale detection, and light/dark themes.
@@ -45,7 +45,7 @@ async function press(page, target) {
   assert.fail('The application frame never received the pointer')
 }
 
-test('D-143 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Hant, popup, stale & light/dark' + variant, { timeout: 180000 }, async t => {
+test('D-145 / Shiye Suban one-click UI, global Agent cache persistence, Hans/Hant, popup, stale & light/dark' + variant, { timeout: 180000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report, { recursive: true })
   const dir = mkdtempSync(join(tmpdir(), 'longe-shiye-suban-e2e-'))

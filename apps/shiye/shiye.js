@@ -210,7 +210,7 @@ let migrationDismissed = false
 let legacyAvailable = false
 let loadSeq = 0
 
-// D-143, Shiye S-33 / S-34 / R-25 / R-26: per-note Suban reading view & global Agent cache state.
+// D-145, Shiye S-33 / S-34 / R-25 / R-26: per-note Suban reading view & global Agent cache state.
 let noteView = 'raw' // 'raw' | 'suban' | 'split'
 let subanAgentsState = null
 let activeNoteSuban = null
@@ -2743,7 +2743,7 @@ document.addEventListener('keydown', e => {
   }
 })
 
-// ---- D-143, Shiye S-33 / S-34 / R-25 / R-26: Suban one-click typesetting & global Agent cache ----
+// ---- D-145, Shiye S-33 / S-34 / R-25 / R-26: Suban one-click typesetting & global Agent cache ----
 
 function subanCatalog() {
   return Array.isArray(subanAgentsState?.agents) ? subanAgentsState.agents : []
