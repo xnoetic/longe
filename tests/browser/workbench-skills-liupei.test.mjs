@@ -16,6 +16,7 @@ import {
   openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
   management, checkGeometry, select, propose, entry, addFolder
 } from './workbench-harness.mjs'
+import { until } from './apps-harness.mjs'
 import { weekly } from '../../tools/lg/skills.mjs'
 
 // M3 S-20/S-21, D-40. New-session skills recommendations + / grouped palette + one-shot chip.
@@ -173,6 +174,72 @@ test('S-21 / an offline skill stays read-only even with an authorized document t
   assert.deepEqual([...errors,...outside],[])
 })
 
+// D-40, R-16. The choice of an executor is written in several steps. What is typed on the way must neither undo it nor
+// stay behind unsaved, also when it is typed into another conversation.
+test('S-33 / typing while the executor is being saved keeps both the choice and every draft',
+  {timeout:120000},async t=>{
+  const {launch,errors,outside}=await entry(t)
+  const page=await launch(),desk=await openApp(page)
+  const model=await loopbackModel(t)
+  await model.connect(page)
+  const input=desk.locator('#input'),rail=page.locator('#projects')
+  const drafts=[]
+  page.on('response',async r=>{
+    if(new URL(r.url()).pathname!=='/api/service'||!r.ok())return
+    const {operation,input:sent}=r.request().postDataJSON()
+    if(operation==='draft')drafts.push(sent)
+  })
+  const pickAgent=async()=>{
+    await desk.locator('#agent').click()
+    await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  }
+  await say(page,'甲的交接安排')
+  await page.locator('#newSession').click()
+  await rail.locator('.blankSession').waitFor()
+  await say(page,'乙的核对清单')
+  const first=rail.locator('.sessionRow').filter({hasText:'甲的交接安排'}).locator('.session')
+  const second=rail.locator('.sessionRow').filter({hasText:'乙的核对清单'}).locator('.session')
+  const [a,b]=[await first.getAttribute('data-session'),await second.getAttribute('data-session')]
+  const agentOf=id=>desk.locator('body').evaluate(async(_,id)=>{
+    const s=await window.Longe.service('snapshot',{session:id,after:0})
+    return s.executor||s.agent
+  },id)
+
+  // The choice saves the draft first. Words typed during that very save leave it unsaved again, twice over.
+  const words=['先写半句','先写半句，再补半句','先写半句，再补半句，最后写完']
+  const saves=[]
+  for(const text of words.slice(0,2))saves.push(await hold(page,'service',r=>r.operation==='draft'&&r.input.text===text))
+  await input.fill(words[0])
+  await pickAgent()
+  for(const [i,save] of saves.entries()){
+    await save.held
+    await input.fill(words[i+1])
+    save.release()
+  }
+  await until(async()=>await agentOf(b)==='liupei','the executor on record')
+  await until(()=>drafts.some(d=>d.session===b&&d.text===words[2]),'the rest of the draft')
+  await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
+  assert.equal(await input.inputValue(),words[2])
+
+  // The owner moves on while the choice for the first conversation is still being written.
+  await first.click()
+  await desk.locator('#title').filter({hasText:'甲的交接安排'}).waitFor({state:'attached'})
+  await desk.locator('#agent:enabled').waitFor()
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
+  await pickAgent()
+  await switching.held
+  await second.click()
+  await desk.locator('#title').filter({hasText:'乙的核对清单'}).waitFor({state:'attached'})
+  await desk.locator('#input:not([readonly])').waitFor()
+  await input.fill('在另一段会话里接着写')
+  await page.waitForTimeout(450)
+  switching.release()
+  await until(()=>drafts.some(d=>d.session===b&&d.text==='在另一段会话里接着写'),'the draft of the other conversation')
+  assert.equal(await agentOf(a),'liupei')
+  assert.equal(await input.inputValue(),'在另一段会话里接着写')
+  assert.deepEqual([errors,outside],[[],[]])
+})
+
 // F-9, R-18 to R-20, D-38, D-40. Agent selector switches to 六辔 Agent (LiuPei Agent): free dialogue
 // without a table, deterministic kernel on an attached dependency table, and backdrop-closing termCard.
 test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only where a rule acted',
@@ -182,11 +249,25 @@ test('S-33 S-34 / 六辔 keeps the useful path offline and lights terms only whe
   t.after(()=>rmSync(seed.folder,{recursive:true,force:true}))
   const page=await launch(),desk=await openApp(page)
   await practice(desk)
+  // D-40. A new label can be painted before the choice is saved. Typing must be safe during that gap.
+  const switching=await hold(page,'service',r=>r.operation==='organize'&&r.input.action==='agent')
   await desk.locator('#agent').click()
   await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
+  const message='先聊聊怎么把关系整理成依赖表'
+  const input=desk.locator('#input')
+  try{
+    await switching.held
+    await input.fill(message)
+    assert.equal(await desk.locator('#send').isDisabled(),true)
+    await input.press('Enter')
+    // Let the normal draft debounce elapse while the executor change is still in flight.
+    await page.waitForTimeout(450)
+    assert.equal(await input.inputValue(),message)
+  }finally{switching.release()}
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
   // D-40. Without a dependency table, 六辔 Agent still converses and guides table preparation.
-  await desk.locator('#input').fill('先聊聊怎么把关系整理成依赖表')
+  await desk.locator('#send:enabled').waitFor()
+  assert.equal(await input.inputValue(),message)
   assert.equal(await desk.locator('#send').isDisabled(),false)
   await desk.locator('#send').click()
   await desk.locator('#record [data-kind=answer]').first().filter({hasText:/liupei-graph/}).waitFor()

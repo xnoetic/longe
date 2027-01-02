@@ -10,12 +10,43 @@ import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { standIns } from '../../tools/lg/desk.mjs'
+import { press } from './apps-harness.mjs'
 
 const report = join(root,'artifacts/verification')
 const chrome = [process.env.CHROME_BIN,process.env.CHROME_PATH,process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p => p && existsSync(p))
 const bench = 'Agent 工作台', NOTES = 'dev.longe.notes', TASKS = 'dev.longe.tasks'
+// A-97. A click on the outer document can be retried. A slow reply from an app that already acted cannot.
+test('A-97 / retry a missed frame press exactly once, never a delayed acknowledgement',{timeout:60000},async t=>{
+  const browser = await chromium.launch({executablePath:chrome,headless:true})
+  t.after(()=>browser.close())
+  const page = await browser.newPage()
+  const origin = 'http://127.0.0.1:43217/'
+  await page.route(origin,r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<iframe sandbox="allow-scripts" srcdoc="<button>0</button>"></iframe>'}))
+  await page.goto(origin)
+  const add = page.frameLocator('iframe').getByRole('button')
+  await add.evaluate(el=>{ el.onclick=()=>{ el.textContent=String(Number(el.textContent)+1) } })
+  let attempts=0
+  const target={
+    hover:opts=>add.hover(opts), evaluate:fn=>add.evaluate(fn),
+    click:()=>++attempts===1 ? page.mouse.click(460,240) : add.click(),
+    async evaluateHandle(fn){
+      const handle=await add.evaluateHandle(fn)
+      const read=handle.evaluate.bind(handle)
+      handle.evaluate=async(...args)=>{
+        const result=await read(...args)
+        if(attempts===2)await page.waitForTimeout(950)
+        return result
+      }
+      return handle
+    }
+  }
+  await press(page,target)
+  assert.equal(await add.innerText(),'1')
+  assert.equal(attempts,2)
+})
+
 const button = (scope,name) => scope.getByRole('button',{ name,exact:true })
 const modal = page => page.locator('#modal')
 const band = page => page.locator('#deskband')
@@ -208,7 +239,7 @@ test('S-49 S-50 S-52 / A-95..A-98 the desk opens things, folds to one line and c
   await settled(page)
   await app(page).getByText('已打开',{ exact:true }).waitFor()
   await app(page).getByLabel('正文').fill('周五之前交稿')
-  await app(page).locator('#save').click()
+  await press(page,app(page).locator('#save'))
   await app(page).getByText('已保存',{ exact:true }).waitFor()
   await tile(page,'随记').getByText('周五之前交稿',{ exact:true }).waitFor()
   await shot(page,'open-1440')
@@ -516,17 +547,11 @@ test('S-52 / A-97 both desk styles stay readable by day and night at every width
   await body.fill('13800138000')
   await status.filter({ hasText:'有修改未保存' }).waitFor()
   const save = button(notes,'保存')
-  // Chrome can render a newly mounted frame before the compositor routes pointer input to it.
-  // Check real hit testing, then click once. A missing write and a lost receipt are separate failures.
-  for (let attempt=0;;attempt++) {
-    await save.hover({ position:{ x:10+attempt%2, y:10 } })
-    if (await save.evaluate(el=>el.matches(':hover'))) break
-    assert.ok(attempt<20,'Save never received the pointer in the mounted frame')
-  }
+  // A press the frame never got, a missing write and a lost receipt are separate failures.
   const [receipt]=await Promise.all([
     page.waitForResponse(r=>new URL(r.url()).pathname==='/api/call' &&
       r.request().postDataJSON()?.operation==='data.write'),
-    save.click()
+    press(page,save)
   ])
   assert.equal(receipt.status(),200,'Host declined the note save')
   await status.filter({ hasText:/^已保存$/ }).waitFor()
@@ -602,6 +627,9 @@ test('S-50 S-51 / A-98 A-99 taking an application apart, changing it and putting
   await button(modal(page),'确认安装').click()
   await closed(page)
   if (await page.locator('#library').isVisible()) await home(page)
+  // The bundled applications are still arriving, and each has the list read again. One read half way says 已停用, and the
+  // tile then opens the details. Inside, Enter does nothing until the application has read its own list.
+  await tile(page,'待办').getByText('还是空的',{ exact:true }).waitFor()
   await tile(page,'待办').locator('.deskOpen').click()
   await settled(page)
   await app(page).getByText('已打开',{ exact:true }).waitFor()
@@ -712,7 +740,8 @@ async function say(page,text) {
 }
 async function newWith(page,name) {
   await unfold(page,true)
-  await crew(page,name).locator('.crewOpen').click()
+  // Just installed it can still say 已停用, and would only open its details.
+  await button(band(page),'和 '+name+' 开一段新会话').click()
   await opened(page,name)
 }
 // The new conversation is the empty one. Words typed before it opens stay with the one that was open.

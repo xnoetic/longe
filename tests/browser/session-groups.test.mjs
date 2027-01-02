@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { until } from './apps-harness.mjs'
 
 const report = join(root, 'artifacts/verification')
 const chrome = [process.env.CHROME_BIN, process.env.CHROME_PATH, process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -556,7 +557,14 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   // 4. Busy member blocks archiveGroup; once idle, archiveGroup succeeds and Undo restores exact members
   await sendAndFinish(page, '慢一点回答，用来测忙拦截', { waitDone: false })
   await desk.locator('#stop').waitFor({ state: 'visible' })
-  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await until(() => model.waiting(), 'the held answer')
+  // The page reads its progress several times a second. The bar stays as it is meanwhile, or a press on it is lost.
+  await desk.locator('#groupBar .gbDot.active').waitFor()
+  const more = await desk.locator('#groupBar button[aria-label="会话组操作"]').elementHandle()
+  for (let i = 0; i < 4; i++) await page.waitForResponse(r => new URL(r.url()).pathname === '/api/service' &&
+    r.request().postDataJSON().operation === 'snapshot')
+  assert.equal(await more.evaluate(el => el.isConnected), true)
+  await more.click()
   await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
   await desk.locator('#banner').filter({ hasText: '正在执行' }).waitFor()
   model.release()
@@ -569,6 +577,37 @@ test('S-93 S-94 / D-106 disband+undo, archiveGroup busy/undo, tag filter, search
   await button(orgDlg, '归档整组').click()
   await orgDlg.waitFor({ state: 'hidden' })
   await desk.locator('#toast').filter({ hasText: '已归档整组' }).waitFor()
+  await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
+  await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
+
+  // D-27. Once the rail has dropped the group, 新会话 counts. Choosing where to go next must not overrule it.
+  await sgHead.locator('.sgToggle[aria-expanded=false]').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).click()
+  await desk.locator('#groupBar').waitFor()
+  await desk.locator('#input:not([readonly])').waitFor()
+  await desk.locator('#groupBar button[aria-label="会话组操作"]').click()
+  await desk.locator('#menu:popover-open').getByRole('menuitem', { name: '归档整组' }).click()
+  await orgDlg.waitFor()
+  // The list read after the one that drops the group answers late, with what it read before the click.
+  let lists = -1
+  const slowly = async route => {
+    const { operation, input } = route.request().postDataJSON()
+    if (operation === 'organization' && input.action === 'archiveGroup') lists = 0
+    if (lists < 0 || operation !== 'list' || ++lists !== 2) return route.fallback()
+    const response = await route.fetch()
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    await route.fulfill({ response })
+  }
+  await page.route(url => url.pathname === '/api/service', slowly)
+  await button(orgDlg, '归档整组').click()
+  await page.locator(`#projects .session[data-session="${sidA}"]`).waitFor({ state: 'hidden' })
+  await page.locator('#newSession').click()
+  await page.locator('#projects .blankSession[aria-current=page]').waitFor()
+  await desk.locator('#toast').filter({ hasText: '已归档整组' }).waitFor()
+  await page.waitForTimeout(3000)
+  assert.equal(await page.locator('#projects .blankSession[aria-current=page]').count(), 1)
+  assert.equal(await desk.locator('#input').inputValue(), '')
+  await page.unrouteAll({ behavior: 'wait' })
   await desk.locator('#toast button').filter({ hasText: '撤销' }).click()
   await page.locator('#projects .sessionGroupHead').filter({ hasText: '协作组' }).waitFor()
 
@@ -619,6 +658,9 @@ test('S-93 / D-106 a half-typed tag name outlives what another window changes', 
     await other.locator('#newSessionTagInput').fill(name)
     await other.locator('#addSessionTagBtn').click()
     await listed(name).waitFor()
+    // The other window adds the next one from its own list, which catches up separately.
+    await other.locator('#settingsPage .spTagRow').filter({ hasText: name }).waitFor()
+    await other.locator('#addSessionTagBtn:enabled').waitFor()
   }
 
   // The text, the caret in the middle of it and the focus: typing simply goes on.
