@@ -101,7 +101,7 @@ export function inspectorReader(snapshot) {
 }
 
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, drafts, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
@@ -122,6 +122,13 @@ export async function startDetachedWindow({
   let pollTimer = null
   let autoReviewOpened = false
   let returning = false
+  // R-103. Share the tab's revision guard, dirty tracking and close decision.
+  const draftPage = { get port() { return port } }
+  let flushing = false
+  window.__longeFlushDrafts = async () => {
+    const result = await drafts.askPageFlush(draftPage)
+    return result.saved || !result.hasUnsaved
+  }
   let verifying = null
   let verifyAgain = false
   let inspectorEpoch = 0
@@ -182,7 +189,7 @@ export async function startDetachedWindow({
     document.title = parts.join(' · ') + ' · Longe Host'
   }
 
-  function cleanup() {
+  function cleanup(keepDraftStatus = false) {
     networkAbort.abort()
     clearInterval(pollTimer)
     pollTimer = null
@@ -195,7 +202,7 @@ export async function startDetachedWindow({
     }
     wired?.leave()
     wired = null
-    if (port) {
+    if (port && !keepDraftStatus) {
       try { port.close() } catch { /* already closed */ }
       port = null
     }
@@ -206,16 +213,20 @@ export async function startDetachedWindow({
     storage.dispose?.()
     window.removeEventListener('focus', onFocus)
     changes.onmessage = null
+    draftPage.draftPresence?.release()
   }
 
   function revoke(reasonText) {
     if (isTerminal()) return
     phase = 'revoked'
+    draftPage.expired = true
     if (port) {
       try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
     }
     if (leaveDialog?.open) { leaveDialog.close(); leaveDialog.remove(); leaveDialog = null }
-    cleanup()
+    // R-3 revokes every application operation immediately. Keep only the
+    // draft status channel so a last edit in the stopped page can be copied.
+    cleanup(true)
     el('reattachView').disabled = true
     showBanner(reasonText)
     for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
@@ -291,6 +302,19 @@ export async function startDetachedWindow({
   }
 
   async function closeAndExit(reason, reattach) {
+    if (phase === 'closing' || phase === 'closed') return
+    if (flushing) return
+    flushing = true
+    const result = await drafts.askPageFlush(draftPage, { closing:true })
+    flushing = false
+    if (!result.saved && result.hasUnsaved) {
+      drafts.confirmDraftLoss(draftPage, result, () => finishClose(reason, reattach))
+      return
+    }
+    await finishClose(reason, reattach)
+  }
+
+  async function finishClose(reason, reattach) {
     if (phase === 'closing' || phase === 'closed') return
     if (reattach && view && isLive()) {
       const target = {
@@ -379,6 +403,9 @@ export async function startDetachedWindow({
   el('closeView').onclick = () => { requestCloseView() }
   window.addEventListener('pagehide', () => {
     const shouldClose = isLive()
+    if (shouldClose && port) {
+      try { port.postMessage({ flushDraft: 0 }) } catch { /* best effort during unload */ }
+    }
     if (!isTerminal()) phase = 'closed'
     window.removeEventListener('resize', ensureVisibleBounds)
     cleanup()
@@ -845,7 +872,15 @@ export async function startDetachedWindow({
   pane.id = 'detached-pane'
   pane.dataset.slot = 'main'
   pane.setAttribute('aria-label', view.appName)
+  const conflictBanner = node('div', null, 'draftConflict')
+  conflictBanner.setAttribute('role', 'status')
+  conflictBanner.hidden = true
   const nonce = crypto.randomUUID().replaceAll('-', '')
+  Object.assign(draftPage, {
+    key: view.appKey, name: view.appName, conflictBanner,
+    lease: { key: view.appKey, generation: view.generation, token: payload.token },
+    draftPresence: drafts.holdDraftPresence(view.appKey)
+  })
 
   bindHandler = event => {
     if (phase !== 'active' || port || event.source !== frame.contentWindow ||
@@ -855,7 +890,12 @@ export async function startDetachedWindow({
     const channel = new MessageChannel()
     port = channel.port1
     port.onmessage = async ({ data }) => {
+      if (phase === 'revoked' && (data?.draftState || data?.flushReply != null || data?.flushAck != null)) {
+        drafts.draftMessage(draftPage, data)
+        return
+      }
       if (phase !== 'active') return
+      if (drafts.draftMessage(draftPage, data)) return
       if (data?.blank === true) return
       if (data?.desk === 'agents' && view.objectKind === 'session') { changes.postMessage({ type: 'desk', name: 'agents' }); return }
       const reply = result => { if (phase === 'active' && port) port.postMessage({ id: data.id, ...result }) }
@@ -936,7 +976,7 @@ export async function startDetachedWindow({
           'submit', 'steer', 'void', 'stop', 'answer', 'output', 'compress', 'reconcile', 'reattach', 'resourceState', 'resourceWriteState', 'skills', 'files', 'find',
           'memoryList', 'memorySave', 'memoryDelete', 'memoryMaintain', 'taskBoard'].includes(op)) return reply({ error: 'DENIED' })
         try {
-          const value = await serviceCall('service', op, input)
+          const value = await drafts.trackDraftWrite(draftPage, op, input, serviceCall('service', op, input))
           if (phase === 'active' && op === 'snapshot' && sessionId === view.objectId) {
             updateIdentity(view, value.tutorial ? '练习项目' : (value.project || null), value.title || '会话')
           }
@@ -1015,6 +1055,17 @@ export async function startDetachedWindow({
           const code = error.code || 'DENIED'
           if (code === 'NETWORK_CANCELLED' || code === 'DENIED') verifyLiveGeneration()
           reply({ error: code, detail: message(code) })
+        }
+        return
+      }
+      if (operation === 'draft.read' || operation === 'draft.write' || operation === 'draft.clear') {
+        if (phase !== 'active') return reply({ error: 'DENIED' })
+        try {
+          reply({ value: await drafts.draftOperation(draftPage, data) })
+        } catch (error) {
+          if (phase !== 'active') return
+          if (error.code === 'DENIED') verifyLiveGeneration()
+          reply({ error: error.code || 'UNAVAILABLE' })
         }
         return
       }
@@ -1116,6 +1167,6 @@ export async function startDetachedWindow({
     }
   })
   frame.srcdoc = applicationDocument(payload.html, nonce, false, false, view.objectKind === 'session')
-  pane.append(frame)
+  pane.append(conflictBanner, frame)
   el('surface').replaceChildren(pane)
 }

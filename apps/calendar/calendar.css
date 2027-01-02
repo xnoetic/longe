@@ -468,18 +468,18 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 
 /* ---- 当天 ---- */
 .sheet { container: sheet / inline-size; --inset: 32px; position: relative; display: grid; grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; min-height: 0; }
-.dayHead { position: relative; height: clamp(148px, 24.5dvh, 232px); overflow: hidden; border-radius: var(--radius-slab) var(--radius-slab) 0 0; }
+.dayHead { position: relative; height: clamp(160px, 24.5dvh, 236px); overflow: hidden; border-radius: var(--radius-slab) var(--radius-slab) 0 0; }
 .dayHead canvas { position: absolute; inset: 0; width: 100%; height: 100%; mask-image: linear-gradient(90deg, transparent var(--clear, 0px), black calc(var(--clear, 0px) + 60px)); }
 #sceneGhost { opacity: 0; }
-.inscription { position: absolute; left: var(--inset); top: 24px; max-width: min(46%, 260px); }
-.when { display: flex; align-items: flex-end; gap: 12px; }
+.inscription { position: absolute; left: var(--inset); top: 20px; max-width: min(46%, 260px); }
+.when { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 8px; }
 .bigDay { margin-left: -3px; font-size: var(--text-hero); font-weight: var(--weight-regular); font-variant-numeric: proportional-nums; line-height: 1; }
 .whenSide { display: grid; gap: 2px; padding-bottom: 6px; color: var(--color-text-muted); font-size: var(--text-xs); line-height: var(--leading-tight); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .whenSide b { color: var(--color-text); font-size: var(--text-md); font-weight: var(--weight-semibold); }
-.fact { color: var(--color-text-muted); font-size: var(--text-sm); line-height: var(--leading-ui); white-space: nowrap; }
-.when + .fact { margin-top: 10px; }
+.fact { color: var(--color-text-muted); font-size: var(--text-sm); line-height: var(--leading-tight); white-space: nowrap; }
+.fact + .fact { margin-top: 2px; }
 .fact.term { color: var(--color-jade); }
-.fact.note { display: none; font-size: var(--text-xs); }
+.fact.note { display: none; margin-top: 4px; color: var(--color-text-faint); font-size: var(--text-xs); line-height: var(--leading-ui); }
 /* 朱文印给交节那天，白文印给节日，平常的日子不盖 */
 .seal {
   align-self: flex-end;
@@ -547,6 +547,11 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .saveNote { display: flex; align-items: center; gap: 8px; margin: 0 16px 4px; padding: 7px 8px 7px 14px; border-radius: 14px; background: var(--color-danger-subtle); color: var(--color-danger); font-size: var(--text-sm); line-height: var(--leading-tight); animation: settle var(--state) var(--ease); }
 .saveNote span { flex: 1; min-width: 0; text-wrap: balance; }
 .saveNote .btn { min-height: 28px; font-size: var(--text-xs); }
+.draftConflict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 10px var(--inset) 0; padding: 9px 10px 9px 14px; border-radius: 14px; background: var(--color-danger-subtle); color: var(--color-danger); font-size: var(--text-sm); line-height: var(--leading-tight); animation: settle var(--state) var(--ease); }
+.draftConflict p { flex: 1 1 200px; margin: 0; }
+.draftConflictActs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.draftConflict .btn { min-height: 28px; font-size: var(--text-xs); }
+.draftConflict textarea { flex: 1 0 100%; min-height: 72px; padding: 8px 10px; border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-ui); }
 .sheetFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 18px 18px var(--inset); }
 /* 底栏始终一行：放不下时字数先折到第二行被收掉 */
 .saved { display: flex; flex: 1 1 0; flex-wrap: wrap; gap: 0 14px; min-width: min-content; height: calc(var(--text-xs) * var(--leading-ui)); overflow: hidden; color: var(--color-text-muted); font-size: var(--text-xs); line-height: var(--leading-ui); white-space: nowrap; }
@@ -568,6 +573,18 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
 .rail .remRow > input::after { left: 6px; top: 2.5px; }
 .at { color: var(--color-text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .remTitle { overflow-wrap: anywhere; transition: color var(--state) var(--ease); }
+.managedTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-sunken);
+  color: var(--color-jade);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
 .rail .remTitle, .footRow .t { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .remMeta { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 1px; color: var(--color-text-muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .remRow.done .remTitle { color: var(--color-text-muted); text-decoration: line-through; text-decoration-color: var(--color-border-control); }
@@ -967,14 +984,18 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   :root { --side: max(40px, calc((100vw - 1680px) / 2)); }
   #viewCalendar { grid-template-columns: 336px minmax(0, 1fr) 336px; gap: 56px; }
 }
-/* 够高时，月历下面接着写这一周，题款多一句 */
+/* 够高时，月历下面接着写这一周，宽三栏时题款多一句 */
 @media (min-height: 780px) and (min-width: 820px) {
   .plate { --row: clamp(56px, calc((100dvh - 460px) / var(--rows, 5)), 68px); }
-  .weekList, .fact.note { display: block; }
+  .weekList { display: block; }
+}
+@media (min-height: 780px) and (min-width: 1080px) {
+  .fact.note { display: block; }
 }
 @media (max-height: 559px) and (min-width: 820px) {
-  .dayHead { height: 128px !important; }
-  .inscription { top: 14px; }
+  .dayHead { height: 142px !important; }
+  .inscription { top: 12px; }
+  .when { margin-bottom: 6px; }
 }
 /* 矮到连保存栏都放不下时，整页往下滚 */
 @media (max-height: 419px) and (min-width: 1080px) {
@@ -988,7 +1009,7 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   html, #viewCalendar { scroll-padding-bottom: 84px; } /* 打字时光标停在保存栏上面 */
   .monthCol { position: sticky; top: -8px; grid-row: 1 / 3; height: calc(100dvh - 62px); margin-block: -8px 0; }
   .sheet { min-height: max(400px, calc(100dvh - 250px)); }
-  .dayHead { height: 152px; }
+  .dayHead { height: 164px; }
   .writing { overflow: clip; border-radius: 0 0 var(--radius-slab) var(--radius-slab); }
   .journal { flex: 1 0 auto; min-height: 118px; margin-bottom: -72px; field-sizing: content; mask-image: none; }
   /* 正文先露出两行，保存栏才吸在窗口底部 */
@@ -1028,8 +1049,8 @@ input[type=checkbox]:disabled { cursor: default; opacity: 0.6; }
   .vibeSearchBox { max-width: none; margin-left: 0; }
   .blank { min-height: 0; padding: 28px 0 24px; }
   .sheet { min-height: 400px; }
-  .dayHead { height: 140px; }
-  .inscription { top: 16px; }
+  .dayHead { height: 158px; }
+  .inscription { top: 14px; }
   .year { overflow: visible; mask-image: none; }
   .termsGallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 }

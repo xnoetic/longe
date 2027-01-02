@@ -179,6 +179,36 @@ struct LongeShellCoreTests {
         #expect(!QuitCoordinator.isSystemPowerOff(quitReason: nil))
     }
 
+    @Test("A-190 / a failed draft in any window protects all pending edits")
+    @MainActor
+    func draftFlushCollectsEveryWindow() async {
+        var visits = 0
+        let saved: DraftFlush.Check = { visits += 1; return true }
+        let failed: DraftFlush.Check = { visits += 1; return false }
+        let timeout = Duration.seconds(1)
+        #expect(await DraftFlush.collect([], timeout: timeout))
+        #expect(await DraftFlush.collect([saved, saved], timeout: timeout))
+        #expect(!(await DraftFlush.collect([failed, saved], timeout: timeout)))
+        #expect(!(await DraftFlush.collect([saved, failed, failed], timeout: timeout)))
+        #expect(visits == 7)
+    }
+
+    @Test("A-190 / staying to copy a draft allows another quit, but cannot interrupt logout")
+    func draftCancellationResetsQuit() {
+        let q = QuitCoordinator()
+        let task = QuitTaskSummary(sessionId: "s", taskId: "t", title: "生成报告")
+        #expect(q.beginQuit(reason: .userCmdQ, tasks: [], pendingOps: []) == .readyToTerminate(mode: .cooperative))
+        #expect(q.cancel() == .running)
+        #expect(q.beginQuit(reason: .userCmdQ, tasks: [task], pendingOps: []) == .confirmingQuit(reason: .userCmdQ, tasks: [task], pendingOps: []))
+        _ = q.confirmStop()
+        #expect(q.pollProgress(remainingTasks: 0, remainingOps: 0) == .readyToTerminate(mode: .cooperative))
+        #expect(q.cancel() == .running)
+        _ = q.beginQuit(reason: .systemPowerOff, tasks: [], pendingOps: [])
+        #expect(q.cancel() == .gracefulPowerOff)
+        _ = q.completePowerOff()
+        #expect(q.cancel() == .readyToTerminate(mode: .powerOffGraceful))
+    }
+
     @Test("R-70 QuitCoordinator closes both D-77 / D-103 exit boundaries")
     func quitCoordinatorStateMachine() {
         let task = QuitTaskSummary(sessionId: "s1", taskId: "t1", title: "生成报告")

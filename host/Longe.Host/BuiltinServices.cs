@@ -226,6 +226,7 @@ internal sealed class BuiltinServices : IApplicationServices
         }
         // R-44. Each on its own, so a damaged one is missing alone.
         var wirings=new List<WiringLink>();
+        string? calendarOwner=null, ledgerOwner=null;
         foreach (var supply in supplies ?? Supplies)
         {
             if (supply.Earlier!=null) earlier.UnionWith(LoadHistorical(supply.Earlier));
@@ -234,13 +235,19 @@ internal sealed class BuiltinServices : IApplicationServices
                 using var input=supply.Catalog();
                 if (input==null || JsonSerializer.Deserialize(input,HostJsonContext.Strict.Parcel) is not
                     {PublicKey.Length:>0,Bundle:not null} signed) continue;
-                var owner=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey).Owner;
+                var pkg=VerifiedPackage.Inspect(signed.Bundle,signed.PublicKey);
+                var owner=pkg.Owner;
                 if (!current.Add(owner)) continue;
                 included.Add(new(signed.PublicKey,Publisher,signed.Bundle,Program:ReadProgram(supply.Program)));
                 if (workbench!=null) wirings.AddRange(supply.Wired.Select(name=>new WiringLink(workbench,owner,name)));
+                if (pkg.Application?.PackageId==ApplicationCenter.CalendarPackageId) calendarOwner=owner;
+                else if (pkg.Application?.PackageId==ApplicationCenter.LedgerPackageId) ledgerOwner=owner;
             }
             catch (Exception error) when (Unreadable(error)) { }
         }
+        // D-150 / Host R-35. Default bundled wiring from Ledger (账本) to Calendar (日历) for managed subscription reminders.
+        if (ledgerOwner!=null && calendarOwner!=null)
+            wirings.Add(new WiringLink(ledgerOwner,calendarOwner,Longe.Core.Admission.CalendarReminderInterface));
         (Included,DefaultWirings)=(included,wirings);
     }
 
@@ -496,7 +503,8 @@ internal sealed class BuiltinServices : IApplicationServices
              LibrarySource=currentWorkbench ? LibrarySource?.Invoke(binding.Owner.Key,binding.Generation) : null,
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null,
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
-             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
+             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null,
+             BundledWorkbench=currentWorkbench},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
         // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
         if (bundled) desk.IsRemoteDeviceRevoked=id=>IsRemoteDeviceRevoked?.Invoke(id) ?? true;

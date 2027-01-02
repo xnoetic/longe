@@ -10,7 +10,8 @@ using Longe.LocalStorage;
 namespace Longe.Agent;
 
 internal sealed record SessionInput(string Session);
-internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,string? Agent=null,bool Incognito=false);
+internal sealed record CreateInput(string Session,bool Tutorial=false,string? ProjectSession=null,bool Exercise=false,
+    string? Agent=null,bool Incognito=false,string? InitialDraft=null);
 internal sealed record NodInput(string Agent);
 internal sealed record PageInput(string Session,long After=0);
 internal sealed record RequestRef(string Session,string Request);
@@ -494,6 +495,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (log.IsDeletionReserved(sessionId) || (source!=null && log.IsDeletionReserved(source.Id)))
             throw new DeskError("DELETING");
         var existed=log.Exists(sessionId);
+        // A-192. A blank composer closing before the debounce can create and save
+        // in one service round trip. Never repurpose create to edit a prior session.
+        if (request.InitialDraft is { } first)
+        {
+            AuthorizeOperation("draft",false);
+            if (request.Incognito || request.Tutorial) throw new DeskError("BAD_INPUT");
+            if (existed) throw new DeskError("DRAFT_CHANGED");
+            Wire.Plain(first,32000,true);
+        }
         string? seat=null;
         // A repeated create finds its conversation already seated.
         if (!request.Tutorial && !existed)
@@ -507,6 +517,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (!request.Tutorial && s.Seq<=2 && s.Model=="") Begin(s,seat);
         // D-40. Tutorial exercises bind and read their own local practice files automatically without a picker modal.
         if (request.Tutorial && request.Exercise && s.Workspace.Length==0) SetupPracticeProject(s);
+        if (request.InitialDraft is { } text)
+        {
+            Save(s,0,text);
+            return new SessionSeqView(s.Id,s.Seq,s.DraftVersion);
+        }
         return new SessionSeqView(s.Id,s.Seq);
     }
 
@@ -895,14 +910,15 @@ public sealed partial class AgentDesk : IAsyncDisposable
     // from this list; the original stamp in the history is never rewritten.
     private object Skills(PreparedLibrary? reply)=>reply==null ? skills.Describe() : Present(reply);
 
-    private object Save(DraftInput input)
+    private object Save(DraftInput input)=>Save(log.Read(input.Session),input.Version,input.Text);
+
+    private DraftVersionView Save(Conversation s,long version,string text)
     {
-        var s=log.Read(input.Session);
         if (s.Archived) throw new DeskError("READ_ONLY");
-        if (input.Version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
-        if (input.Text!=s.Draft)
+        if (version!=s.DraftVersion) throw new DeskError("DRAFT_CHANGED");
+        if (text!=s.Draft)
         {
-            log.Append(s,new Note("draft",Wire.Plain(input.Text,32000,true),
+            log.Append(s,new Note("draft",Wire.Plain(text,32000,true),
                 Attachments:s.DraftFiles.Length==0 ? null : s.DraftFiles));
             ClearUploadsForSession(s.Id);
         }

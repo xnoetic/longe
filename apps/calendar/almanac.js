@@ -191,9 +191,37 @@ const LongeAlmanac = (() => {
     return { year: ly, nyNum: dayNumber(ly, nyMonth, nyDay), leapMonth, months, totalDays }
   }
 
+  function sexagenary(offset) {
+    const idx = ((offset % 60) + 60) % 60
+    return STEMS[idx % 10] + BRANCHES[idx % 12]
+  }
+
   function ganZhiYear(lunarYear) {
-    const offset = ((lunarYear - 4) % 60 + 60) % 60
-    return STEMS[offset % 10] + BRANCHES[offset % 12]
+    return sexagenary(lunarYear - 4)
+  }
+
+  // R-2, S-2. Traditional GanZhi (stem-branch) calendar:
+  // - Year pillar turns on 立春 (solar term index 2).
+  // - Month pillar turns on the 12 节 (even solar term indices, 寅月 from 立春) via 五虎遁.
+  // - Day pillar follows the unbroken 60-day cycle (1970-01-01 = 辛巳, index 17; 2024-01-01 = 甲子, index 0).
+  function ganZhiForDate(y, m, d, term = solarTermForDate(y, m, d)) {
+    const gzYear = term.index < 2 ? term.year - 1 : term.year
+    const yearIndex = ((gzYear - 4) % 60 + 60) % 60
+    const monthOrder = ((term.index >> 1) + 11) % 12
+    const monthIndex = (((gzYear - 4) * 12 + 2 + monthOrder) % 60 + 60) % 60
+    const dayIndex = ((dayNumber(y, m, d) + 17) % 60 + 60) % 60
+    const year = sexagenary(yearIndex)
+    const month = sexagenary(monthIndex)
+    const day = sexagenary(dayIndex)
+    return {
+      year,
+      month,
+      day,
+      yearIndex,
+      monthIndex,
+      dayIndex,
+      fullLabel: `${year}年 ${month}月 ${day}日`
+    }
   }
 
   function zodiacYear(lunarYear) {
@@ -302,6 +330,7 @@ const LongeAlmanac = (() => {
     const weekday = dt.getDay()
     const term = solarTermForDate(year, month, day)
     const lunar = lunarForDate(year, month, day)
+    const ganZhi = ganZhiForDate(year, month, day, term)
     const md = `${pad2(month)}-${pad2(day)}`
     const sFest = SOLAR_FESTIVALS[md] || ''
     const lFest = lunarFestival(lunar)
@@ -323,6 +352,7 @@ const LongeAlmanac = (() => {
       statutory, // 'off' | 'work' | ''
       term,
       lunar,
+      ganZhi,
       festival,
       solarFestival: sFest,
       lunarFestival: lFest,
@@ -356,6 +386,7 @@ const LongeAlmanac = (() => {
     todayStr,
     solarTermForDate,
     solarTermDatesInYear,
+    ganZhiForDate,
     lunarForDate,
     lunarLabel,
     matchesLunar,

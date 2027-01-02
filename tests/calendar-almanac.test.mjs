@@ -34,6 +34,74 @@ test('2026-2028 key lunar dates, GanZhi and traditional festivals match astronom
   }
 })
 
+// R-2, S-2, A-2. Traditional GanZhi calendar: year turns at 立春, month turns at the 12 节 (五虎遁),
+// day follows the unbroken 60-day sexagenary cycle.
+test('R-2: GanZhi year, month and day pillars match known anchors and 立春/春节 boundaries', () => {
+  const cases = [
+    ['2000-01-01', '己卯', '丙子', '戊午', '己卯年 丙子月 戊午日'],
+    ['2024-01-01', '癸卯', '甲子', '甲子', '癸卯年 甲子月 甲子日'],
+    ['2026-12-06', '丙午', '己亥', '甲寅', '丙午年 己亥月 甲寅日'],
+    ['2026-12-07', '丙午', '庚子', '乙卯', '丙午年 庚子月 乙卯日'], // 大雪换子月
+    ['2026-12-31', '丙午', '庚子', '己卯', '丙午年 庚子月 己卯日'],
+    ['2027-01-01', '丙午', '庚子', '庚辰', '丙午年 庚子月 庚辰日'],
+    ['2027-01-03', '丙午', '庚子', '壬午', '丙午年 庚子月 壬午日'],
+    ['2027-01-04', '丙午', '庚子', '癸未', '丙午年 庚子月 癸未日'],
+    ['2027-01-05', '丙午', '辛丑', '甲申', '丙午年 辛丑月 甲申日'], // 小寒换丑月，仍在丙午年
+    ['2027-02-03', '丙午', '辛丑', '癸丑', '丙午年 辛丑月 癸丑日'], // 立春前一日
+    ['2027-02-04', '丁未', '壬寅', '甲寅', '丁未年 壬寅月 甲寅日'], // 立春换年换月（农历仍为丙午年腊月廿八）
+    ['2027-02-05', '丁未', '壬寅', '乙卯', '丁未年 壬寅月 乙卯日'], // 除夕（立春后，干支年已入丁未）
+    ['2027-02-06', '丁未', '壬寅', '丙辰', '丁未年 壬寅月 丙辰日'], // 春节
+    ['2028-01-26', '丁未', '癸丑', '庚戌', '丁未年 癸丑月 庚戌日'], // 春节早于立春：农历入戊申，干支仍属丁未年癸丑月
+    ['2028-02-04', '戊申', '甲寅', '己未', '戊申年 甲寅月 己未日']  // 立春换戊申年甲寅月
+  ]
+  for (const [dateStr, y, m, d, full] of cases) {
+    const info = Almanac.dayInfo(dateStr)
+    assert.ok(info?.ganZhi, `missing ganZhi for ${dateStr}`)
+    assert.equal(info.ganZhi.year, y, `${dateStr} ganZhi year`)
+    assert.equal(info.ganZhi.month, m, `${dateStr} ganZhi month`)
+    assert.equal(info.ganZhi.day, d, `${dateStr} ganZhi day`)
+    assert.equal(info.ganZhi.fullLabel, full, `${dateStr} ganZhi fullLabel`)
+  }
+})
+
+test('R-2: GanZhi year, month and day cycles stay strictly continuous across 2000-2050', () => {
+  const start = Date.UTC(2000, 0, 1)
+  const end = Date.UTC(2050, 11, 31)
+  let prev = null
+  let days = 0
+  for (let ms = start; ms <= end; ms += 86400000) {
+    const dt = new Date(ms)
+    const ds = Almanac.formatDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate())
+    const info = Almanac.dayInfo(ds)
+    assert.ok(info?.ganZhi, `missing ganZhi for ${ds}`)
+    const { ganZhi, term } = info
+    // Five Tigers invariant: Yin month stem is ((yearStem % 5) * 2 + 2) % 10, advancing with month branch.
+    const monthBranch = ganZhi.monthIndex % 12
+    const monthOrder = (monthBranch + 10) % 12
+    const expectedMonthStem = (((ganZhi.yearIndex % 10) % 5) * 2 + 2 + monthOrder) % 10
+    assert.equal(ganZhi.monthIndex % 10, expectedMonthStem, `${ds} 五虎遁 invariant`)
+
+    if (prev) {
+      assert.equal(ganZhi.dayIndex, (prev.ganZhi.dayIndex + 1) % 60, `${ds} day cycle step`)
+      const isJieBoundary = term.isTermDay && term.index % 2 === 0
+      assert.equal(
+        ganZhi.monthIndex,
+        isJieBoundary ? (prev.ganZhi.monthIndex + 1) % 60 : prev.ganZhi.monthIndex,
+        `${ds} month cycle step (term=${term.name}, isTermDay=${term.isTermDay})`
+      )
+      const isLichun = term.isTermDay && term.index === 2
+      assert.equal(
+        ganZhi.yearIndex,
+        isLichun ? (prev.ganZhi.yearIndex + 1) % 60 : prev.ganZhi.yearIndex,
+        `${ds} year cycle step`
+      )
+    }
+    prev = info
+    days++
+  }
+  assert.equal(days, 18628)
+})
+
 // S-8, R-3. A lunar birthday on the 30th moves to the 29th in a short month.
 test('lunar reminders follow the actual month length and leap flag', () => {
   const reminder = { lunarMonth: 3, lunarDay: 30, lunarLeap: false }

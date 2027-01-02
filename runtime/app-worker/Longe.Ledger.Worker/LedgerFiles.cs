@@ -269,6 +269,30 @@ internal sealed partial class LedgerFiles
             {
                 md.AppendLine($"| {MdCell(a.Name)} | {MdCell(a.Type)} | {FmtYuan(a.Balance)} | {(a.InNet ? "是" : "否")} | {(a.InBudget ? "是" : "否")} |");
             }
+            if (root.TryGetProperty("subscriptions", out var subsEl) && subsEl.ValueKind == JsonValueKind.Array && subsEl.GetArrayLength() > 0)
+            {
+                md.AppendLine();
+                md.AppendLine("## 周期订阅");
+                md.AppendLine();
+                md.AppendLine("| 订阅名称 | 状态 | 周期 | 原价 | 折合人民币(元) | 锚定扣款日 | 日历提醒 |");
+                md.AppendLine("| --- | --- | --- | ---: | ---: | --- | --- |");
+                foreach (var s in subsEl.EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.Object) continue;
+                    var sname = s.TryGetProperty("name", out var sn) ? sn.GetString() ?? "" : "";
+                    var st = s.TryGetProperty("status", out var stEl) && stEl.ValueEquals("cancelled") ? "已取消" : "生效中";
+                    var cy = s.TryGetProperty("cycle", out var cyEl) ? cyEl.GetString() ?? "monthly" : "monthly";
+                    var cyLbl = cy switch { "weekly" => "每周", "quarterly" => "每季", "yearly" => "每年", _ => "每月" };
+                    var cur = s.TryGetProperty("currency", out var curEl) ? curEl.GetString() ?? "CNY" : "CNY";
+                    var pc = s.TryGetProperty("priceCents", out var pcEl) && pcEl.TryGetInt64(out var pcv) ? pcv : 0L;
+                    var rb = s.TryGetProperty("rateBp", out var rbEl) && rbEl.TryGetInt64(out var rbv) ? rbv : 72500L;
+                    var cny = cur == "USD" ? (long)Math.Round(pc * (rb / 10000m), MidpointRounding.AwayFromZero) : pc;
+                    var orig = cur == "USD" ? "$" + FmtYuan(pc) : "¥" + FmtYuan(pc);
+                    var anchor = s.TryGetProperty("anchorDate", out var adEl) ? adEl.GetString() ?? "" : "";
+                    var synced = !s.TryGetProperty("syncToCalendar", out var syEl) || syEl.ValueKind != JsonValueKind.False;
+                    md.AppendLine($"| {MdCell(sname)} | {st} | {cyLbl} | {orig} | {FmtYuan(cny)} | {anchor} | {(st == "生效中" && synced ? "已联动" : "未联动")} |");
+                }
+            }
             WriteAtomic(Path.Combine(exportDir, "ledger-summary.md"), Encoding.UTF8.GetBytes(md.ToString()));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)

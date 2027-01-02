@@ -299,13 +299,27 @@ process.exit(1)
     await pick.getByRole('button', { name: `${month} 月`, exact: true }).click()
     await title.filter({ hasText: want }).waitFor()
   }
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  await navigateToMonth(2026, 12)
+  await frame.locator('.dayCell[data-date="2026-12-31"]').click()
+  await frame.locator('#sceneDate').filter({ hasText: '2026 年 12 月 31 日' }).waitFor({ state: 'attached' })
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历冬月廿三')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丙午年 庚子月 己卯日')
+
   await navigateToMonth(2027, 1)
   await frame.locator('.dayCell[data-date="2027-01-01"]').click()
+  await frame.locator('#sceneDate').filter({ hasText: '2027 年 1 月 1 日' }).waitFor({ state: 'attached' })
 
-  // Verify 2027-01-01 almanac & holiday seal
+  // Verify 2027-01-01 almanac, GanZhi & holiday seal
   await frame.locator('#sceneSeal').filter({ hasText: '元旦' }).waitFor()
   const lunarText = await frame.locator('#sceneLunar').textContent()
-  assert.match(lunarText || '', /丙午年冬月廿四/)
+  assert.equal(lunarText, '农历冬月廿四')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丙午年 庚子月 庚辰日')
+  const headOverflow = await frame.locator('#sceneBanner').evaluate(banner => {
+    const ins = document.getElementById('inscription')
+    return ins.getBoundingClientRect().bottom - banner.getBoundingClientRect().bottom
+  })
+  assert.ok(headOverflow <= 0, `Inscription overflowed dayHead by ${headOverflow}px`)
   const canvasNonEmpty = await frame.locator('#sceneCanvas').evaluate(c => {
     const ctx = c.getContext('2d')
     const data = ctx.getImageData(0, 0, c.width, c.height).data
@@ -350,9 +364,15 @@ process.exit(1)
 
   // Switch to dark theme via Host settings (#arrange -> #themeDark) and capture dark-mode screenshot on 2027-02-06 (春节 岁夜华灯)
   await navigateToMonth(2027, 2)
+  await frame.locator('.dayCell[data-date="2027-02-04"]').click()
+  await frame.locator('#sceneSeal').filter({ hasText: '立春' }).waitFor()
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历腊月廿八')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丁未年 壬寅月 甲寅日')
+
   await frame.locator('.dayCell[data-date="2027-02-06"]').click()
   await frame.locator('#sceneSeal').filter({ hasText: '春节' }).waitFor()
-  assert.match((await frame.locator('#sceneLunar').textContent()) || '', /丁未年正月初一/)
+  assert.equal(await frame.locator('#sceneLunar').textContent(), '农历正月初一')
+  assert.equal(await frame.locator('#sceneGanZhi').textContent(), '丁未年 壬寅月 丙辰日')
 
   await page.locator('#arrange').click()
   await page.locator('#themeDark').click()
@@ -549,6 +569,45 @@ process.exit(1)
   await hits.filter({ hasText: '2 月 20 日' }).click()
   await frame.locator('#sceneDate').filter({ hasText: '2027 年 2 月 20 日' }).waitFor({ state: 'attached' })
   await frame.locator('#searchCloseBtn').click()
+
+  // D-127 / A-188, A-189. Unsaved reminder/moment drafts survive close & reopen with custom controls,
+  // and moving to another date must not apply a conflicting draft to that date or lose it.
+  const reopenCalendar = async () => {
+    await page.locator('#opened').getByRole('button', { name: '关闭日历的页面' }).click()
+    await page.locator('#surface .appPane[aria-label="日历"]').waitFor({ state: 'detached' })
+    await calTile.click()
+    await frame.locator('#draftConflictBanner:not([hidden])').waitFor()
+  }
+  await title.fill('下一条还在写')
+  await body.fill('二十日的草稿')
+  await frame.locator('#saveDayBtn:enabled').waitFor()
+  await other('saveDay', { date: '2027-02-20', body: '二十日的新版', commit: true })
+  await reopenCalendar()
+  const conflict = frame.locator('#draftConflictBanner')
+  assert.equal(await body.inputValue(), '二十日的新版')
+  assert.equal(await title.inputValue(), '下一条还在写')
+  assert.equal(await frame.locator('#quickRemTime').inputValue(), '18:45')
+  assert.equal(await frame.locator('#quickRemRecur').evaluate(b => b.value), 'weekly')
+  await frame.locator('#momentInput').fill('先留一条闪念')
+  await reopenCalendar()
+  assert.equal(await frame.locator('#momentInput').inputValue(), '先留一条闪念')
+  await cell('2027-02-21').click()
+  await frame.locator('#journalBody:not([readonly])').waitFor()
+  await conflict.getByRole('button', { name: '恢复到编辑区' }).click()
+  await status.filter({ hasText: '已恢复未保存草稿' }).waitFor()
+  assert.equal(await body.inputValue(), '二十日的草稿')
+  assert.equal(await frame.locator('.dayCell[aria-current="date"]').getAttribute('data-date'), '2027-02-20')
+  assert.equal(await stored('2027-02-21'), '')
+  assert.equal(await stored('2027-02-20'), '二十日的新版')
+  await frame.locator('#discardDraftBtn').click()
+  await status.filter({ hasText: '已放弃草稿' }).waitFor()
+  assert.equal(await body.inputValue(), '二十日的新版')
+  await frame.locator('#momentInput').fill('')
+  await title.fill('')
+  await frame.locator('#quickRemTime').fill('')
+  await frame.locator('#quickRemRecur').click()
+  await frame.getByRole('option', { name: '单次', exact: true }).click()
+  await frame.locator('#quickRemRecur').evaluate(b => b.blur())
 
   // In a smaller window the day's reminders, moments and footprint move below the journal and must still be reachable.
   const size = page.viewportSize()

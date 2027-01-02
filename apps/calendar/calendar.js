@@ -1,4 +1,4 @@
-// D-121, D-129, D-138, Calendar R-1..R-8. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
+// D-121, D-129, D-138, D-150, Calendar R-1..R-9. Bundled Longe Calendar app backed by Longe.Calendar.Worker.
 const Almanac = globalThis.LongeAlmanac
 const Scenes = globalThis.LongeCalendarScenes
 const Controls = globalThis.LongeCalendarControls
@@ -13,7 +13,7 @@ const MOODS = [
   ['reflective', '沉思']
 ]
 const RECUR = [
-  ['none', '单次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['yearly', '每年'], ['lunar_yearly', '农历每年']
+  ['none', '单次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季'], ['yearly', '每年'], ['lunar_yearly', '农历每年']
 ]
 const RECUR_LABELS = Object.fromEntries(RECUR)
 const CAT_LABELS = { preference: '偏好', context: '背景', lesson: '经验', status: '状态' }
@@ -114,7 +114,8 @@ function explainError(err) {
     UNAVAILABLE: '服务暂时不可用，请稍后重试。',
     duplicate_login: '该 GitHub 账号已绑定到其他人物。',
     duplicate_name: '人物名称已存在。',
-    limit_exceeded: '已达到数量上限。'
+    limit_exceeded: '已达到数量上限。',
+    managed: '这条提醒由账本管理，请前往账本调整或取消订阅。'
   }
   return map[code] || err?.detail || '操作未完成，请稍后重试。'
 }
@@ -139,8 +140,8 @@ function isDirty() {
 }
 
 // 换日期还没读完时，编辑区里仍是上一天，先不让写。
-let discarding = false
-const locked = () => discarding || loadedDate !== selectedDate
+let calStarting = true, discarding = false
+const locked = () => calStarting || discarding || loadedDate !== selectedDate
 
 function lockEditor() {
   const pending = locked()
@@ -154,7 +155,10 @@ function lockEditor() {
 }
 
 function updateSaveBtn() {
-  $('saveDayBtn').disabled = busy || locked() || !isDirty() || window.Longe.signal.aborted
+  const dirty = !locked() && isDirty()
+  $('saveDayBtn').disabled = busy || !dirty || window.Longe.signal.aborted
+  $('discardDraftBtn').hidden = !dirty
+  $('discardDraftBtn').disabled = busy || !dirty || window.Longe.signal.aborted
   const n = $('journalBody').value.length
   $('journalChars').textContent = n ? `${n} 字` : ''
 }
@@ -201,7 +205,10 @@ function renderBanner() {
   seal.hidden = !info.scene.isHoliday && !info.term.isTermDay
   seal.textContent = info.scene.badge
   seal.className = 'seal' + (info.scene.isHoliday ? ' holiday' : '')
-  $('sceneLunar').textContent = info.lunar?.fullLabel || ''
+  $('sceneLunar').textContent = info.lunar ? `农历${info.lunar.monthText}${info.lunar.dayText}` : ''
+  $('sceneLunar').hidden = !info.lunar
+  $('sceneGanZhi').textContent = info.ganZhi?.fullLabel || ''
+  $('sceneGanZhi').hidden = !info.ganZhi
   $('sceneTerm').textContent = `${info.term.name}${info.term.pentadLabel} · ${info.term.pentadName}`
   $('sceneNote').textContent = info.scene.note || ''
   if (moved) replay($('inscription'), 'develop')
@@ -374,25 +381,48 @@ async function stepWeek(dir) {
   renderWeek()
 }
 
+function reminderAdvanceDays(r) {
+  const adv = Number(r?.advanceDays)
+  return Number.isInteger(adv) && adv > 0 && adv <= 30 ? adv : 0
+}
+
+function reminderTriggerDate(r) {
+  const adv = reminderAdvanceDays(r)
+  return adv > 0 ? shiftDate(r.date, -adv) : r.date
+}
+
 function reminderMatchesCell(r, cell) {
-  if (r.date === cell.date) return true
-  if (cell.date < r.date) return false
+  const adv = reminderAdvanceDays(r)
+  const effectiveDate = adv > 0 ? shiftDate(cell.date, adv) : cell.date
+  if (r.date === effectiveDate) return true
+  if (effectiveDate < r.date) return false
   const orig = Almanac.parseDateStr(r.date)
-  if (!orig) return false
+  const eff = adv > 0 ? Almanac.parseDateStr(effectiveDate) : cell
+  if (!orig || !eff) return false
   if (r.recurrence === 'daily') return true
   if (r.recurrence === 'weekly') {
     const ow = new Date(orig.year, orig.month - 1, orig.day).getDay()
-    return ow === cell.weekday
+    const ew = new Date(eff.year, eff.month - 1, eff.day).getDay()
+    return ow === ew
   }
   if (r.recurrence === 'monthly') {
-    const last = new Date(cell.year, cell.month, 0).getDate()
-    return cell.day === Math.min(orig.day, last)
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.day === Math.min(orig.day, last)
+  }
+  if (r.recurrence === 'quarterly') {
+    const monthsDiff = (eff.year - orig.year) * 12 + (eff.month - orig.month)
+    if (monthsDiff < 0 || monthsDiff % 3 !== 0) return false
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.day === Math.min(orig.day, last)
   }
   if (r.recurrence === 'yearly') {
-    const last = new Date(cell.year, cell.month, 0).getDate()
-    return cell.month === orig.month && cell.day === Math.min(orig.day, last)
+    const last = new Date(eff.year, eff.month, 0).getDate()
+    return eff.month === orig.month && eff.day === Math.min(orig.day, last)
   }
-  if (r.recurrence === 'lunar_yearly') return Almanac.matchesLunar(r, cell.lunar)
+  if (r.recurrence === 'lunar_yearly') {
+    const lunar = adv > 0 ? Almanac.dayInfo(effectiveDate)?.lunar : cell.lunar
+    return Almanac.matchesLunar(r, lunar)
+  }
   return false
 }
 
@@ -400,6 +430,12 @@ function reminderMatchesCell(r, cell) {
 
 const sessionOf = r => r.sessionPointer?.startsWith('longe://session/') ? r.sessionPointer.slice('longe://session/'.length) : ''
 const openSession = id => window.Longe.calendarOpenSession(id).catch(() => {})
+const openLedgerSubscription = target => {
+  if (typeof window.Longe.calendarOpenLedgerSubscription !== 'function') return
+  window.Longe.calendarOpenLedgerSubscription(target || '').catch(() => {
+    setStatus('未能打开账本，请确认账本应用处于运行状态。', 'error')
+  })
+}
 
 function inboxRows(items) {
   return items.map(r => {
@@ -443,6 +479,7 @@ const setMood = Controls.chooser($('moodBtn'), [['', '不记', '状态'], ...MOO
     draftMood = key
     renderMoodAndTags()
     updateSaveBtn()
+    markCalScratchDirty()
   }
 })
 
@@ -464,6 +501,7 @@ function renderMoodAndTags() {
       draftTags = draftTags.filter(x => x !== t)
       renderMoodAndTags()
       updateSaveBtn()
+      markCalScratchDirty()
     }))
     return chip
   }))
@@ -500,46 +538,78 @@ function nearDate(ds) {
 
 function repeatText(r) {
   const info = Almanac.dayInfo(r.date)
-  if (!info) return RECUR_LABELS[r.recurrence] || r.recurrence
-  return {
-    daily: '每天', weekly: '每' + info.weekdayText.replace('星期', '周'), monthly: `每月 ${info.day} 日`, yearly: `每年 ${info.month} 月 ${info.day} 日`,
+  const base = !info ? (RECUR_LABELS[r.recurrence] || r.recurrence) : ({
+    daily: '每天',
+    weekly: '每' + info.weekdayText.replace('星期', '周'),
+    monthly: `每月 ${info.day} 日`,
+    quarterly: `每季 ${info.day} 日`,
+    yearly: `每年 ${info.month} 月 ${info.day} 日`,
     lunar_yearly: '农历每年' + Almanac.lunarLabel(r)
-  }[r.recurrence] || r.recurrence
+  }[r.recurrence] || r.recurrence)
+  const adv = reminderAdvanceDays(r)
+  return adv > 0 ? `${base}（提前 ${adv} 天）` : base
 }
 
 function buildReminderRow(r, showDate = false, dateSaid = false) {
   const repeats = !!r.recurrence && r.recurrence !== 'none'
+  const managed = !!r.managed || r.source === 'ledger'
+  const adv = reminderAdvanceDays(r)
   const done = showDate ? r.status === 'done' : isDoneHere(r)
-  const row = node('div', null, 'remRow' + (done ? ' done' : ''))
+  const row = node('div', null, 'remRow' + (done ? ' done' : '') + (managed ? ' managed' : ''))
   row.dataset.id = r.id
+  if (managed) row.dataset.managed = 'true'
   const cb = document.createElement('input')
   cb.type = 'checkbox'
   cb.checked = done
-  const action = !repeats ? (done ? '标为未完成' : '标为已完成')
+  const action = managed && showDate
+    ? '由账本自动维护，请前往账本调整或取消订阅'
+    : !repeats ? (done ? '标为未完成' : '标为已完成')
     : showDate ? (done ? '恢复整条重复提醒' : '结束整条重复提醒')
     : r.status === 'done' ? '整条重复提醒已结束，可在「提醒」里恢复' : done ? '标为当天未完成' : '标为当天已完成，以后照常提醒'
   cb.dataset.tip = action
   cb.setAttribute('aria-label', `${action}：${r.title}`)
-  cb.disabled = !showDate && repeats && r.status === 'done'
-  cb.onchange = () => showDate ? toggleReminderDone(r) : toggleOccurrence(r)
+  cb.disabled = (managed && showDate) || (!showDate && repeats && r.status === 'done')
+  cb.onchange = () => {
+    if (managed && showDate) { cb.checked = done; return }
+    return showDate ? toggleReminderDone(r) : toggleOccurrence(r)
+  }
 
   // 当天只写标题和时刻，来源和备注指到时再说；「提醒」里照实写全
-  const main = node('div'), facts = [r.source === 'agent' ? r.sourceLabel || 'Agent' : '', r.notes].filter(Boolean)
+  const main = node('div')
+  const sourceFact = managed ? (r.sourceLabel || '来自账本') : (r.source === 'agent' ? r.sourceLabel || 'Agent' : '')
+  const advFact = adv > 0 && (!repeats || !showDate) ? `提前 ${adv} 天` : ''
+  const facts = [sourceFact, advFact, r.notes].filter(Boolean)
   if (showDate && repeats) facts.unshift(nearDate(r.date) + '起')
-  main.append(node('div', r.title, 'remTitle'))
+  const titleEl = node('div', r.title, 'remTitle')
+  main.append(titleEl)
   if (showDate && facts.length) {
     const meta = node('div', null, 'remMeta')
-    meta.append(...facts.map(f => node('span', f)))
+    if (managed) meta.append(node('span', '来自账本', 'managedTag'))
+    meta.append(...facts.filter(f => !managed || f !== (r.sourceLabel || '来自账本')).map(f => node('span', f)))
     main.append(meta)
-  } else if (!showDate && (facts.length || r.title.length > 24)) {
-    main.dataset.tip = [r.title, ...facts].join(' · ')
-    if (facts.length) main.append(node('span', facts.join('，'), 'vh'))
+  } else {
+    if (managed) {
+      const subLine = node('div', null, 'remMeta')
+      subLine.append(node('span', '来自账本', 'managedTag'))
+      if (adv > 0) subLine.append(node('span', `提前 ${adv} 天`))
+      main.append(subLine)
+    }
+    if (!showDate && (facts.length || r.title.length > 24)) {
+      main.dataset.tip = [r.title, ...facts].join(' · ')
+      if (facts.length && !managed) main.append(node('span', facts.join('，'), 'vh'))
+    }
   }
 
   const ops = node('div', null, 'rowActs'), sid = sessionOf(r)
-  if (sid) ops.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
-  ops.append(iconButton('trash', '删除提醒：' + r.title, 'danger', () => removeReminder(r.id)))
-  const day = !showDate ? (repeats ? RECUR_LABELS[r.recurrence] : '') : dateSaid ? '' : repeats ? repeatText(r) : nearDate(r.date)
+  if (managed) {
+    ops.append(iconButton('jump', '前往账本调整或取消订阅：' + r.title, '', () => openLedgerSubscription(r.managedTarget || '')))
+  } else {
+    if (sid) ops.append(iconButton('jump', '回原会话', '', () => openSession(sid)))
+    ops.append(iconButton('trash', '删除提醒：' + r.title, 'danger', () => removeReminder(r.id)))
+  }
+  const day = !showDate
+    ? (repeats ? RECUR_LABELS[r.recurrence] : '')
+    : dateSaid ? '' : repeats ? repeatText(r) : nearDate(reminderTriggerDate(r))
   const when = [day, r.time || (day && !showDate ? '' : '全天')].filter(Boolean).join(' ')
   const side = node('div', null, 'remSide')
   side.append(node('span', when, 'at'), ops)
@@ -629,7 +699,7 @@ function paintHub() {
 function renderRemindersHub() {
   const today = Almanac.todayStr()
   const active = allReminders.filter(r => r.status === 'active'), done = allReminders.filter(r => r.status === 'done')
-  const byTime = (a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99'))
+  const byTime = (a, b) => (reminderTriggerDate(a) + (a.time || '99')).localeCompare(reminderTriggerDate(b) + (b.time || '99'))
   const once = active.filter(r => !r.recurrence || r.recurrence === 'none').sort(byTime)
   const group = (title, rows, { late = false, dateSaid = false } = {}) => {
     const box = node('section', null, 'group'), head = node('div', null, 'groupHead')
@@ -639,9 +709,9 @@ function renderRemindersHub() {
     return box
   }
   const groups = [
-    ['之前未完成', once.filter(r => r.date < today), { late: true }],
-    ['今天', once.filter(r => r.date === today), { dateSaid: true }],
-    ['接下来', once.filter(r => r.date > today)],
+    ['之前未完成', once.filter(r => reminderTriggerDate(r) < today), { late: true }],
+    ['今天', once.filter(r => reminderTriggerDate(r) === today), { dateSaid: true }],
+    ['接下来', once.filter(r => reminderTriggerDate(r) > today)],
     ['重复提醒', active.filter(r => r.recurrence && r.recurrence !== 'none').sort((a, b) => (a.time || '99').localeCompare(b.time || '99'))]
   ].filter(([, rows]) => rows.length)
   keepFocus($('activeRemList').parentElement, () => {
@@ -838,8 +908,9 @@ const readDraft = () => ({
 })
 
 async function loadDay(date, { discard = false } = {}) {
-  const seq = ++daySeq
+  const seq = ++daySeq, edit = calEpoch
   const fresh = await fetchDay(date)
+  if (discard && !discarding && edit !== calEpoch) return
   if (seq !== daySeq || date !== selectedDate) return
   revision = Math.max(revision, fresh.revision)
   // R-6. 新日期的足迹单独读取，期间不能显示或拼入上一天的会话。
@@ -900,6 +971,7 @@ async function browseMonth(year, month) {
 }
 
 async function selectDate(date) {
+  if (calStarting) await calendarReady
   const day = Almanac.parseDateStr(date)
   if (!day || day.year < 2000 || day.year > 2050) return
   const nav = ++navSeq
@@ -998,6 +1070,7 @@ async function saveDay({ leaving = false, explicit = false } = {}) {
     noteSave()
     setStatus('已保存', 'ok')
     window.Longe.calendarChanged()
+    void syncCalScratch()
   } catch (err) {
     setStatus('')
     noteSave(explainError(err))
@@ -1016,7 +1089,10 @@ async function discardDraft() {
   setBusy(true)
   lockEditor()
   try {
-    await loadDay(selectedDate, { discard: true })
+    const seq = calEpoch, date = selectedDate
+    await loadDay(date, { discard: true })
+    if (date !== loadedDate || seq !== calEpoch || isDirty()) return
+    if (!(await syncCalScratch()).saved) return setStatus('草稿还没清除，请稍后再试。', 'error')
     setStatus('已放弃草稿，载入最新内容', 'ok')
   } catch (err) { setStatus(explainError(err), 'error') }
   finally {
@@ -1057,7 +1133,11 @@ async function addMoment(text) {
   const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0')
   const date = selectedDate
   if (await act(() => ask('addMoment', { date, time, text: text.trim(), revision }), '已记下一条闪念') &&
-      $('momentInput').value === text) $('momentInput').value = ''
+      $('momentInput').value === text) {
+    $('momentInput').value = ''
+    fold()
+    void syncCalScratch()
+  }
 }
 
 function deleteMoment(momentId) {
@@ -1203,6 +1283,7 @@ function generateLocalDraftFromFootprint() {
   const draft = lines.join('\n').trim()
   area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + draft : draft
   updateSaveBtn()
+  markCalScratchDirty()
   setStatus('已本地生成草稿（尚未保存，可自行修改）', 'ok')
 }
 
@@ -1244,7 +1325,10 @@ async function runSearch() {
   }
   const rows = [
     ...(res.hits || []).map(h => go(h.date, `${nearDate(h.date)}${h.title ? ' · ' + h.title : ''}`, h.snippet || '')),
-    ...(res.reminders || []).map(r => go(r.date, `提醒 · ${r.title}`, `${nearDate(r.date)} ${r.time || '全天'}${r.notes ? ' · ' + r.notes : ''}`))
+    ...(res.reminders || []).map(r => {
+      const targetDate = reminderTriggerDate(r)
+      return go(targetDate, `提醒 · ${r.title}`, `${nearDate(targetDate)} ${r.time || '全天'}${r.notes ? ' · ' + r.notes : ''}`)
+    })
   ]
   searchList.replaceChildren(...rows.length ? rows : [node('p', `没有找到「${q}」。`, 'emptyHint')])
   rows.forEach((b, i) => { b.tabIndex = i ? -1 : 0 })
@@ -1350,8 +1434,8 @@ Controls.roam(grid, () => cellButtons, 7, async (step, i) => {
 })
 Controls.roam($('heatmapGrid'), () => heatCells, 7, null, true)
 
-$('dayTitleInput').oninput = updateSaveBtn
-$('journalBody').oninput = updateSaveBtn
+$('dayTitleInput').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
+$('journalBody').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
 $('dayTitleInput').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('journalBody').focus() } }
 $('saveDayBtn').onclick = () => void saveDay({ explicit: true })
 Controls.menu($('moreBtn'), [
@@ -1376,15 +1460,17 @@ function commitTag() {
 }
 $('tagWrap').addEventListener('focusin', fitTags)
 $('tagWrap').addEventListener('focusout', () => setTimeout(fitTags))
-$('tagInput').oninput = updateSaveBtn
+$('tagInput').oninput = () => { updateSaveBtn(); markCalScratchDirty() }
 $('tagInput').onkeydown = e => {
   if (e.key === 'Enter' && !e.isComposing) {
     e.preventDefault()
     commitTag()
+    markCalScratchDirty()
   } else if (e.key === 'Backspace' && !$('tagInput').value && draftTags.length && !locked()) {
     draftTags = draftTags.slice(0, -1)
     renderMoodAndTags()
     updateSaveBtn()
+    markCalScratchDirty()
   }
 }
 
@@ -1400,7 +1486,7 @@ const onEnter = (input, run) => {
 const composers = [...document.querySelectorAll('.composer:not(.form)')]
 let pressing = false
 const fold = () => setTimeout(() => {
-  if (!pressing) for (const box of composers) box.classList.toggle('open', box.contains(document.activeElement) || Controls.opensFrom(box) || [...box.querySelectorAll('input')].some(i => i.value))
+  if (!pressing) for (const box of composers) box.classList.toggle('open', box.contains(document.activeElement) || Controls.opensFrom(box) || [...box.querySelectorAll('input')].some(i => i.value) || !!box.querySelector('.chooser.set'))
 })
 for (const box of composers) {
   box.addEventListener('click', e => { if (!e.target.closest('button, input')) box.querySelector('input').focus() })
@@ -1408,14 +1494,36 @@ for (const box of composers) {
 }
 document.addEventListener('pointerdown', () => { pressing = true }, true)
 for (const type of ['pointerup', 'pointercancel', 'contextmenu']) document.addEventListener(type, () => { pressing = false; fold() }, true)
+$('momentInput').addEventListener('input', markCalScratchDirty)
 const submitMoment = () => void addMoment($('momentInput').value)
 $('momentAddBtn').onclick = submitMoment
 onEnter($('momentInput'), submitMoment)
 
 // 两处新建提醒：当天的一条，和总览里带日期的一条
 const setFullDate = Controls.dateField($('fullRemDate'))
+const reminderForms = {}
 function reminderForm(prefix, dateOf) {
-  const title = $(prefix + 'Title'), clock = Controls.timeField($(prefix + 'Time'), $(prefix + 'TimeBtn')), setRepeat = Controls.chooser($(prefix + 'Recur'), RECUR)
+  const title = $(prefix + 'Title'), clock = Controls.timeField($(prefix + 'Time'), $(prefix + 'TimeBtn'))
+  let setRepeat
+  setRepeat = Controls.chooser($(prefix + 'Recur'), RECUR, {
+    onPick: value => { setRepeat(value); fold(); markCalScratchDirty() }
+  })
+  title.addEventListener('input', markCalScratchDirty)
+  $(prefix + 'Time').addEventListener('input', markCalScratchDirty)
+  $(prefix + 'Time').addEventListener('change', markCalScratchDirty)
+  if (prefix === 'fullRem') $('fullRemDate').addEventListener('change', markCalScratchDirty)
+  const read = () => ({
+    title: title.value,
+    date: dateOf(),
+    time: $(prefix + 'Time').value,
+    recurrence: $(prefix + 'Recur').value
+  })
+  const apply = form => {
+    title.value = form.title || ''
+    if (prefix === 'fullRem' && typeof form.date === 'string' && Almanac.parseDateStr(form.date)) setFullDate(form.date)
+    if (typeof form.time === 'string') clock.set(form.time)
+    if (typeof form.recurrence === 'string' && RECUR.some(([v]) => v === form.recurrence)) setRepeat(form.recurrence)
+  }
   const submit = () => {
     const text = title.value, time = clock.read()
     if (!text.trim()) { title.focus(); return }
@@ -1431,11 +1539,14 @@ function reminderForm(prefix, dateOf) {
       title.value = ''
       clock.clear()
       setRepeat('none')
+      fold()
+      void syncCalScratch()
     })
   }
   $(prefix + 'AddBtn').onclick = submit
   onEnter(title, submit)
   onEnter($(prefix + 'Time'), submit)
+  reminderForms[prefix] = { read, apply }
 }
 reminderForm('quickRem', () => selectedDate)
 reminderForm('fullRem', () => $('fullRemDate').value || selectedDate)
@@ -1469,11 +1580,18 @@ window.addEventListener('longe:workspace', ({ detail }) => {
   if (detail.calendarUpdated.openToday) {
     switchTab('calendar')
     void selectDate(Almanac.todayStr())
+  } else if (typeof detail.calendarUpdated.openDate === 'string' && /^20\d{2}-\d{2}-\d{2}$/.test(detail.calendarUpdated.openDate)) {
+    const targetDate = detail.calendarUpdated.openDate
+    // D-127, R-103. Starting still restores the unsaved draft and its day; going elsewhere comes after that.
+    void calendarReady.then(() => busyDone).then(async () => {
+      await loadState(+targetDate.slice(0, 4), +targetDate.slice(5, 7))
+      await visit(targetDate)
+    }).catch(() => {})
   } else void busyDone.then(refreshAll).catch(() => {})
 })
 
 async function syncExternalChanges() {
-  if (busy || window.Longe.checking || window.Longe.signal.aborted) return
+  if (calStarting || busy || window.Longe.checking || window.Longe.signal.aborted) return
   void loadFootprint(selectedDate)
   try {
     const res = await ask('state', { year: viewYear, month: viewMonth })
@@ -1490,6 +1608,150 @@ window.Longe.signal.addEventListener('abort', () => {
   for (const el of document.querySelectorAll('button, input, textarea')) el.disabled = true
   setStatus('应用已停止或版本已变化', 'error')
 })
+
+// D-127, R-103. Temporary unsaved draft scratchpad for Calendar (journal + moment + reminder forms).
+let calEpoch = 0, calSavedEpoch = 0, calTimer = 0, calInFlight = null
+const calConflicts = []
+const journalContentKey = c => JSON.stringify([c.title, c.mood, c.tags, c.body])
+
+function buildCalScratch() {
+  const journal = !locked() && isDirty() ? { ...readDraft(), pendingTag: $('tagInput').value } : null
+  const moment = $('momentInput').value
+  const quickRem = reminderForms.quickRem.read(), fullRem = reminderForms.fullRem.read()
+  const hasReminder = r => r.title || r.time || r.recurrence !== 'none'
+  if (!journal && !moment && !hasReminder(quickRem) && !hasReminder(fullRem) && !calConflicts.length) return null
+  return {
+    kind: 'calendar.v1', date: loadedDate || selectedDate,
+    baseKey: journal ? journalContentKey(savedSnapshot) : null,
+    journal, moment,
+    quickRem: hasReminder(quickRem) ? quickRem : null,
+    fullRem: hasReminder(fullRem) ? fullRem : null,
+    // An unresolved journal must survive typing in a different form or on a different day.
+    conflicts: calConflicts
+  }
+}
+
+function markCalScratchDirty() {
+  if (window.Longe.checking || !window.Longe.draft) return
+  calEpoch++
+  window.Longe.draft.setDirty?.(true)
+  clearTimeout(calTimer)
+  if (!window.Longe.signal.aborted) calTimer = setTimeout(flushCalScratchNow, 400)
+}
+
+function syncCalScratch() {
+  markCalScratchDirty()
+  return flushCalScratchNow()
+}
+
+function flushCalScratchNow() {
+  clearTimeout(calTimer)
+  return calInFlight ||= persistCalScratch().finally(() => { calInFlight = null })
+}
+
+async function persistCalScratch() {
+  while (calSavedEpoch !== calEpoch) {
+    const ep = calEpoch, data = buildCalScratch()
+    try {
+      if (window.Longe.signal.aborted) throw new Error('DENIED')
+      if (data) await window.Longe.draft.write(data)
+      else await window.Longe.draft.clear()
+      calSavedEpoch = ep
+    } catch (err) {
+      if (ep === calEpoch) return { saved: false, hasUnsaved: !!data, reason: err?.message || 'UNAVAILABLE' }
+    }
+  }
+  window.Longe.draft?.setDirty?.(false)
+  return { saved: true, hasUnsaved: !!buildCalScratch() }
+}
+
+function applyCalJournalDraft(j) {
+  $('dayTitleInput').value = j.title || ''
+  $('journalBody').value = j.body || ''
+  $('tagInput').value = j.pendingTag || ''
+  draftMood = j.mood || ''
+  draftTags = Array.isArray(j.tags) ? [...j.tags] : []
+  renderMoodAndTags()
+  updateSaveBtn()
+  setStatus('已恢复未保存草稿', 'dirty')
+}
+
+function showCalConflictBanner() {
+  const banner = $('draftConflictBanner'), d = calConflicts[0]
+  banner.replaceChildren()
+  banner.hidden = !d
+  if (!d) return
+  const msg = node('p', d.date + ' 的日志已在别处更新。草稿还在，你可以恢复或复制。')
+  const acts = node('div', null, 'draftConflictActs')
+  const applyBtn = button('恢复到编辑区', 'btn primary', async () => {
+    if (busy || locked() || isDirty()) return setStatus('请先保存或放弃正在编辑的日志。', 'error')
+    // Restoring an earlier date must never replace the day the user has since selected.
+    if (d.date !== selectedDate) await selectDate(d.date)
+    if (calConflicts[0] !== d || busy || locked() || loadedDate !== d.date || isDirty()) return
+    calConflicts.shift()
+    showCalConflictBanner()
+    applyCalJournalDraft(d.journal)
+    markCalScratchDirty()
+  })
+  const copyBtn = button('复制草稿', 'btn', async () => {
+    const text = [d.journal.title, d.journal.body].filter(Boolean).join('\n\n')
+    try { await navigator.clipboard.writeText(text); copyBtn.textContent = '已复制草稿' }
+    catch {
+      const field = banner.querySelector('textarea') || node('textarea')
+      field.readOnly = true
+      field.setAttribute('aria-label', '草稿内容')
+      field.value = text
+      banner.append(field)
+      field.select()
+      setStatus('已选中草稿，请手动复制。')
+    }
+  })
+  const dropBtn = button('放弃草稿', 'btn', async () => {
+    if (calConflicts[0] !== d) return
+    calConflicts.shift()
+    if (!(await syncCalScratch()).saved) {
+      calConflicts.unshift(d)
+      return setStatus('草稿还没清除，请稍后再试。', 'error')
+    }
+    showCalConflictBanner()
+    setStatus('已放弃草稿')
+  })
+  acts.append(applyBtn, copyBtn, dropBtn)
+  banner.replaceChildren(msg, acts)
+  banner.hidden = false
+}
+
+async function restoreCalScratch() {
+  if (window.Longe.checking || window.Longe.signal.aborted || !window.Longe.draft) return
+  let saved
+  try { saved = await window.Longe.draft.read() } catch { return }
+  if (!saved?.exists || typeof saved.payload !== 'string' || window.Longe.signal.aborted) return
+  let d
+  try { d = JSON.parse(saved.payload) } catch { return }
+  if (!d || d.kind !== 'calendar.v1') return
+  if (d.date && Almanac.parseDateStr(d.date) && d.date !== selectedDate && (d.journal || d.moment || d.quickRem)) {
+    selectedDate = d.date
+    const y = +d.date.slice(0, 4), m = +d.date.slice(5, 7)
+    if (y !== viewYear || m !== viewMonth) await loadState(y, m)
+    else renderMonthGrid(true)
+    await loadDay(d.date, { discard: true })
+    if (window.Longe.signal.aborted) return
+  }
+  if (typeof d.moment === 'string' && !$('momentInput').value) $('momentInput').value = d.moment
+  for (const prefix of ['quickRem', 'fullRem']) {
+    const form = d[prefix]
+    if (!form || typeof form.title !== 'string' || $(prefix + 'Title').value) continue
+    reminderForms[prefix].apply(form)
+  }
+  fold()
+  if (Array.isArray(d.conflicts)) calConflicts.push(...d.conflicts.filter(c => c?.journal && Almanac.parseDateStr(c.date)))
+  if (d.journal && d.date === loadedDate) {
+    if (d.baseKey && d.baseKey !== journalContentKey(savedSnapshot)) {
+      calConflicts.push({ date: d.date, journal: d.journal })
+    } else applyCalJournalDraft(d.journal)
+  }
+  showCalConflictBanner()
+}
 
 lockEditor()
 setSpan(narrow.matches ? 'week' : 'month', true)
@@ -1510,12 +1772,23 @@ Vibe?.init({
     const area = $('journalBody')
     area.value = area.value.trim() ? area.value.trimEnd() + '\n\n' + text : text
     updateSaveBtn()
+    markCalScratchDirty()
     area.focus()
     setStatus('已将 Vibe Coding 痕迹填入当日日志草稿，确认后点击保存。', 'ok')
   }
 })
 placeTabs()
+window.Longe.draft?.onFlush(flushCalScratchNow)
 window.Longe.ready()
-if (!window.Longe.checking) {
-  void refreshAll().catch(err => setStatus(explainError(err), 'error'))
-}
+// Keep input locked until the previous date and its draft have both been read (A-188).
+const formFields = ['momentInput', 'quickRemTitle', 'quickRemTime', 'quickRemTimeBtn', 'quickRemRecur', 'fullRemTitle', 'fullRemDate', 'fullRemTime', 'fullRemTimeBtn', 'fullRemRecur']
+for (const id of formFields) $(id).disabled = true
+const calendarReady = window.Longe.checking ? Promise.resolve() : refreshAll().then(restoreCalScratch)
+  .catch(err => setStatus(explainError(err), 'error'))
+  .finally(() => {
+    calStarting = false
+    if (window.Longe.signal.aborted) return
+    for (const id of formFields) $(id).disabled = false
+    lockEditor()
+    updateSaveBtn()
+  })

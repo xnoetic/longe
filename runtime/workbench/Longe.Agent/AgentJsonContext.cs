@@ -118,7 +118,8 @@ internal sealed record ExportError(int Version, string Session, string Error);
 internal sealed record AvailabilityView(bool Available);
 internal sealed record SeqView(long Seq);
 internal sealed record CompressView(long Seq, int Before, int After, long[] References);
-internal sealed record SessionSeqView(string Session, long Seq);
+internal sealed record SessionSeqView(string Session, long Seq,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? DraftVersion = null);
 internal sealed record SeqRevisionView(long Seq, string Revision);
 internal sealed record SeqPhaseView(long Seq, JobState? Phase);
 internal sealed record PhaseView(JobState? Phase);

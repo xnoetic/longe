@@ -6,6 +6,13 @@
   "entry": "index.html",
   "contract": ">=1.0.0 <2.0.0",
   "capabilities": [],
+  "consumes": [
+    {
+      "interface": "longe.calendar.reminder@1",
+      "scope": ["syncManagedReminders"],
+      "providers": "one"
+    }
+  ],
   "provides": [
     {
       "interface": "longe.resource.read@1",

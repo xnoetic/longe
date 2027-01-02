@@ -2407,7 +2407,7 @@ async function scoped(target,payload,data) {
   }
   const asked=target.asked=(target.asked || 0)+1
   try {
-    const result=await request('service',op,input)
+    const result=await trackDraftWrite(target,op,input,request('service',op,input))
     if (target.pendingDraft===session && op==='draft') delete target.pendingDraft
     if (live() && target===homePage()) {
       if (op==='list') {
@@ -2505,12 +2505,47 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
           removeEventListener('message',receive)
           const port = event.ports[0]
           port.onmessage = ({data}) => {
+            if (data.flushDraft != null) {
+              const reqId = data.flushDraft
+              ;(async () => {
+                try {
+                  if (draftFlushHandler) {
+                    port.postMessage({ flushAck: reqId })
+                    const res = await draftFlushHandler()
+                    port.postMessage({
+                      flushReply: reqId,
+                      saved: res?.saved !== false,
+                      hasUnsaved: !!res?.hasUnsaved,
+                      reason: res?.reason || null
+                    })
+                    return
+                  }
+                  if (checking || isWorkbench) {
+                    port.postMessage({ flushReply: reqId, saved: true, hasUnsaved: false, reason: null })
+                    return
+                  }
+                  port.postMessage({ flushAck: reqId })
+                  const res = await flushGenericNow()
+                  port.postMessage({ flushReply: reqId, ...res })
+                } catch (err) {
+                  port.postMessage({
+                    flushReply: reqId,
+                    saved: false,
+                    hasUnsaved: true,
+                    reason: err?.message || 'UNAVAILABLE'
+                  })
+                }
+              })()
+              return
+            }
+            if (data.applyGenericDraft === true) { applyPendingGenericDraft(); return }
+            if (data.discardGenericDraft === true) { discardPendingGenericDraft(); return }
             if (data.stopped === true) return stop()
             if (data.surfaceDelivered) { window.dispatchEvent(new CustomEvent('longe:surface',{detail:data.surfaceDelivered})); return }
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.active === true || data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.active === true || data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.ledgerFocus || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -2550,6 +2585,179 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ leaving:true }) })
       })
       const checking = ${checking}
+      const isWorkbench = ${!!workbench}
+      // D-127, R-103. Structured draft API + generic DOM fallback for non-adapted pages.
+      let draftFlushHandler = null
+      let knownRevision = null, initialValues = new Map()
+      const dirtyFields = new Map()
+      let inputEpoch = 0, savedEpoch = 0, genericTimer = 0, genericInFlight = null
+      let restoring = false, pendingConflictDraft = null, readyCalled = false
+      let genericRead = null, formalSave = null, genericHasDraft = false
+      function isDraftableControl(el) {
+        if (!el || el.nodeType !== 1 || el.disabled || el.readOnly) return false
+        if (el.hasAttribute('data-longe-no-draft') || el.closest?.('[data-longe-no-draft]')) return false
+        const ac = (el.getAttribute('autocomplete') || '').toLowerCase()
+        if (ac.includes('password') || ac.includes('one-time-code')) return false
+        const tag = el.tagName
+        if (tag === 'TEXTAREA') return true
+        if (tag === 'INPUT') {
+          const type = (el.getAttribute('type') || 'text').toLowerCase()
+          if (['password','hidden','file','button','submit','reset','image','checkbox','radio'].includes(type)) return false
+          return true
+        }
+        return !!el.isContentEditable
+      }
+      function controlKey(el) {
+        if (el.id) return '#' + el.id
+        const tag = el.tagName.toLowerCase()
+        if (el.name) return tag + '[name=' + el.name + ']'
+        const aria = el.getAttribute('aria-label')
+        if (aria) return tag + '[aria=' + aria + ']'
+        const list = [...document.querySelectorAll(tag)]
+        return tag + ':' + list.indexOf(el)
+      }
+      function findControl(key) {
+        for (const el of document.querySelectorAll('textarea, input, [contenteditable]'))
+          if (isDraftableControl(el) && controlKey(el) === key) return el
+        return null
+      }
+      const readControl = el => el.isContentEditable ? (el.textContent ?? '') : (el.value ?? '')
+      function writeControl(el, val) {
+        restoring = true
+        try {
+          if (el.isContentEditable) el.textContent = val
+          else el.value = val
+          el.dispatchEvent(new Event('input', { bubbles: true }))
+          el.dispatchEvent(new Event('change', { bubbles: true }))
+        } finally { restoring = false }
+      }
+      function controlSnapshot() {
+        const values = new Map()
+        for (const el of document.querySelectorAll('textarea, input, [contenteditable]'))
+          if (isDraftableControl(el)) values.set(controlKey(el), readControl(el))
+        return values
+      }
+      function postDraft(data) {
+        available.then(port => {
+          try { port.postMessage(data) } catch {}
+        })
+      }
+      function notifyDraftState(unsaved) {
+        postDraft({ draftState: { unsaved: !!unsaved } })
+      }
+      function scheduleGenericWrite() {
+        clearTimeout(genericTimer)
+        genericTimer = setTimeout(flushGenericNow, 400)
+      }
+      // A-188..190. The only clean receipt is for the last edit. A new input may
+      // arrive while a read, a debounced write or a formal save is still pending.
+      async function flushGenericNow() {
+        clearTimeout(genericTimer)
+        try {
+          if (genericRead) await genericRead
+          if (formalSave) await formalSave.catch(() => {})
+          while (savedEpoch !== inputEpoch) {
+            if (pendingConflictDraft) throw new Error('DRAFT_CHANGED')
+            if (lifetime.signal.aborted) throw new Error('DENIED')
+            if (!genericInFlight) genericInFlight = writeGenericDraft().finally(() => { genericInFlight = null })
+            await genericInFlight
+          }
+          notifyDraftState(false)
+          return { saved:true, hasUnsaved:false }
+        } catch (err) {
+          return { saved:false, hasUnsaved:dirtyFields.size > 0, reason:err.message }
+        }
+      }
+      async function writeGenericDraft() {
+        const epoch = inputEpoch
+        if (dirtyFields.size) {
+          const payload = JSON.stringify({ kind:'longe.dom.v1', baseRevision:knownRevision, fields:Object.fromEntries(dirtyFields) })
+          await call('draft.write', payload)
+          genericHasDraft = true
+        } else if (genericHasDraft) {
+          await call('draft.clear')
+          genericHasDraft = false
+        }
+        savedEpoch = epoch
+      }
+      function restoreFields(fields) {
+        for (const [key, value] of Object.entries(fields)) {
+          const el = findControl(key)
+          if (!el || typeof value !== 'string' || value === initialValues.get(key)) continue
+          writeControl(el, value)
+          dirtyFields.set(key, value)
+        }
+      }
+      function applyPendingGenericDraft() {
+        if (!pendingConflictDraft || lifetime.signal.aborted) return
+        restoreFields(pendingConflictDraft.fields)
+        pendingConflictDraft = null
+        postDraft({ draftResolved:true })
+        inputEpoch++
+        notifyDraftState(true)
+        scheduleGenericWrite()
+      }
+      async function discardPendingGenericDraft() {
+        const epoch = inputEpoch
+        try { await call('draft.clear') }
+        catch { postDraft({ draftError:'草稿未能放弃。请保留当前内容，重新打开后再试。' }); return }
+        genericHasDraft = false
+        if (!pendingConflictDraft && epoch === inputEpoch) {
+          for (const key of dirtyFields.keys()) {
+            const el = findControl(key)
+            if (el) writeControl(el, initialValues.get(key) ?? '')
+          }
+          dirtyFields.clear()
+          savedEpoch = inputEpoch
+        }
+        pendingConflictDraft = null
+        postDraft({ draftResolved:true })
+        notifyDraftState(savedEpoch !== inputEpoch)
+        if (savedEpoch !== inputEpoch) scheduleGenericWrite()
+      }
+      function initGenericDraft() {
+        if (!genericRead && !checking && !isWorkbench && !draftFlushHandler && !lifetime.signal.aborted)
+          genericRead = readGenericDraft()
+      }
+      async function readGenericDraft() {
+        if (!inputEpoch) initialValues = controlSnapshot()
+        let parsed
+        try {
+          const res = await call('draft.read')
+          if (!res?.exists || typeof res.payload !== 'string') return
+          parsed = JSON.parse(res.payload)
+        } catch { return }
+        if (draftFlushHandler || lifetime.signal.aborted || parsed?.kind !== 'longe.dom.v1' || !parsed.fields || typeof parsed.fields !== 'object') return
+        genericHasDraft = true
+        if (inputEpoch || (Number.isSafeInteger(parsed.baseRevision) && parsed.baseRevision !== knownRevision)) {
+          pendingConflictDraft = parsed
+          postDraft({ draftConflict: { fields:parsed.fields, edited:inputEpoch > 0 } })
+          return
+        }
+        restoreFields(parsed.fields)
+        if (dirtyFields.size) postDraft({ draftConflict:{ restored:true } })
+      }
+      function onGenericInput(e) {
+        if (checking || isWorkbench || draftFlushHandler || restoring) return
+        const el = e.target
+        if (!isDraftableControl(el)) return
+        const key = controlKey(el)
+        const val = readControl(el)
+        const base = initialValues.get(key) ?? ''
+        if (val === (dirtyFields.get(key) ?? base)) return
+        if (val === base) dirtyFields.delete(key)
+        else dirtyFields.set(key, val)
+        inputEpoch++
+        notifyDraftState(dirtyFields.size > 0)
+        if (!lifetime.signal.aborted) scheduleGenericWrite()
+      }
+      document.addEventListener('input', onGenericInput, true)
+      document.addEventListener('change', onGenericInput, true)
+      // Only use the load fallback for static HTML apps or apps that never call Longe.ready().
+      addEventListener('load', () => {
+        if (document.scripts.length === 1) void initGenericDraft()
+        else setTimeout(() => { if (!readyCalled && !genericRead) void initGenericDraft() }, 600)
+      }, { once: true })
       let announced = false
       const announce = ready => {
         if (!checking || announced) return
@@ -2626,7 +2834,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
         calendarExportIcs:(text,name)=>call('calendarExportIcs',{text,name}),
         calendarResolveReminder:(id,action)=>call('calendarResolveReminder',{id,action}),
+        calendarOpenLedgerSubscription:subscriptionId=>call('calendarOpenLedgerSubscription',{subscriptionId}),
         calendarChanged:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ calendarChanged:true }) }) },
+        // D-150 / Ledger R-10. Host-trusted Ledger <-> Calendar subscription reminder sync & deep link.
+        ledgerCalendarStatus:()=>call('ledgerCalendarStatus',{}),
+        ledgerCalendarSync:payload=>call('ledgerCalendarSync',payload),
+        ledgerOpenCalendar:date=>call('ledgerOpenCalendar',{date}),
         // M15 #334 (S-82, R-87). Open a registered longe:// pointer via the Host kind registry (never spoofed apps).
         openReference:uri=>call('openReference',uri),
         // S-27. Asks the Host window to check again or to show the details. It can change nothing else.
@@ -2634,14 +2847,54 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         focus:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ focus:true }) }) },
         panelSummary:summary=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ panelSummary:summary }) }) },
         ready:()=>{
+          readyCalled = true
           announce(true)
           if (!readyToReceive) {
             readyToReceive = true
             while (queued.length && !lifetime.signal.aborted)
               window.dispatchEvent(new CustomEvent('longe:workspace',{detail:queued.shift()}))
           }
+          void initGenericDraft()
         },
-        read:()=>call('data.read'), save:(text,revision)=>call('data.write',text,revision),
+        read:()=>call('data.read').then(data => {
+          if (Number.isSafeInteger(data?.revision)) knownRevision = data.revision
+          return data
+        }),
+        save:(text,revision)=>{
+          if (checking || isWorkbench || draftFlushHandler) return call('data.write',text,revision)
+          const submitted = controlSnapshot(), epoch = inputEpoch
+          const save = call('data.write',text,revision).then(data => {
+            if (Number.isSafeInteger(data?.revision)) knownRevision = data.revision
+            initialValues = submitted
+            if (epoch === inputEpoch) dirtyFields.clear()
+            else {
+              for (const [key, before] of submitted) {
+                const el = findControl(key)
+                if (!el) continue
+                const value = readControl(el)
+                if (value === before) dirtyFields.delete(key)
+                else dirtyFields.set(key, value)
+              }
+            }
+            if (!pendingConflictDraft) postDraft({ draftResolved:true })
+            // Also invalidate an older temporary write which is still in transit.
+            inputEpoch++
+            if (!dirtyFields.size && pendingConflictDraft) savedEpoch = inputEpoch
+            notifyDraftState(dirtyFields.size > 0)
+            void flushGenericNow()
+            return data
+          })
+          formalSave = save
+          return save.finally(() => { if (formalSave === save) formalSave = null })
+        },
+        // D-127, R-103. Host-isolated per-application temporary UI scratchpad.
+        draft: Object.freeze({
+          read: () => call('draft.read'),
+          write: value => call('draft.write', typeof value === 'string' ? value : JSON.stringify(value)),
+          clear: () => call('draft.clear'),
+          setDirty: notifyDraftState,
+          onFlush: fn => { draftFlushHandler = typeof fn === 'function' ? fn : null }
+        }),
         // R-36. provide({ [interface]: { [operation]: async input => output } }) answers calls from now on.
         // call() reaches whoever the user wired; a refusal carries a code, never who that is.
         provide:table=>{
@@ -2701,9 +2954,13 @@ function runTrial(copy) {
         if (typeof data?.ready === 'boolean') return stop(data.ready)
         if (!Number.isSafeInteger(data?.id)) return
         const reply = result => port.postMessage({ id:data.id,...result })
-        // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
+        // R-34, R-38, R-79, R-103. Nothing is wired and no outbound network or scratchpad request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending' || data.operation === 'githubMergeCheck') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' ||
+            data.operation === 'draft.read' || data.operation === 'draft.write' || data.operation === 'draft.clear' ||
+            data.operation === 'githubAction' || data.operation === 'githubReconcile' ||
+            data.operation === 'githubPending' || data.operation === 'githubMergeCheck')
+          return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2961,7 +3218,150 @@ async function runGitHubActionBridge(appKey, generation, leaseToken, action, inp
 
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
+let flushSeq = 0
+// D-127. Ephemeral in-memory Web Locks presence guard (zero browser storage, immune to background-tab throttling).
+function holdDraftPresence(key) {
+  if (!navigator.locks?.request) return { ready: Promise.resolve(), release() {} }
+  let releaseLock = null
+  let released = false
+  let markReady
+  const ready = new Promise(r => { markReady = r })
+  navigator.locks.request('longe:draft-open:' + key, { mode: 'shared' }, () => {
+    markReady()
+    if (released) return
+    return new Promise(r => { releaseLock = r })
+  }).catch(() => { markReady() })
+  return {
+    ready,
+    release() {
+      released = true
+      if (releaseLock) { releaseLock(); releaseLock = null }
+    }
+  }
+}
+async function isAppOpenElsewhere(key, ownReady) {
+  if (!navigator.locks?.query) return false
+  try {
+    if (ownReady) await ownReady
+    const state = await navigator.locks.query()
+    const lockName = 'longe:draft-open:' + key
+    return (state.held || []).filter(item => item.name === lockName).length > 1
+  } catch {
+    return false
+  }
+}
+// A-190. Track only a bounded Host request, never a promise supplied by the app.
+function trackDraftWrite(page, operation, input, task) {
+  if (operation !== 'draft' && !(operation === 'create' && typeof input?.initialDraft === 'string')) return task
+  page.draftWrite = task
+  const done = () => { if (page.draftWrite === task) page.draftWrite = null }
+  task.then(done, done)
+  return task
+}
+// R-103. Keep the revision on the Host side. A page may only replace a draft it
+// read or wrote itself. Queue each page's calls so the next write sees its receipt.
+function draftOperation(page, data) {
+  const operation = data.operation.slice(6)
+  const work = (page.draftQueue || Promise.resolve()).then(async () => {
+    if (page.expired || connection.ended || !page.port) throw failure('DENIED')
+    if (operation === 'read' && await isAppOpenElsewhere(page.key, page.draftPresence.ready))
+      return { exists:false, payload:null, updatedAt:null }
+    if (operation === 'write' && typeof data.text !== 'string') throw failure('BAD_INPUT')
+    const request = api('draft', {
+      ...page.lease, operation, payload:operation === 'write' ? data.text : null,
+      expectedRevision:page.draftRevision ?? null
+    })
+    const value = await (operation === 'read' ? request : trackDraftWrite(page, 'draft', null, request))
+    page.draftRevision = value.revision ?? null
+    return value
+  })
+  page.draftQueue = work.catch(() => {})
+  return work
+}
+function draftMessage(page, data) {
+  if (data?.flushAck != null) page.flushWaiters?.get(data.flushAck)?.ack()
+  else if (data?.flushReply != null) {
+    page.flushWaiters?.get(data.flushReply)?.finish({
+      saved:data.saved !== false, hasUnsaved:!!data.hasUnsaved, reason:data.reason || null
+    })
+  } else if (data?.draftState) page.lastKnownUnsaved = !!data.draftState.unsaved
+  else if (data?.draftConflict) showDraftConflict(page, data.draftConflict)
+  else if (data?.draftResolved) {
+    page.conflictBanner.hidden = true
+    page.conflictBanner.replaceChildren()
+  } else if (data?.draftError) {
+    const status = page.conflictBanner.querySelector('p')
+    if (status) status.textContent = data.draftError
+  } else return false
+  return true
+}
+function settleFlushWaiters(page, result) {
+  if (!page.flushWaiters) return
+  for (const waiter of page.flushWaiters.values()) waiter.finish(result)
+  page.flushWaiters.clear()
+}
+function askPageFlush(page, { closing = false } = {}) {
+  const timeoutMs = 300, activeTimeoutMs = 1500
+  if (!page.port) return Promise.resolve({ saved: !page.lastKnownUnsaved, hasUnsaved: !!page.lastKnownUnsaved, reason: 'OFFLINE' })
+  return new Promise(resolve => {
+    const reqId = ++flushSeq
+    if (!page.flushWaiters) page.flushWaiters = new Map()
+    let settled = false, acknowledged = false, waitedForWrite = false
+    const onTimeout = () => {
+      // A-190, A-192. A pending Host write is bounded by api() timeout, not a
+      // failed handshake (even if debounce started it before flushAck arrived).
+      // Wait for this one bounded API call and allow activeTimeoutMs for flushReply.
+      // Native shutdown has a separate deadline and must get our result first.
+      if (closing && !waitedForWrite && page.draftWrite && !page.expired) {
+        waitedForWrite = true
+        const delivered = () => { if (!settled) timer = setTimeout(onTimeout, activeTimeoutMs) }
+        page.draftWrite.then(delivered, delivered)
+        return
+      }
+      // Unresponsive page with no known unsaved edits closes cleanly; if edits were known unsaved, warn.
+      finish(page.lastKnownUnsaved
+        ? { saved: false, hasUnsaved: true, reason: 'TIMEOUT' }
+        : { saved: true, hasUnsaved: false, reason: null })
+    }
+    let timer = setTimeout(onTimeout, timeoutMs)
+    const finish = result => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      page.flushWaiters?.delete(reqId)
+      resolve(result)
+    }
+    const ack = () => {
+      if (settled || acknowledged) return
+      acknowledged = true
+      clearTimeout(timer)
+      timer = setTimeout(onTimeout, activeTimeoutMs)
+    }
+    page.flushWaiters.set(reqId, { finish, ack })
+    try {
+      page.port.postMessage({ flushDraft: reqId })
+    } catch {
+      finish(page.lastKnownUnsaved
+        ? { saved: false, hasUnsaved: true, reason: 'OFFLINE' }
+        : { saved: true, hasUnsaved: false, reason: null })
+    }
+  })
+}
+// D-127. Expose bounded flush hook for native macOS shell before Cmd+Q shutdown.
+window.__longeFlushDrafts = async () => {
+  const results = await Promise.all([...pages].map(page => askPageFlush(page)))
+  return results.every(result => !result.hasUnsaved || result.saved)
+}
+window.addEventListener('pagehide', () => {
+  for (const page of pages) {
+    if (page.port && !page.expired) {
+      try { page.port.postMessage({ flushDraft: 0 }) } catch {}
+    }
+  }
+})
 function releasePage(page) {
+  settleFlushWaiters(page, { saved: true, hasUnsaved: false, reason: null })
+  page.draftPresence?.release()
   page.networkAbort?.abort()
   dismissAuthority(page)
   page.wiring?.leave()
@@ -2979,6 +3379,7 @@ function expirePages() {
     if (connection.ended) page.banner.hidden = true
     if (page.expired || (!connection.ended && runningVersion(page))) continue
     page.expired = true
+    page.draftPresence?.release()
     page.networkAbort?.abort()
     dismissAuthority(page)
     page.wiring?.leave()
@@ -2987,31 +3388,82 @@ function expirePages() {
     if (page===active) notice()
   }
 }
-function requestClose(page) {
-  if (isBusy() || !pages.has(page)) return
+function closePageNow(page) {
+  if (!pages.has(page)) return
+  const wasActive = active===page
+  // Continue with the next tab, or the previous one at the end of the list.
+  // Closing a main document should never take a visible companion out of its slot.
+  const candidates = [...pages].filter(p=>p!==companion || !workspace.side)
+  const index = candidates.indexOf(page)
+  const neighbor = candidates[index+1] || candidates[index-1]
+  if (page===companion) {
+    sideRequest++
+    companion = null
+    workspace.showSide(false)
+  }
+  releasePage(page)
+  if (!wasActive) draw()
+  else if (neighbor) activate(neighbor)
+  else navigate('library')
+  el('title').focus({preventScroll:true})
+}
+// D-127, R-103. Flush temporary draft before closing and close directly with no modal.
+// Only prompt when unpersisted input genuinely failed to save (storage paused, disconnected, expired or oversized).
+async function requestClose(page) {
+  if (isBusy() || !pages.has(page) || page.closing) return
   el('pagesMenu').hidePopover()
-  modal('关闭「'+page.name+'」的页面？',[
-    node('p','未保存的内容会丢失。关闭页面不会停用应用。')
-  ],[button('取消',close,'secondary'),button('关闭页面',() => {
+  let flushResult = { saved: true, hasUnsaved: false, reason: null }
+  if (page.port) {
+    page.closing = true
+    try { flushResult = await askPageFlush(page, { closing:true }) }
+    finally { page.closing = false }
+  }
+  if (!pages.has(page)) return
+  if (!flushResult.hasUnsaved || flushResult.saved) {
+    closePageNow(page)
+    return
+  }
+  confirmDraftLoss(page, flushResult, () => closePageNow(page))
+}
+function confirmDraftLoss(page, flushResult, onClose) {
+  const detail =
+    flushResult.reason === 'DRAFT_CHANGED' ? '草稿已在另一扇窗口更新。' :
+    flushResult.reason === 'STORAGE_PAUSED' ? '本机已暂停写入。' :
+    flushResult.reason === 'DRAFT_TOO_LARGE' ? '内容超出了草稿容量。' :
+    page.expired ? '应用已停止。' : connection.ended || flushResult.reason === 'OFFLINE' ? '连接已断开。' : ''
+  const stay = button('留下',close,'primary')
+  const uncertain = flushResult.reason === 'TIMEOUT'
+  modal('「'+page.name+'」' + (uncertain ? '的草稿还未确认存好' : '有内容未能暂存'),[
+    node('p',uncertain ? '现在关闭可能丢失刚输入的内容。可以留下来，稍后再试。'
+      : detail + '现在关闭会丢失刚输入的内容。可以留下来，先复制一份。')
+  ],[button('仍要关闭',() => {
     if (isBusy()) return
     close()
-    const wasActive = active===page
-    // Continue with the next tab, or the previous one at the end of the list.
-    // Closing a main document should never take a visible companion out of its slot.
-    const candidates = [...pages].filter(p=>p!==companion || !workspace.side)
-    const index = candidates.indexOf(page)
-    const neighbor = candidates[index+1] || candidates[index-1]
-    if (page===companion) {
-      sideRequest++
-      companion = null
-      workspace.showSide(false)
-    }
-    releasePage(page)
-    if (!wasActive) draw()
-    else if (neighbor) activate(neighbor)
-    else navigate('library')
-    el('title').focus({preventScroll:true})
-  },'primary')])
+    onClose()
+  },'secondary'),stay])
+  stay.focus()
+}
+function showDraftConflict(page, conflict) {
+  if (!page.conflictBanner) return
+  const text = Object.values(conflict?.fields || {}).filter(v => typeof v === 'string' && v).join('\n\n')
+  const copyBtn = button('复制草稿', async () => {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      copyBtn.textContent = '已复制草稿'
+    } catch { notice('复制失败，请恢复到编辑区后手动复制。', true) }
+  }, 'secondary')
+  const actions = node('div', null, 'draftConflictActions')
+  if (!conflict.restored) actions.append(button('恢复到编辑区', () => {
+    page.port?.postMessage({ applyGenericDraft:true })
+  }, 'primary'), copyBtn)
+  actions.append(button('放弃草稿', () => {
+    page.port?.postMessage({ discardGenericDraft:true })
+  }, 'secondary'))
+  const detail = conflict.restored ? '已恢复未保存的草稿。' : conflict.edited
+    ? '此处已有新输入。恢复草稿会替换当前输入。' : '正式内容已在别处更新。可以恢复或复制之前的草稿。'
+  page.conflictBanner.replaceChildren(node('p', detail), actions)
+  page.conflictBanner.hidden = false
 }
 function namedIcon(id,label,fn) {
   const b = button(null,fn,'icon')
@@ -3306,9 +3758,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   const banner = node('p','应用已停止或版本已改变。请复制未保存的内容，再重新打开。','pageWarning')
   banner.setAttribute('role','status')
   banner.hidden = true
+  const conflictBanner = node('div',null,'draftConflict')
+  conflictBanner.setAttribute('role','status')
+  conflictBanner.hidden = true
   pane.hidden = true
   const nonce = nextId()
-  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,
+  const target = { key:app.key, name:app.name, generation:payload.generation,pane,banner,conflictBanner,
+    draftPresence:holdDraftPresence(app.key),
     networkAbort:new AbortController(),
     lease:{ key:app.key,generation:payload.generation,token:payload.token } }
   pages.add(target)
@@ -3334,6 +3790,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           dismissPopoversOnFramePress()
         return
       }
+      if (draftMessage(target, data)) return
       if (data?.blank === true && target === homePage() && !target.expired) {
         if (target.tutorial) dismissAuthority(target)
         delete target.pendingDraft
@@ -3477,7 +3934,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
         return
       }
-      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs' || operation==='calendarOpenLedgerSubscription') {
         const isBundledCalendar = app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
@@ -3539,6 +3996,56 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
           return
         }
+        if (operation === 'calendarOpenLedgerSubscription') {
+          if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+          const subId = typeof data.text?.subscriptionId === 'string' ? data.text.subscriptionId.trim() : ''
+          if (subId.length > 80 || /[\u0000-\u001f\u007f]/.test(subId)) return reply({error:'BAD_INPUT'})
+          const ledgerApp = bundledLedgerApp()
+          if (!ledgerApp || !ledgerApp.running) return reply({error:'UNAVAILABLE'})
+          try {
+            await openApp(ledgerApp)
+            notifyBundledLedger({ openSubscription: subId })
+            reply({value:{ ok:true }})
+          } catch (e) {
+            reply({error:e.code || 'UNAVAILABLE'})
+          }
+          return
+        }
+      }
+      if (operation==='ledgerCalendarStatus' || operation==='ledgerCalendarSync' || operation==='ledgerOpenCalendar') {
+        const isBundledLedger = app.id === 'ai.longe.zhangben' && snapshot?.bundled?.some(item => item.key === target.key)
+        if (target.expired || !isBundledLedger) return reply({error:'DENIED'})
+        if (operation === 'ledgerCalendarStatus') {
+          try { reply({value:await api('ledger/calendar/status')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if (operation === 'ledgerCalendarSync') {
+          const payload = data.text && typeof data.text === 'object' ? data.text : null
+          if (!payload || !Array.isArray(payload.items)) return reply({error:'BAD_INPUT'})
+          try {
+            const res = await api('ledger/calendar/sync', { items: payload.items })
+            scheduleCalendarAlertRefresh()
+            notifyBundledCalendar({ refresh: true })
+            reply({value:res})
+          } catch (e) {
+            reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})})
+          }
+          return
+        }
+        if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        const date = typeof data.text?.date === 'string' ? data.text.date.trim() : ''
+        if (date && !/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+        const cal = bundledCalendarApp()
+        if (!cal || !cal.running) return reply({error:'UNAVAILABLE'})
+        try {
+          await openApp(cal)
+          notifyBundledCalendar(date ? { openDate: date } : { openToday: true })
+          reply({value:{ ok:true }})
+        } catch (e) {
+          reply({error:e.code || 'UNAVAILABLE'})
+        }
+        return
       }
       if (operation==='calendarResolveReminder') {
         if (target !== homePage() || target.expired) return reply({error:'DENIED'})
@@ -3677,6 +4184,16 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
+      if (operation==='draft.read' || operation==='draft.write' || operation==='draft.clear') {
+        if (target.expired || connection.ended) return reply({ error:'DENIED' })
+        try {
+          reply({ value:await draftOperation(target, data) })
+        } catch (error) {
+          if (error.code === 'DENIED' && !runningVersion(target)) expirePages()
+          reply({ error:error.code || 'UNAVAILABLE' })
+        }
+        return
+      }
       // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
       if (['githubAction','githubReconcile','githubPending','githubMergeCheck','githubOpenUrl'].includes(operation) &&
           !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
@@ -3767,6 +4284,16 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         delete target.pendingReference
         deliverReference(target,pendingReference)
       }
+      if (target.pendingCalendarUpdated) {
+        const pendingCalendarUpdated = target.pendingCalendarUpdated
+        delete target.pendingCalendarUpdated
+        try { target.port.postMessage({ calendarUpdated: pendingCalendarUpdated }) } catch {}
+      }
+      if (target.pendingLedgerFocus) {
+        const pendingLedgerFocus = target.pendingLedgerFocus
+        delete target.pendingLedgerFocus
+        try { target.port.postMessage({ ledgerFocus: pendingLedgerFocus }) } catch {}
+      }
     }
   }
   window.addEventListener('message',target.bind)
@@ -3780,7 +4307,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
   })
   const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
   frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity,app.key===snapshot.home?.key)
-  pane.append(banner,frame)
+  pane.append(banner,conflictBanner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
 }
@@ -4077,12 +4604,34 @@ async function handleNoteCapture(session, answerSeq) {
 function bundledCalendarApp() {
   return snapshot?.applications?.find(a => a.id === 'ai.longe.rili' && snapshot?.bundled?.some(b => b.key === a.key)) || null
 }
+function bundledLedgerApp() {
+  return snapshot?.applications?.find(a => a.id === 'ai.longe.zhangben' && snapshot?.bundled?.some(b => b.key === a.key)) || null
+}
 function notifyBundledCalendar(payload) {
   const cal = bundledCalendarApp()
   if (!cal) return
   for (const p of pages) {
-    if (!p.expired && p.port && p.key === cal.key) {
-      try { p.port.postMessage({ calendarUpdated: payload }) } catch {}
+    if (!p.expired && p.key === cal.key) {
+      if (p.port) {
+        try { p.port.postMessage({ calendarUpdated: payload }) } catch {}
+      } else {
+        // A plain refresh must not replace the day somebody asked to see.
+        if (!p.pendingCalendarUpdated?.openDate && !p.pendingCalendarUpdated?.openToday || payload.openDate || payload.openToday)
+          p.pendingCalendarUpdated = payload
+      }
+    }
+  }
+}
+function notifyBundledLedger(payload) {
+  const ledgerApp = bundledLedgerApp()
+  if (!ledgerApp) return
+  for (const p of pages) {
+    if (!p.expired && p.key === ledgerApp.key) {
+      if (p.port) {
+        try { p.port.postMessage({ ledgerFocus: payload }) } catch {}
+      } else {
+        p.pendingLedgerFocus = payload
+      }
     }
   }
 }
@@ -5008,6 +5557,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
+      drafts: { holdDraftPresence, askPageFlush, draftMessage, draftOperation, trackDraftWrite, confirmDraftLoss },
       present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       copyGeneratedUi:surfaceCopies.copy,
