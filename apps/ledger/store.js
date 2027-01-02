@@ -1,4 +1,4 @@
-// D-141 / Ledger R-2..R-5 · 账本后台程序通信、分段读写、自动保存与多窗冲突保护
+// D-143 / Ledger R-2..R-5 · 账本后台程序通信、分段读写、自动保存与多窗冲突保护
 const PART = 45000
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()

@@ -6,18 +6,18 @@
 
 | 主线 | 阶段 | 备注 |
 | --- | --- | --- |
-| F-1 | 提出 | D-141。实现纯桌面白瓷 UI「账本」与影青釉池趋势仪。 |
-| F-2 | 提出 | 账户叠卡、余额校准、内部划转、明细筛选删除、CSV 导入导出与预算联动。 |
-| F-3 | 提出 | 后台工作进程原子持久化、修订冲突、每日副本及 `longe.resource.read@1` 只读投影。 |
+| F-1 | 验收通过 | D-143。纯桌面白瓷 UI「账本」、影青釉池半年趋势仪、翻页结余、预算进度、分类环图、明暗宿主主题同步及清琉双墨图标；已在 macOS arm64 通过 `ledger-model.test.mjs`、`ledger.test.mjs`（含明暗真机截图目检）、`bundled.test.mjs`、`desk.test.mjs`、`check-typography.py` 与 `check-workspace.sh`。Linux、Windows 实机与桌面版 WKWebView 实测未验证。 |
+| F-2 | 验收通过 | D-143。三叠账户卡、余额校准、内部划转、明细筛选删除、CSV 导入导出（含公式注入中和）与总预算/分项预算联动；已在 macOS arm64 通过 `ledger-model.test.mjs` 与 `ledger.test.mjs`。Linux、Windows 未验证。 |
+| F-3 | 验收通过 | D-143。后台工作进程分片原子持久化（45 KiB 分片 / 8 MiB 上限）、修订乐观锁与幂等重试、7 天每日副本恢复、`export/` 导出汇总及 `longe.resource.read@1`（`secret` 密级）只读投影；已在 macOS arm64 通过 `LedgerTests`、`A91_` 与 `ledger.test.mjs`。真实外部模型调用 `longe.resource.read@1` 与 Linux、Windows 未验证。 |
 
 ## 场景
 
 | 场景 | 状态 | 备注 |
 | --- | --- | --- |
-| S-1 | 进行中 | A-1。 |
-| S-2 | 进行中 | A-2。 |
-| S-3 | 进行中 | A-3。 |
-| S-4 | 进行中 | A-4。 |
-| S-5 | 进行中 | A-5。 |
-| S-6 | 进行中 | A-6。 |
-| S-7 | 进行中 | A-7。 |
+| S-1 | 完成 | A-1。随附安装一次、卸/停不重装、空账本开局、重置为示例与纯离线零外网（`LedgerTests`、`A91_`、`bundled.test.mjs`、`desk.test.mjs`、`ledger.test.mjs` 通过）。 |
+| S-2 | 完成 | A-2。影青釉池趋势仪（净结余/支出/收入三态切换与 6 个月趋势）、翻页结余、月度预算进度与分类环图（`ledger-model.test.mjs`、`ledger.test.mjs` 与明暗截图目检通过）。 |
+| S-3 | 完成 | A-3。快速记一笔、完整记账表单、明细筛选/搜索/删除与重开不丢（`ledger.test.mjs` 通过）。 |
+| S-4 | 完成 | A-4。三叠账户卡、新建账户、余额校准（不计当月收支）与内部划转（`ledger-model.test.mjs`、`ledger.test.mjs` 通过）。 |
+| S-5 | 完成 | A-5。总预算与分项预算联动、CSV 导入（UTF-8 BOM/引号逗号/坏行计数）与导出（公式注入中和）（`ledger-model.test.mjs`、`ledger.test.mjs`、`LedgerTests` 通过）。 |
+| S-6 | 完成 | A-6。分片大账本逐字节往返、修订乐观锁冲突刷新、暂不可写显式重试、损坏/更高版本拒绝覆盖与每日副本恢复（`LedgerTests`、`ledger.test.mjs` 通过）。 |
+| S-7 | 完成 | A-7。宿主 R-43 压缩包导出含 `export/transactions.csv` 与 `export/ledger-summary.md`，`longe.resource.read@1` 以 `secret` 密级提供只读投影、按码点分片与游标搜索（`LedgerTests` 通过；真实外部模型未实测）。 |

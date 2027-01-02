@@ -43,7 +43,7 @@ internal sealed class BuiltinServices : IApplicationServices
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
         new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
-        // D-141. Bundled desktop Ledger (账本) with worker & private directory. The Agent may only read it (ledger R-8).
+        // D-143. Bundled desktop Ledger (账本) with worker & private directory. The Agent may only read it (ledger R-8).
         new(()=>Resource("Longe.LedgerCatalog"),()=>Resource("Longe.LedgerProgram"),()=>Resource("Longe.RetiredLedgerIdentities"),Longe.Core.Admission.ResourceReadInterface)
     ];
 

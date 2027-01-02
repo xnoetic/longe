@@ -6,7 +6,7 @@ using Longe.AppWorker;
 
 namespace Longe.Ledger.Worker;
 
-/// <summary>D-141 / Ledger R-1..R-8. Serialized worker handling chunked read/write, optimistic revision lock,
+/// <summary>D-143 / Ledger R-1..R-8. Serialized worker handling chunked read/write, optimistic revision lock,
 /// daily backup restore, and read-only Agent projection (longe.resource.read@1).</summary>
 internal sealed partial class LedgerStore(string home)
 {

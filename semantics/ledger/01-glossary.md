@@ -2,7 +2,7 @@
 
 [场景](02-scenarios.md) · [规则](03-rules.md) · [界面](05-ui.md) · [验收](06-acceptance.md) · [待裁定](open-questions.md) · [进度](progress.md)
 
-按 [D-141](../decisions.md) 立项。应用、随附应用和接线见[宿主词表](../host/01-glossary.md)。
+按 [D-143](../decisions.md) 立项。应用、随附应用和接线见[宿主词表](../host/01-glossary.md)。
 
 | 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
 | --- | --- | --- | --- | --- |

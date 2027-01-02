@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 
-// D-141 / Ledger A-1..A-6, A-8. Bundled 账本 (ai.longe.ledger) in the real Longe Host with its real Longe.Ledger.Worker:
+// D-143 / Ledger A-1..A-6, A-8. Bundled 账本 (ai.longe.ledger) in the real Longe Host with its real Longe.Ledger.Worker:
 // - opens clean empty ledger from deskband, loads sample data on demand
 // - Glaze Vessel (影青釉池) switches across 净结余 / 支出 (with amber over-budget month) / 收入
 // - Quick bookkeeping drawer records an expense and persists across full page reload
@@ -33,7 +33,7 @@ async function until(done, what) {
   }
 }
 
-test('D-141 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry, accounts, CSV, budget, conflict, retry and themes', { timeout: 240000 }, async t => {
+test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry, accounts, CSV, budget, conflict, retry and themes', { timeout: 240000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
   mkdirSync(report, { recursive: true })
   const dir = mkdtempSync(join(tmpdir(), 'longe-ledger-e2e-'))

@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Longe.Host.Tests;
 
-/// <summary>semantics/ledger R-1 to R-8 (D-141): signed bundled Ledger (账本) in a real Host with its isolated Longe.Ledger.Worker.</summary>
+/// <summary>semantics/ledger R-1 to R-8 (D-143): signed bundled Ledger (账本) in a real Host with its isolated Longe.Ledger.Worker.</summary>
 public sealed class LedgerTests : IDisposable
 {
     private const int PartBytes = 45_000;

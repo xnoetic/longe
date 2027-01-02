@@ -1,4 +1,4 @@
-// D-141 / Ledger R-1, R-5, R-7 · Pure deterministic tests for apps/ledger/model.js
+// D-143 / Ledger R-1, R-5, R-7 · Pure deterministic tests for apps/ledger/model.js
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -59,7 +59,7 @@ test('R-1: integer-cent monthly series excludes internal transfers, balance adju
   assert.equal(acct2Stats.count, 2)
 })
 
-test('D-141 / S-2: Glaze Vessel model computes savings rate, over-budget amber alert, and income vs 6-month average', () => {
+test('D-143 / S-2: Glaze Vessel model computes savings rate, over-budget amber alert, and income vs 6-month average', () => {
   const sample = M.buildSampleLedger(new Date(2027, 0, 15)) // 2027-01
   const months = M.recentSixMonths('2027-01')
   const series = M.computeMonthlySeries(sample, months)

@@ -681,7 +681,7 @@ def browser():
         raise ValueError("Missing calendar checks")
     for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
         output(image + ".png")
-    # Ledger A-1 to A-8 (D-141). Pure model invariants, then the signed bundled Ledger app in the prebuilt Host.
+    # Ledger A-1 to A-8 (D-143). Pure model invariants, then the signed bundled Ledger app in the prebuilt Host.
     run(["node","--test","--test-concurrency=1","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "ledger.xml"),
          "tests/ledger-model.test.mjs","tests/browser/ledger.test.mjs"],

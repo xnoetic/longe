@@ -1,4 +1,4 @@
-// D-141 · 账本主交互、渲染与持久化协调
+// D-143 · 账本主交互、渲染与持久化协调
 const M = LedgerModel
 const byId = id => document.getElementById(id)
 const escHtml = s => String(s == null ? '' : s)

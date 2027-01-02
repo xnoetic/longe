@@ -21,7 +21,7 @@ internal sealed record StoredLedger(LedgerMeta Meta, byte[] Content);
 
 internal sealed record CopyInfo(string Day, string UpdatedAt, int Revision, int AccountCount, int EntryCount);
 
-/// <summary>D-141 / Ledger R-2..R-5, R-7. Private folder layout:
+/// <summary>D-143 / Ledger R-2..R-5, R-7. Private folder layout:
 /// <code>
 /// ledger.json   copies/{yyyy-MM-dd}.json   export/transactions.csv   export/ledger-summary.md
 /// </code>

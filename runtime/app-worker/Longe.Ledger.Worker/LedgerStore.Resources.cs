@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Longe.Ledger.Worker;
 
-/// <summary>D-141 / Ledger R-8. Read-only Agent projection through <c>longe.resource.read@1</c> with sensitivity="secret".
+/// <summary>D-143 / Ledger R-8. Read-only Agent projection through <c>longe.resource.read@1</c> with sensitivity="secret".
 /// Exposes one container (<c>ledger-main</c>) containing <c>overview</c>, <c>budgets</c>, and one item per month (<c>month-YYYY-MM</c>).
 /// Corrupted files fail the request instead of pretending to be empty (R-3, R-8).</summary>
 internal sealed partial class LedgerStore

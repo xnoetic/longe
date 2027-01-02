@@ -2,7 +2,7 @@
 
 [词表](01-glossary.md) · [规则](03-rules.md) · [界面](05-ui.md) · [验收](06-acceptance.md) · [待裁定](open-questions.md) · [进度](progress.md)
 
-按 [D-141](../decisions.md) 立项。
+按 [D-143](../decisions.md) 立项。
 
 ## F-1 日常记账与财务趋势总览
 

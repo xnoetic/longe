@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- D-99, D-141. Longe starts it on its own runtime. Only the assemblies go into the program archive. -->
+    <!-- D-99, D-143. Longe starts it on its own runtime. Only the assemblies go into the program archive. -->
     <UseAppHost>false</UseAppHost>
     <DebugType>none</DebugType>
   </PropertyGroup>

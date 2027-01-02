@@ -1,4 +1,4 @@
-// D-141 · 账本核心计算与 CSV 导入导出模型（纯整数分运算，单源派生，零 DOM 依赖）
+// D-143 · 账本核心计算与 CSV 导入导出模型（纯整数分运算，单源派生，零 DOM 依赖）
 const LedgerModel = (() => {
   const SPEND_CATS = [
     { id: 'home',   name: '居住房租', glyph: '居', cap: 360000, color: 'var(--q1)' },
@@ -278,7 +278,7 @@ const LedgerModel = (() => {
     return { count, inflow, outflow, net: inflow - outflow }
   }
 
-  /** D-141: Glaze Vessel (影青釉池) gauge model for all 3 modes (0=净结余, 1=支出, 2=收入). */
+  /** D-143: Glaze Vessel (影青釉池) gauge model for all 3 modes (0=净结余, 1=支出, 2=收入). */
   function computeGaugeModel(series, monthIdx, mode, budgetCapCents) {
     const cur = series[monthIdx] || { ym: '', inc: 0, exp: 0, net: 0 }
     const cap = Math.max(100, budgetCapCents)
