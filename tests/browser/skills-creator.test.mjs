@@ -18,7 +18,7 @@ async function setup(t,seed) {
 
 async function openLibrary(page) {
   if (!await page.locator('#library').isVisible()) await management(page)
-  await button(row(page,'技能库'),'打开').click({timeout:30000})
+  await button(row(page,'技能'),'打开').click({timeout:30000})
   const library = app(page)
   await library.locator('#count').filter({hasText:/^\d+$/}).waitFor()
   return library
@@ -79,7 +79,7 @@ test('S-8 A-29 / a fresh window opens the creator, then losing the wire selects 
   const desk = app(page)
   await desk.locator('#skillChip').filter({hasText:'skills-creator'}).waitFor()
   await management(page)
-  await page.getByRole('button',{name:/^撤回，Agent 工作台用技能库/}).click()
+  await page.getByRole('button',{name:/^撤回，Agent 工作台用技能/}).click()
   await page.locator('#note').filter({hasText:'已撤回'}).waitFor()
   await openLibrary(page)
   await press(page,button(library,'创建技能'))
@@ -168,7 +168,7 @@ test('S-9 A-32 A-33 A-34 / one click produces a review in the workbench and open
   assert.equal(await library.locator('#sheet h2').count(),0)
   await back()
   await press(page,report.getByRole('link'))
-  await page.locator('#surface .appPane:not([hidden]) iframe[title="技能库"]').waitFor()
+  await page.locator('#surface .appPane:not([hidden]) iframe[title="技能"]').waitFor()
   assert.deepEqual(errors,[])
   assert.deepEqual(outside,[])
 })

@@ -47,7 +47,7 @@ const control=(scope,name)=>scope.getByRole('button',{name,exact:true})
 const copyButton=(section,name)=>control(section.locator('.generatedUiActions'),name)
 async function openWhiteboard(page){
   await expandDesk(page)
-  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'思维白板'}).click()
+  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'白板'}).click()
   const board=app(page)
   await board.locator('#saved[data-state=saved]').waitFor()
   return board
