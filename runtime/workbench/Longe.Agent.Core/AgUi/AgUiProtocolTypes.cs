@@ -13,7 +13,8 @@ public static class AgUiProtocolConstants
     public const string SupportedProtocolVersion = "1.0";
     public const string ProtocolVersionHeader = "X-AG-UI-Protocol-Version";
     public const string TurnRequestIdPrefix = "agui:";
-    public const string ResumeRequestIdPrefix = "agui-iv:";
+    // R-15: one session-wide run id namespace, including cancellation and resume.
+    public const string ResumeRequestIdPrefix = TurnRequestIdPrefix;
     public const string ToolSummaryActivityType = "longe.tool.summary.v1";
     public const string BaiciCardActivityType = "longe.baici.v1";
     public const string SubagentProgressActivityType = "longe.subagent.progress.v1";
@@ -37,6 +38,7 @@ public sealed record AgUiMessage(
             {
                 if (part.ValueKind == JsonValueKind.Object &&
                     part.TryGetProperty("type", out var t) &&
+                    t.ValueKind == JsonValueKind.String &&
                     string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase) &&
                     part.TryGetProperty("text", out var txt) &&
                     txt.ValueKind == JsonValueKind.String)
@@ -61,7 +63,8 @@ public sealed record AgUiMessage(
         {
             if (part.ValueKind != JsonValueKind.Object ||
                 !part.TryGetProperty("type", out var t) ||
-                !string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase))
+                t.ValueKind != JsonValueKind.String || !string.Equals(t.GetString(), "text", StringComparison.OrdinalIgnoreCase) ||
+                !part.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
             {
                 return true;
             }
@@ -86,7 +89,8 @@ public sealed record AgUiRunAgentInput(
     JsonElement? Context = null,
     JsonElement? ForwardedProps = null,
     JsonElement? Resume = null,
-    string? ParentRunId = null)
+    string? ParentRunId = null,
+    string? ProtocolVersion = null)
 {
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; init; }
@@ -119,7 +123,8 @@ public static class AgUiCanonicalFingerprint
         string runId,
         string userText,
         string modelAlias,
-        IReadOnlyList<string>? selectedSkillIds) =>
+        IReadOnlyList<string>? selectedSkillIds,
+        long? expectedSeq = null) =>
         CoreDigest.ObjectSha256(new
         {
             kind = "agui_turn_v1",
@@ -130,7 +135,8 @@ public static class AgUiCanonicalFingerprint
             runId = runId.Trim(),
             userText,
             modelAlias,
-            selectedSkillIds = selectedSkillIds ?? []
+            selectedSkillIds = selectedSkillIds ?? [],
+            expectedSeq
         });
 
     public static string ComputeResumeFingerprint(
@@ -143,7 +149,8 @@ public static class AgUiCanonicalFingerprint
         string status,
         IReadOnlyList<string> selectedOptions,
         string freeText,
-        string modelAlias) =>
+        string modelAlias,
+        long? expectedSeq = null) =>
         CoreDigest.ObjectSha256(new
         {
             kind = "agui_resume_v1",
@@ -156,7 +163,8 @@ public static class AgUiCanonicalFingerprint
             status = status.Trim().ToLowerInvariant(),
             selectedOptions,
             freeText,
-            modelAlias
+            modelAlias,
+            expectedSeq
         });
 }
 
@@ -227,14 +235,8 @@ public static class AgUiHistoryPrefixVerifier
         }
 
         var prefixCount = visible.Count - 1;
-        // Client may send EITHER:
-        // (a) only the single new user turn (delta-style thin client, prefixCount == 0 when authoritativeHistory is non-empty?
-        //     Wait: per R-15 §2, if client sends history prefix, it MUST match authoritativeHistory; even if client sends
-        //     only the new turn OR full history, let's distinguish:
-        //     - If prefixCount == 0 and authoritativeHistory.Count > 0: only allowed when client explicitly omits prior turns?
-        //     NO! R-15 §2 specifically says: "若 `messages` 携带历史前缀，与服务端该会话已落盘的可见历史不一致（例如伪造、篡改或跨会话拼接）时，必须拒绝受理，不信任客户端改写的历史".
-        //     So prefixCount == 0 is allowed (thin client sending only the new user message), OR prefixCount == authoritativeHistory.Count with exact role+text match;
-        //     any non-empty prefix that differs in length, role, or content is rejected as AGUI_HISTORY_MISMATCH!
+        // R-15: a thin client can send only the new message. A supplied prefix
+        // must describe the complete visible history in order, with unchanged text.
         if (prefixCount > 0)
         {
             if (prefixCount != authoritativeHistory.Count)

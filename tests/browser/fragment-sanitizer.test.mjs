@@ -65,7 +65,8 @@ test('R-88 / A-144: Chromium DOMParser fragment-sanitizer strips scripts, events
     '<object data="https://evil.invalid/x.swf"></object><embed src="https://evil.invalid/x">',
     '<math><mtext><img src=x onerror="window.__xss=6"></mtext></math>',
     '<template><script>window.__xss=7</script></template>',
-    '<h2 id="bad id with spaces">标题</h2><p lang="zh-Hans" dir="ltr" data-at="42">合法属性</p>'
+    '<h2 id="bad id with spaces">标题</h2><p lang="zh-Hans" dir="ltr" data-at="42">合法属性</p>',
+    '<section class="tb-band tb-think" onclick="window.__xss=8"><h3 class="tb-head"><span class="tb-tag">思考</span></h3><p><ruby>彳亍<rp>（</rp><rt>chì chù</rt><rp>）</rp></ruby><span class="fnref" data-fnid="fn-1" data-fnlayer="footnote" data-tone="zhe"><button type="button" class="fnref-pin" data-ui="1" data-mark="javascript:alert(1)" data-label="注释">注</button></span></p></section>'
   ].join('\n')
 
   const malResult = await page.evaluate(html => {

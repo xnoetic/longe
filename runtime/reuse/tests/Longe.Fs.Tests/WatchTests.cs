@@ -187,7 +187,12 @@ public sealed class WatchTests
         var (changes, _) = await CollectAsync(
             watch,
             time,
-            done => done.Count(c => c.RelativePath.StartsWith("batch", StringComparison.Ordinal)) >= 3,
+            // 按文件数，不按改动条数：新建和写入可能分开报，两个文件就能凑够三条。
+            done => done
+                .Where(c => c.RelativePath.StartsWith("batch", StringComparison.Ordinal))
+                .Select(c => c.RelativePath)
+                .Distinct()
+                .Count() >= 3,
             () =>
             {
                 for (var i = 0; i < 3; i++)

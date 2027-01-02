@@ -1,6 +1,6 @@
 {
   "packageId": "ai.longe.whiteboard",
-  "name": "思维白板",
+  "name": "白板",
   "version": "1.0.0",
   "kind": "bundle",
   "entry": "index.html",
@@ -21,12 +21,16 @@
   "worker": {
     "entry": "Longe.Whiteboard.Worker.dll",
     "operations": [
+      { "name": "surfaceBoards", "effect": "read", "input": [], "output": ["boards", "refused"] },
+      { "name": "receiveSurface", "effect": "write", "input": ["boardId", "base", "requestId", "title", "payload"], "output": ["boardId", "revision", "cardId", "refused"] },
+      { "name": "validateSurface", "effect": "read", "input": ["payload"], "output": ["valid", "refused"] },
       { "name": "state", "effect": "read", "input": [], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "readBoard", "effect": "read", "input": ["boardId", "revision", "offset"], "output": ["board", "chunk", "total", "next", "refused"] },
       { "name": "saveBoard", "effect": "write", "input": ["boardId", "base", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
-      { "name": "createBoard", "effect": "write", "input": ["name", "onlyIfNone", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
+      { "name": "createBoard", "effect": "write", "input": ["name", "onlyIfNone", "sourceBoardId", "localOnly", "upload", "offset", "total", "chunk"], "output": ["board", "upload", "next", "refused"] },
       { "name": "copyBoard", "effect": "write", "input": ["boardId", "day", "name"], "output": ["board", "refused"] },
       { "name": "renameBoard", "effect": "write", "input": ["boardId", "name"], "output": ["board", "refused"] },
+      { "name": "setSensitivity", "effect": "write", "input": ["boardId", "sensitivity"], "output": ["board", "refused"] },
       { "name": "deleteBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "restoreBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "forgetBoard", "effect": "write", "input": ["boardId"], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },

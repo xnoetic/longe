@@ -28,6 +28,7 @@ internal sealed partial class ShiyeStore
         public string UpdatedAt { get; set; } = "";
         public int VolumeCount { get; set; }
         public bool HasLastPublished { get; set; }
+        public string Sensitivity { get; set; } = "public";
         public string Digest { get; set; } = "";
     }
 
@@ -42,6 +43,7 @@ internal sealed partial class ShiyeStore
         public string? SourceBookId { get; set; }
         public string CreatedAt { get; set; } = "";
         public string UpdatedAt { get; set; } = "";
+        public string Sensitivity { get; set; } = "public";
         public List<VolumeDoc> Volumes { get; set; } = [];
         // 代定 (#339): keep only the current draft and one nullable slot for the last published snapshot (no diff history).
         public PublishedManuscriptDoc? LastPublished { get; set; }
@@ -171,7 +173,7 @@ internal sealed partial class ShiyeStore
             room -= size;
             items.Add(row);
         }
-        return Wire(new { container, items, sensitivity = "secret" });
+        return Wire(new { container, items, sensitivity = NormalizeSensitivity(ms.Sensitivity) });
     }
 
     private JsonElement ReadManuscriptContainer(IndexDoc index, string containerId)
@@ -233,7 +235,7 @@ internal sealed partial class ShiyeStore
             room -= clippedSize;
             items.Add(clippedEntry);
         }
-        return Wire(new { container, items, digest, sensitivity = "secret" });
+        return Wire(new { container, items, digest, sensitivity = NormalizeSensitivity(ms.Sensitivity) });
     }
 
     private JsonElement ReadManuscriptItem(IndexDoc index, string containerId, string itemId, int startCp, int? endCp)
@@ -267,7 +269,7 @@ internal sealed partial class ShiyeStore
             range = new { start = 0, end = 0 },
             totalLength = 0,
             nextStart = 0,
-            sensitivity = "secret"
+            sensitivity = NormalizeSensitivity(ms.Sensitivity)
         }) + 512;
         var bodyBudget = Math.Max(512, ResourceRoom - overhead);
         var (slice, actualStart, actualEnd, totalLength, nextStart) =
@@ -292,7 +294,7 @@ internal sealed partial class ShiyeStore
             range = new { start = actualStart, end = actualEnd },
             totalLength,
             nextStart,
-            sensitivity = "secret"
+            sensitivity = NormalizeSensitivity(ms.Sensitivity)
         });
     }
 
@@ -354,7 +356,7 @@ internal sealed partial class ShiyeStore
                 if (hits.Count >= MaxSearchHits || (room - rowSize < 0 && hits.Count > 0))
                 {
                     nextCursor = $"{volIdx}:{hitStartCp}";
-                    return Wire(new { container, hits, nextCursor, sensitivity = "secret" });
+                    return Wire(new { container, hits, nextCursor, sensitivity = NormalizeSensitivity(ms.Sensitivity) });
                 }
                 room -= rowSize;
                 hits.Add(row);
@@ -362,7 +364,7 @@ internal sealed partial class ShiyeStore
             }
         }
 
-        return Wire(new { container, hits, nextCursor, sensitivity = "secret" });
+        return Wire(new { container, hits, nextCursor, sensitivity = NormalizeSensitivity(ms.Sensitivity) });
     }
 
     // ---- Resource write integration (longe.resource.write@1, #338 + #339 R-17 / R-18) ----
@@ -509,7 +511,8 @@ internal sealed partial class ShiyeStore
                 createdAt = m.CreatedAt,
                 updatedAt = m.UpdatedAt,
                 volumeCount = m.VolumeCount,
-                hasLastPublished = m.HasLastPublished
+                hasLastPublished = m.HasLastPublished,
+                sensitivity = NormalizeSensitivity(m.Sensitivity)
             });
             return Wire(new { revision = index.Revision, manuscripts = rows, next });
         }
@@ -683,6 +686,8 @@ internal sealed partial class ShiyeStore
                 Summary = NormalizeSummary(rawSummary),
                 CoverColor = coverColor,
                 SourceBookId = book.Id,
+                // D-130 / R-4, R-16. A copy starts with the notebook's lock and is independent afterwards.
+                Sensitivity = NormalizeSensitivity(book.Sensitivity),
                 CreatedAt = ts,
                 UpdatedAt = ts,
                 Volumes = volumes,
@@ -720,6 +725,31 @@ internal sealed partial class ShiyeStore
                 (text.Length >= Telling && answers.Any(a => a.Contains(text, StringComparison.Ordinal)));
             return ManuscriptProvenance.Merge(floor, answered ? ParagraphProvenance.Model : rest);
         };
+    }
+
+    private async Task<JsonElement> SetManuscriptSensitivityAsync(string manuscriptId, string rawSensitivity, long expectedRevision, CancellationToken stop)
+    {
+        if (!ValidId(manuscriptId)) throw new Refusal("bad_id");
+        var normalized = rawSensitivity.Trim().ToLowerInvariant();
+        if (normalized is not ("public" or "secret")) throw new Refusal("bad_input", "密级只支持 public 或 secret。");
+        await gate.WaitAsync(stop).ConfigureAwait(false);
+        try
+        {
+            var index = LoadIndex();
+            if (expectedRevision >= 0 && index.Revision != expectedRevision) throw new Refusal("stale");
+            var ms = LoadManuscriptRequired(index, manuscriptId);
+            ms.Sensitivity = normalized;
+            WriteManuscriptAtomic(ms);
+            ReplaceManuscriptMeta(index, ms);
+            index.Revision++;
+            WriteIndexAtomic(index);
+            return Wire(new
+            {
+                revision = index.Revision,
+                manuscript = ManuscriptWire(ms)
+            });
+        }
+        finally { gate.Release(); }
     }
 
     private async Task<JsonElement> UpdateManuscriptAsync(JsonElement input, CancellationToken stop)
@@ -1097,6 +1127,7 @@ internal sealed partial class ShiyeStore
         UpdatedAt = ms.UpdatedAt,
         VolumeCount = ms.Volumes.Count,
         HasLastPublished = ms.LastPublished != null,
+        Sensitivity = NormalizeSensitivity(ms.Sensitivity),
         Digest = ManuscriptDigest(ms)
     };
 
@@ -1147,6 +1178,7 @@ internal sealed partial class ShiyeStore
             createdAt = ms.CreatedAt,
             updatedAt = ms.UpdatedAt,
             volumeCount = ms.Volumes.Count,
+            sensitivity = NormalizeSensitivity(ms.Sensitivity),
             digest = currentDigest,
             hasLastPublished = ms.LastPublished != null,
             lastPublishedAt = ms.LastPublished?.PublishedAt,

@@ -1,11 +1,11 @@
 /* R-46, D-101, D-123. The desk is the last row of the main area. The session rail keeps its full height.
    案头没有自己的底子：节气山水一直画到窗底，案头只是摆在上面。青色只写在做的件数，朱砂只写等你拍板的件数。 */
 #layout { --lift:0px;grid-template-rows:var(--bar) auto minmax(0,1fr) var(--side-head) var(--side-height) auto }
-/* 旁边开着辅助栏或项目面板时，画也从它们底下铺过去，案头上不会接出一道竖缝。 */
+/* 旁边开着并排栏或项目面板时，画也从它们底下铺过去，案头上不会接出一道竖缝。 */
 #layout #horizon { grid-row:3/-1;grid-column:main-start/side-end;margin-inline:0 }
 #layout[data-side=left] #horizon { grid-column:side-start/main-end }
 #layout.hasProjectPanel:not(.focus) #horizon { margin-inline:0 }
-#layout:not(.stack) :is(#sideHead,#sideChoices,.appPane[data-slot=side]) { position:relative;z-index:1 }
+#layout:not(.stack) :is(#sideHead,.appPane[data-slot=side]) { position:relative;z-index:1 }
 #layout #horizon canvas {
   transform:translateY(calc(-1*var(--lift)));transition:transform .24s var(--ease-standard);
   mask-image:linear-gradient(90deg,transparent,#000 12%),linear-gradient(#000 74%,transparent);mask-composite:intersect
@@ -51,8 +51,7 @@
 #deskLine {
   position:relative;height:var(--desk-line);display:flex;align-items:center;gap:8px;padding:0 10px 0 14px;pointer-events:none
 }
-/* 右端总留一段空白，名字再多也有地方点开。 */
-.deskNames { margin-right:44px;display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden }
+.deskNames { display:flex;align-items:center;gap:2px;min-width:0;flex:1;overflow:hidden }
 #deskband .deskNames [hidden] { display:none }
 .deskLeft { flex:none;padding:0 8px;font-size:var(--text-xs);color:var(--d-quiet) }
 .deskNames button,#deskPlace { pointer-events:auto }
@@ -69,7 +68,7 @@
 .deskHint .icon svg { width:12px;height:12px }
 .deskTitle { flex:none;font-size:var(--text-sm);font-weight:var(--weight-medium);padding:0 6px }
 #deskband :is(.deskName,.deskOpen)[aria-current] { background:var(--d-hover) }
-#deskband :is(.deskName,.deskOpen b) svg { flex:none;width:14px;height:14px;color:var(--d-quiet) }
+#deskband :is(.deskName,.deskOpen b) svg:not(.drawing) { flex:none;width:14px;height:14px;color:var(--d-quiet) }
 .deskGap { flex:none;width:1px;height:16px;margin:0 8px;background:var(--d-edge) }
 #deskband #deskPlace { flex:none;width:36px;height:calc(var(--desk-line) - 8px);max-height:36px;min-height:0;color:var(--d-quiet) }
 #deskband #deskPlace:hover { color:var(--d-ink) }
@@ -80,6 +79,28 @@
 .agentMark[data-agent=pi] { color:var(--d-ink,var(--ink)) }
 .glyph.ofAgent { background:var(--soft) }
 .glyph.ofAgent .agentMark { width:62%;height:62% }
+.appMark { flex:none;display:block;fill:none;stroke:none;pointer-events:none }
+.appMark .am-ink { fill:none;stroke:var(--am-ink);stroke-width:1.68;stroke-linecap:round;stroke-linejoin:round }
+.appMark .am-wash { fill:var(--am-wash) }
+.appMark .am-red { fill:var(--am-red);stroke:none }
+.glyph.ofApp { background:var(--am-tile);box-shadow:var(--am-tile-shadow) }
+.glyph.ofApp .appMark { width:62%;height:62% }
+.row .glyph.ofApp .appMark,.spAppRow .glyph.ofApp .appMark,.deskGlyph.hasMark .appMark { width:62%;height:62% }
+.row .glyph.ofApp .appMark .am-ink,.spAppRow .glyph.ofApp .appMark .am-ink,.deskGlyph.hasMark .appMark .am-ink { stroke-width:1.56 }
+#opened .place .glyph.ofApp,#opened .place.selected .glyph.ofApp,.place .glyph.ofApp,#sideTitle .glyph.ofApp { background:transparent;box-shadow:none;outline:none }
+#opened .place .glyph.ofApp .appMark,.place .glyph.ofApp .appMark,#sideTitle .glyph.ofApp .appMark { width:18px;height:18px }
+#deskband .deskName>.appMark { width:17px;height:17px }
+#deskband .deskOpen b>.appMark { width:19px;height:19px }
+#deskband .away .appMark { opacity:.55 }
+.deskGlyph.hasMark,.dark .deskGlyph.hasMark { background:var(--am-tile);box-shadow:var(--am-tile-shadow) }
+#deskband .deskName .deskGlyph.hasMark,.dark #deskband .deskName .deskGlyph.hasMark { box-shadow:inset 0 0 0 1px var(--line) }
+#deskband .deskName .deskGlyph.hasMark .appMark { width:17px;height:17px }
+#deskband .deskName .deskGlyph.hasMark .appMark .am-ink { stroke-width:1.72 }
+@media (forced-colors:active) {
+  .appMark .am-ink { stroke:CanvasText }
+  .appMark .am-wash { fill:none }
+  .appMark .am-red { fill:Highlight }
+}
 /* 件数。是会话在做、在等，不是哪一位 Agent 忙着。 */
 #deskband .deskTally { flex:none;height:26px;min-height:26px;padding:0 7px;gap:10px;border-radius:6px;font-variant-numeric:tabular-nums;white-space:nowrap }
 #deskband .deskTally:hover { background:var(--d-hover) }
@@ -179,10 +200,10 @@
 [data-style=glaze] .deskOpen b { display:contents }
 [data-style=glaze] .deskOpen .deskGlyph { grid-row:1/3 }
 [data-style=glaze] .deskOpen b .truncate { grid-column:2;align-self:end;margin-bottom:2px;padding-right:26px;line-height:var(--leading-ui) }
-/* 已在辅助栏的标记，放在「更多」下面一行的右端，不占名字的地方。 */
-[data-style=glaze] .deskOpen b>svg { grid-area:2/2;justify-self:end;align-self:center }
+/* 已在并排栏的标记，放在「更多」下面一行的右端，不占名字的地方。 */
+[data-style=glaze] .deskOpen b>svg:not(.drawing) { grid-area:2/2;justify-self:end;align-self:center }
 [data-style=glaze] .deskPeek { grid-area:2/2;height:20px;margin-top:2px;line-height:var(--leading-ui);mask-image:none }
-[data-style=glaze] .deskOpen b:has(>svg)+.deskPeek { padding-right:20px }
+[data-style=glaze] .deskOpen b:has(>svg:not(.drawing))+.deskPeek { padding-right:20px }
 [data-style=glaze] .deskPeek p { white-space:nowrap }
 #deskband[data-style=glaze] .deskPeek p+p { display:none }
 #deskband[data-style=glaze] .deskTile .deskMore { top:2px;right:2px }
@@ -208,18 +229,36 @@
 }
 @container deskband (max-width:440px) {
   #deskband #deskLine { padding:0 8px 0 10px;gap:4px }
-  #deskband .deskNames { margin-right:16px }
   #deskband .deskAgent.lead { min-width:0;flex:0 1 auto;padding:0 6px;gap:6px }
   #deskband .deskAgent.lead>span { min-width:0;overflow:hidden;text-overflow:ellipsis }
+  #deskband .tight .deskAgents { min-width:0;flex:0 1 auto }
   #deskband .deskTally { padding:0 5px;gap:6px }
   #deskband .deskLeft { padding:0 4px }
 }
 
-/* 左上角的节气，点了出转盘。 */
+/* 左上角的节气，点了出转盘（D-34、D-101、D-146）。字下用 ::before 绘极细朱砂微进度丝，保持无底框与纯字节点。 */
 #termTop::after { content:"";position:absolute;inset:-7px 0 }
-#termTop { position:relative;min-width:44px;align-self:center;flex:none;height:32px;min-height:32px;padding:0 10px;font-family:var(--font-brush);font-size:var(--text-lg);font-weight:var(--weight-semibold);color:var(--muted);border-radius:var(--r);background:none }
+#termTop::before {
+  content:"";position:absolute;left:50%;bottom:2px;width:24px;height:1.5px;border-radius:99px;pointer-events:none;
+  transform:translateX(-50%);opacity:.42;
+  background:linear-gradient(90deg,var(--red) 0 var(--term-progress,50%),color-mix(in srgb,var(--ink) 16%,transparent) var(--term-progress,50%) 100%);
+  transition:width .28s cubic-bezier(0.22,1,0.36,1),opacity .22s var(--ease-standard)
+}
+#termTop {
+  position:relative;min-width:44px;align-self:center;flex:none;height:32px;min-height:32px;padding:0 10px;
+  font-family:var(--font-brush);font-size:var(--text-lg);font-weight:var(--weight-semibold);
+  color:var(--muted);border-radius:var(--r);background:none;
+  transition:color .2s var(--ease-standard),transform .14s cubic-bezier(0.22,1,0.36,1)
+}
 #workbar #termTop:is(:hover,:active) { color:var(--ink);background:none }
+#workbar #termTop:hover::before,#workbar #termTop[aria-expanded="true"]::before { width:34px;opacity:.92 }
+#workbar #termTop[aria-expanded="true"] { color:var(--red) }
+#workbar #termTop:active { transform:scale(.95) }
 #termTop[hidden] { display:none }
+@media (prefers-reduced-motion:reduce) {
+  #termTop,#termTop::before { transition:none }
+  #workbar #termTop:active { transform:none }
+}
 /* 最窄的顶栏放不下，设置里仍能打开转盘。 */
 @media (max-width:480px) { #termTop { display:none } }
 @media (min-width:760px) { #layout:not(.stack) #termTop { order:-1 } }
@@ -251,9 +290,6 @@
 .deskNote { margin:0;font-size:var(--text-sm);color:var(--muted);text-wrap:pretty }
 .shelfDone { flex:none;font-size:var(--text-xs);color:var(--muted) }
 .shelfOwn { display:flex;margin-bottom:4px;flex-wrap:wrap;gap:8px }
-.shelfClosed { display:flex;margin-top:12px;align-items:center;gap:12px }
-.shelfClosed>p { flex:1;margin:0 }
-.shelfClosed>button { flex:none }
 #body .deskFacts { display:block;margin:0 }
 .deskFacts>div { padding:10px 0;border-bottom:1px solid var(--line) }
 .deskFacts>div:last-child { border:0 }
@@ -266,3 +302,11 @@
 .apartManifest summary { cursor:pointer;font-size:var(--text-sm) }
 .apartManifest pre { margin:8px 0 0;padding:12px;overflow:auto;font-size:var(--text-xs);background:var(--soft);border-radius:var(--r) }
 @media (forced-colors:active) { #deskband { border-top:1px solid CanvasText } }
+
+/* S-109. A separate action, never part of the count of installed applications. */
+/* 右端总留一段空白，名字再多也有地方点开。 */
+#deskband #keptSurfaces { flex:none;margin-right:44px;pointer-events:auto;gap:6px;width:auto;min-width:32px;height:calc(var(--desk-line) - 8px);min-height:0;max-height:36px;padding:0 9px;color:var(--d-quiet);font-size:var(--text-sm);border-radius:var(--d-radius,8px) }
+#deskband #keptSurfaces svg { width:16px;height:16px;fill:none }
+#deskband #keptSurfaces:hover { color:var(--d-ink);background:var(--d-hover) }
+@media(max-width:760px){#keptSurfaces span{display:none}#deskband #keptSurfaces{padding:0 6px}}
+@container deskband (max-width:440px) { #deskband #keptSurfaces { margin-right:16px } }

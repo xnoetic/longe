@@ -16,7 +16,7 @@ namespace Longe.Host.Tests;
 
 /// <summary>M15 #333, M15-8, M15-9, Shiye R-11..R-13, Workbench R-61, Host R-29, R-35, R-36, R-39.
 /// Covers all acceptance criteria for one-click note capture into Shiye Notes:
-/// 1) Admission.Interfaces admits longe.note.capture@1 without developer mode + R-35 default wiring with bundled Shiye.
+/// 1) Admission.Interfaces admits longe.note.capture@1 + R-35 default wiring with bundled Shiye.
 /// 2) Host injects verified callerIdentity on both page (WiringRequest) and worker (WorkerRequest) paths;
 ///    external test app spoofing Workbench or Dengxia identity / sourceKey is rejected on Host &amp; worker.
 /// 3) Capture with book provenance (Shiye window closed) creates notebook named by bookTitle, idempotent re-capture
@@ -121,10 +121,10 @@ public sealed class NoteCaptureTests : IDisposable
     private static string HexKey(char ch) => new(ch, 64);
 
     [Fact]
-    public void A24_AdmissionAdmitsNoteCaptureInterfaceWithoutDeveloperMode()
+    public void A24_AdmissionAdmitsNoteCaptureInterface()
     {
         Assert.Contains(CoreAdmission.NoteCaptureInterface, CoreAdmission.Interfaces);
-        var verdict = CoreAdmission.Inspect(HostFacts.Closed, new PackageFacts(
+        var verdict = CoreAdmission.Inspect(HostFacts.Current, new PackageFacts(
             Envelope: true,
             Signer: Signer.Bundled,
             Declarations: [],
@@ -358,7 +358,6 @@ public sealed class NoteCaptureTests : IDisposable
         try
         {
             var (wbKey, shiyeKey) = await LaunchBundledAsync(center, services);
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
 
             // Pack an external test app consuming longe.note.capture@1 and a second app providing a page-backed interface.
             var evilDir = Directory.CreateDirectory(Path.Combine(home, "src-evil-capture")).FullName;
@@ -752,7 +751,6 @@ public sealed class NoteCaptureTests : IDisposable
         try
         {
             var (wbKey, shiyeKey) = await LaunchBundledAsync(center, services);
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
 
             // Pack an external non-bundled Dengxia reader consuming longe.note.capture@1.
             var dxDir = Directory.CreateDirectory(Path.Combine(home, "src-dx-highlights")).FullName;
@@ -1008,7 +1006,6 @@ public sealed class NoteCaptureTests : IDisposable
         try
         {
             var (wbKey, shiyeKey) = await LaunchBundledAsync(center, services);
-            await center.SwitchDeveloperModeAsync(new DeveloperSwitch(true, true));
 
             // Pack Dengxia reader (consumer) AND a slow page provider of longe.note.capture@1 to test in-flight revoke deterministically.
             var dxDir = Directory.CreateDirectory(Path.Combine(home, "src-dx-inflight")).FullName;

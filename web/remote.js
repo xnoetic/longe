@@ -3,12 +3,18 @@
 // paired device ledger with one-click revoke and global emergency disconnect;
 // prominent 「远端连接 · 受限能力」 indicator across light and dark themes.
 import { node } from './controls.js'
+import { createRemoteDaemonController } from './remote-daemon-panel.js'
 
 const BANNER = '远端连接 · 受限能力'
 
-export function createRemoteController({ api, modal, close, notice, report, onState, onChange }) {
+export function createRemoteController({ api, modal, close, notice, report, onState, onChange, lendSession }) {
   let state = { enabled: false, relayUrl: null, banner: BANNER, accessMode: 'ask', devices: [], activeSessions: [] }
   let pairing = null
+  const daemonPanel = createRemoteDaemonController({
+    api, modal, close, notice, report,
+    onState: () => onState?.(state),
+    onChange, lendSession,
+  })
 
   let request = 0
   let timer
@@ -41,7 +47,7 @@ export function createRemoteController({ api, modal, close, notice, report, onSt
     const current = ++request
     const before = pairing
     try {
-      const next = await api('remote')
+      const [next] = await Promise.all([api('remote'), daemonPanel.refresh()])
       if (current !== request || !next || typeof next.enabled !== 'boolean') return state
       if (!next.enabled || next.pendingPairingId !== pairing?.pairingId ||
           (pairing && Date.now() >= Date.parse(pairing.expiresUtc))) pairing = null
@@ -302,10 +308,11 @@ export function createRemoteController({ api, modal, close, notice, report, onSt
     badge.id = 'settingsRemoteBadge'
     badge.hidden = !(state.enabled || (state.activeSessions && state.activeSessions.length))
 
-    return section('个人远端接入', card(...rows), {
+    const legacySection = section('个人远端接入', card(...rows), {
       action: badge,
       desc: state.enabled ? '远端无法操控终端，也不能更改应用与授权。' : undefined
     })
+    return [legacySection, ...daemonPanel.renderSections({ section, card, row })]
   }
 
   return {

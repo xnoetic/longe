@@ -32,7 +32,13 @@ public sealed record CoreModelUsage(
 public sealed record CoreModelResponse(
     string Text,
     IReadOnlyList<CoreToolCall> ToolCalls,
-    CoreModelUsage Usage);
+    CoreModelUsage Usage)
+{
+    // Worker R-18. A separate complete A2UI message, never extracted from assistant text.
+    // A caller must explicitly validate and project it. Ordinary history is text only.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Baici { get; init; }
+}
 
 public sealed record AgentStreamDelta(
     string SessionId,

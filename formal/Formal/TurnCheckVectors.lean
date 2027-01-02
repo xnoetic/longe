@@ -68,8 +68,19 @@ def cleanShellVectors : List String :=
 example : cleanShellVectors.length = exhaustiveCard ShellWrap :=
   exhaustiveVectors_length _
 
+def workOrderVectors : List String :=
+  [0, 1, 2].flatMap fun orders =>
+    exhaustiveVectors (α := ((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × (Bool × Bool))) fun
+      (((p, m), (f, d)), ((s, pl), (e, n))) =>
+        vec "workOrder"
+          (String.intercalate "-" ([p, m, f].map boolJson ++ [toString orders] ++ [d, s, pl, e, n].map boolJson))
+          [("hasActivePlan", boolJson p), ("missingVerify", boolJson m), ("postWriteFailed", boolJson f),
+           ("orders", natJson orders), ("denied", boolJson d), ("stopped", boolJson s),
+           ("planMode", boolJson pl), ("exhausted", boolJson e), ("noSandbox", boolJson n)]
+          (boolJson (workOrder p m f orders d s pl e n))
+
 def vectorFile : VectorFile :=
   { fileName := "turn-check-vectors.json"
-    vectors := classifyVectors ++ verifyVectors ++ cleanShellVectors }
+    vectors := classifyVectors ++ verifyVectors ++ cleanShellVectors ++ workOrderVectors }
 
 end Formal.TurnCheck
