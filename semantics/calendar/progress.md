@@ -21,7 +21,7 @@ D-129 换了三个页面的界面：柔雕白瓷，一页只浮起一块瓷面�
 | 场景 | 状态 | 备注 |
 | --- | --- | --- |
 | S-1 | 完成 | 随附包签名、首次随工作台自动安装一次、卸载/停用不重装、R-43 压缩包导出与私有目录保留（`CalendarHostTests`、`bundled.test.mjs`、`desk.test.mjs` 通过）。 |
-| S-2 | 完成 | 2000–2050 离线农历/干支/24 节气/72 候、2026–2028 法定休班与昼夜 33 景 Canvas 画景。D-129 起直接画在瓷面上，题款下不落笔、同一节气换哪天都是同一幅（`calendar-almanac.test.mjs` 8/8 与 `calendar.test.mjs` 亮/暗双截图目检通过）。 |
+| S-2 | 完成 | 2000–2050 离线农历/干支历法（立春换年、十二节配五虎遁换月、连续六十甲子纪日）/24 节气/72 候、2026–2028 法定休班与昼夜 33 景 Canvas 画景。D-129 起直接画在瓷面上，题款下不落笔、同一节气换哪天都是同一幅；当天题款依次呈现农历、干支年月日与节气物候（macOS arm64 通过 `calendar-almanac.test.mjs` 10/10、`CalendarHostTests` 10/10、`check-typography.py`、`PrepareBundledApp` 与 `calendar.test.mjs` 亮/暗双截图目检；Linux/Windows 未验证）。 |
 | S-3 | 完成 | 每日日志（120,000 字分段保存、`STALE` 乐观锁、`STORAGE_PAUSED` 只读保护）、闪念流、那年今日、年度热力图与站内搜索。D-129 起没存下来的原因写在保存按钮旁边，会盖掉别处改动时按钮写作「覆盖保存」（`CalendarHostTests` 与 `calendar.test.mjs` 通过）。 |
 | S-4 | 完成 | 今日 Longe 足迹只读聚合（严格排除无痕/空白/教程会话）与本地零模型草稿拼接（`CalendarAgentTests` 与 `CalendarHostTests` 通过）。 |
 | S-5 | 完成 | 手选日志或闪念经宿主受信弹窗按日志日期锚定相对日期直存 `DesktopSqliteMemoryStore` 并盖「已入记忆」（`CalendarHostTests`、`CalendarAgentTests` 与 `calendar.test.mjs` 通过）。 |
