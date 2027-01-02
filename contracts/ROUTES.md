@@ -98,6 +98,8 @@
 | `GET` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout/apps/{key}` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout/restore` | Window Layout (S-11) | `covered` |
+| `GET` | `/api/ledger/calendar/status` | Host & Apps | `covered` |
+| `POST` | `/api/ledger/calendar/sync` | Host & Apps | `covered` |
 | `POST` | `/api/m3/transfer/approve` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/cancel` | Lesson Transfer (R-63) | `covered` |
 | `POST` | `/api/m3/transfer/meaning` | Lesson Transfer (R-63) | `covered` |

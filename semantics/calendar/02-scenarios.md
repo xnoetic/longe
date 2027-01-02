@@ -57,3 +57,10 @@
 ### S-11 无本机 `gh` 时经 GitHub 应用缓存查看 Vibe 痕迹与双源去重
 
 按 [D-144](../decisions.md) Q4，未安装或未登录本机 `gh` CLI 的用户在 Longe 登录白瓷 GitHub 应用后，即使关闭 GitHub 应用窗口，打开日历「Vibe 痕迹」仍能经 `ai.longe.github.activity@1` 从 `Longe.GitHub.Worker` 读到当日及历史自然日缓存活动快照（标明「只含已授权仓库」与 `fetchedAt`，附「打开 GitHub 应用刷新」）；账号在本机 `gh` 可用时优先采用 `gh`（覆盖全部有权限仓库），两源同时出现时提交按 `(host, repo, sha)`、PR 与 Issue 按 `(host, repo, number)` 合并去重。
+
+## F-6 外部应用托管周期提醒联动
+依赖：F-4
+
+### S-12 接收账本周期订阅提醒并在取消订阅后自动停止
+
+按 [D-150](../decisions.md)，用户在账本记录一笔 AI 订阅并配置续费提醒组后，无需打开日历窗口，日历自动经 `longe.calendar.reminder@1` 的 `syncManagedReminders` 落盘为正式生效的托管提醒（标明「来自账本」），在月历、当日提醒、「提醒」总览、宿主顶栏零拉起到期徽标及 `.ics` 导出中完整可见。用户可在日历按日勾选「本期已处理」或点击跳转回账本管理；在账本取消订阅后，日历上与之关联的未来续费提醒自动停止。

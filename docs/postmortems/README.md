@@ -42,6 +42,10 @@
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
 - [355-shiye-twin-editor.md](355-shiye-twin-editor.md) — 双窗口验收切换同名笔记时重复读到同一份正文（#320 集成验收）
 
+### 账本
+
+- [491-ledger-subscriptions-review.md](491-ledger-subscriptions-review.md) — 取消订阅后日历旧提醒可能一直留着，从日历也跳不回订阅（PR #491）
+
 ### 日历
 
 - [386-calendar-interactions.md](386-calendar-interactions.md) — 冲突后的记忆操作误覆盖日志，延迟回包清掉新输入，周历焦点和提醒日期不一致（PR #386）

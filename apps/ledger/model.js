@@ -27,8 +27,37 @@ const LedgerModel = (() => {
   // R-6. One entry holds at most this many cents. The ledger holds at most this many entries.
   const MAX_AMOUNT = 999999999
   const MAX_ENTRIES = 20000
+  const MAX_SUBSCRIPTIONS = 200
+  // R-10. What Calendar takes in one sync.
+  const MAX_MANAGED_REMINDERS = 200, MAX_MANAGED_BYTES = 256 * 1024
+  const DEFAULT_USD_RATE_BP = 72500
   // R-7. What a money plan put aside is a `move` with this category and no second account.
   const GOAL_CAT = '存钱划转'
+
+  // D-150 / R-9: Recurring AI & service subscriptions catalog & cycle definitions.
+  const SUB_CYCLES = [
+    { id: 'monthly',   label: '每月续费', short: '月付', unit: '月' },
+    { id: 'quarterly', label: '每季续费（3个月）', short: '季付', unit: '季' },
+    { id: 'yearly',    label: '每年续费', short: '年付', unit: '年' },
+    { id: 'weekly',    label: '每周续费', short: '周付', unit: '周' },
+  ]
+  const SUB_OFFSET_OPTIONS = [
+    { days: 7, label: '提前 7 天预警' },
+    { days: 3, label: '提前 3 天预警' },
+    { days: 1, label: '提前 1 天预警' },
+    { days: 0, label: '扣款当日提醒' },
+  ]
+  const SUB_TIME_OPTIONS = ['09:00', '09:30', '10:00', '14:00', '20:00']
+  const AI_SUB_PRESETS = [
+    { name: 'Gemini AI Pro',  glyph: 'G',  currency: 'USD', priceCents: 1999,  cycle: 'monthly', plan: 'Google AI 订阅',     offsets: [3, 0] },
+    { name: 'Claude Pro',     glyph: 'C',  currency: 'USD', priceCents: 2000,  cycle: 'monthly', plan: 'Anthropic 个人版',   offsets: [3, 0] },
+    { name: 'Claude Max 5x',  glyph: 'C',  currency: 'USD', priceCents: 10000, cycle: 'monthly', plan: '高额度深度编码',     offsets: [3, 0] },
+    { name: 'ChatGPT Plus',   glyph: 'O',  currency: 'USD', priceCents: 2000,  cycle: 'monthly', plan: 'OpenAI 个人订阅',    offsets: [3, 0] },
+    { name: 'Cursor Pro',     glyph: 'Cu', currency: 'USD', priceCents: 2000,  cycle: 'monthly', plan: 'AI 编辑器月付套餐',  offsets: [3, 0] },
+    { name: 'GitHub Copilot', glyph: 'Gh', currency: 'USD', priceCents: 1000,  cycle: 'monthly', plan: '代码补全',           offsets: [3] },
+    { name: 'Midjourney',     glyph: 'M',  currency: 'USD', priceCents: 3000,  cycle: 'monthly', plan: 'Standard 图像生成',  offsets: [3, 0] },
+    { name: 'Perplexity Pro', glyph: 'P',  currency: 'USD', priceCents: 20000, cycle: 'yearly',  plan: '年付研究检索',       offsets: [7, 1, 0] },
+  ]
 
   /** R-6: what the worker accepts as a name. One control character left in would refuse every later save. */
   function cleanText(raw, max) {
@@ -75,6 +104,253 @@ const LedgerModel = (() => {
     return new Date(y, m, 0).getDate()
   }
 
+  function daysInYearMonth(y, m) {
+    return new Date(Date.UTC(y, m, 0)).getUTCDate()
+  }
+
+  function parseIsoUtc(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
+    if (!m) return null
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+    const dt = new Date(Date.UTC(y, mo - 1, d))
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d ? dt : null
+  }
+
+  function formatIsoUtc(dt) {
+    return `${String(dt.getUTCFullYear()).padStart(4, '0')}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`
+  }
+
+  function addDaysIso(iso, delta) {
+    const dt = parseIsoUtc(iso)
+    if (!dt) return ''
+    dt.setUTCDate(dt.getUTCDate() + Math.trunc(delta))
+    return formatIsoUtc(dt)
+  }
+
+  function diffDaysIso(fromIso, toIso) {
+    const a = parseIsoUtc(fromIso), b = parseIsoUtc(toIso)
+    if (!a || !b) return 0
+    return Math.round((b.getTime() - a.getTime()) / 86400000)
+  }
+
+  function shortDateLabel(iso, refIso = todayIso()) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''))
+    if (!m) return String(iso || '')
+    const refYear = String(refIso || '').slice(0, 4)
+    return m[1] === refYear ? `${Number(m[2])}月${Number(m[3])}日` : `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`
+  }
+
+  function subCycleMeta(cycle) {
+    return SUB_CYCLES.find(c => c.id === cycle) || SUB_CYCLES[0]
+  }
+
+  function fmtOriginCents(priceCents, currency) {
+    const abs = Math.abs(Math.round(Number(priceCents) || 0))
+    const whole = abs % 100 === 0
+    const num = (abs / 100).toLocaleString('en-US', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 })
+    return (currency === 'USD' ? '$' : '¥') + num
+  }
+
+  /** D-150 / R-9: Offline integer-cent CNY conversion using basis-point exchange rate (rateBp = 72500 => 7.25). */
+  function subscriptionCnyCents(sub) {
+    const pc = Math.max(0, Math.round(Number(sub?.priceCents) || 0))
+    if (sub?.currency !== 'USD') return pc
+    const bp = Math.max(100, Math.round(Number(sub?.rateBp) || DEFAULT_USD_RATE_BP))
+    return Math.round((pc * bp) / 10000)
+  }
+
+  function monthlyEquivalentCents(sub) {
+    const c = subscriptionCnyCents(sub)
+    if (sub?.cycle === 'yearly') return Math.round(c / 12)
+    if (sub?.cycle === 'quarterly') return Math.round(c / 3)
+    if (sub?.cycle === 'weekly') return Math.round((c * 52) / 12)
+    return c
+  }
+
+  /** D-150 / R-9: Whether `targetIso` is a billing date for `sub` (month-end 29..31 clamps to short-month end). */
+  function isBillingDate(sub, targetIso) {
+    const anchor = parseIsoUtc(sub?.anchorDate), target = parseIsoUtc(targetIso)
+    if (!anchor || !target || target < anchor) return false
+    if (target.getTime() === anchor.getTime()) return true
+    const ay = anchor.getUTCFullYear(), am = anchor.getUTCMonth() + 1, ad = anchor.getUTCDate()
+    const ty = target.getUTCFullYear(), tm = target.getUTCMonth() + 1, td = target.getUTCDate()
+    if (sub.cycle === 'weekly') {
+      const diff = Math.round((target.getTime() - anchor.getTime()) / 86400000)
+      return diff >= 0 && diff % 7 === 0
+    }
+    if (sub.cycle === 'monthly' || sub.cycle === 'quarterly') {
+      const step = sub.cycle === 'quarterly' ? 3 : 1
+      const mdiff = (ty - ay) * 12 + (tm - am)
+      if (mdiff < 0 || mdiff % step !== 0) return false
+      return td === Math.min(ad, daysInYearMonth(ty, tm))
+    }
+    if (sub.cycle === 'yearly') {
+      return tm === am && ty >= ay && td === Math.min(ad, daysInYearMonth(ty, tm))
+    }
+    return false
+  }
+
+  function nextBillingDate(sub, fromIso = todayIso()) {
+    const anchor = parseIsoUtc(sub?.anchorDate), from = parseIsoUtc(fromIso)
+    if (!anchor || !from) return String(sub?.anchorDate || fromIso)
+    if (anchor >= from) return formatIsoUtc(anchor)
+    if (sub.cycle === 'weekly') {
+      const diff = Math.round((from.getTime() - anchor.getTime()) / 86400000)
+      const rem = diff % 7
+      return addDaysIso(fromIso, rem === 0 ? 0 : 7 - rem)
+    }
+    const ay = anchor.getUTCFullYear(), am = anchor.getUTCMonth() + 1, ad = anchor.getUTCDate()
+    const fy = from.getUTCFullYear(), fm = from.getUTCMonth() + 1
+    const step = sub.cycle === 'yearly' ? 12 : sub.cycle === 'quarterly' ? 3 : 1
+    let mdiff = Math.max(0, (fy - ay) * 12 + (fm - am))
+    let k = Math.floor(mdiff / step) * step
+    for (let i = 0; i < 64; i++) {
+      const totalM = ay * 12 + (am - 1) + k
+      const y = Math.floor(totalM / 12)
+      const m = (totalM % 12) + 1
+      const cand = `${String(y).padStart(4, '0')}-${pad2(m)}-${pad2(Math.min(ad, daysInYearMonth(y, m)))}`
+      if (cand >= fromIso) return cand
+      k += step
+    }
+    return formatIsoUtc(anchor)
+  }
+
+  /** R-9. A trial lasts until its first charge. Afterwards the same series is an ordinary renewal. */
+  function inTrial(sub, today = todayIso()) {
+    return sub?.isTrial === true && String(sub.anchorDate) >= today
+  }
+
+  function normalizeSubscription(raw, accounts, idx = 0) {
+    if (!raw || typeof raw !== 'object') return null
+    const id = cleanText(raw.id, 64) || `sub_${idx + 1}`
+    const name = cleanText(raw.name, 60)
+    if (!name) return null
+    const plan = cleanText(raw.plan, 80)
+    const currency = raw.currency === 'USD' ? 'USD' : 'CNY'
+    const priceCents = Math.min(MAX_AMOUNT, Math.max(1, Math.round(Number(raw.priceCents) || 0)))
+    const rateBp = Math.min(10000000, Math.max(100, Math.round(Number(raw.rateBp) || DEFAULT_USD_RATE_BP)))
+    const cycle = ['weekly', 'monthly', 'quarterly', 'yearly'].includes(raw.cycle) ? raw.cycle : 'monthly'
+    const anchorDate = parseIsoUtc(raw.anchorDate) ? String(raw.anchorDate) : todayIso()
+    const fallbackAcct = accounts[0]?.id || 1
+    const rawAcct = Number(raw.accountId)
+    const accountId = Number.isInteger(rawAcct) && accounts.some(a => a.id === rawAcct) ? rawAcct : fallbackAcct
+    const status = raw.status === 'cancelled' ? 'cancelled' : 'active'
+    const remindOffsets = Array.isArray(raw.remindOffsets)
+      ? [...new Set(raw.remindOffsets.map(n => Math.round(Number(n))).filter(n => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a).slice(0, 4)
+      : [3, 0]
+    const rt = typeof raw.remindTime === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw.remindTime.trim()) ? raw.remindTime.trim() : '09:30'
+    const item = {
+      id,
+      name,
+      plan,
+      currency,
+      priceCents,
+      rateBp,
+      cycle,
+      anchorDate,
+      accountId,
+      isTrial: raw.isTrial === true,
+      syncToCalendar: raw.syncToCalendar !== false,
+      remindOffsets,
+      remindTime: rt,
+      status,
+    }
+    if (parseIsoUtc(raw.cancelledAt)) item.cancelledAt = String(raw.cancelledAt)
+    if (parseIsoUtc(raw.serviceEndMemo)) item.serviceEndMemo = String(raw.serviceEndMemo)
+    if (parseIsoUtc(raw.lastBookedCycle)) item.lastBookedCycle = String(raw.lastBookedCycle)
+    return item
+  }
+
+  function computeSubscriptionSummary(ledger, fromIso = todayIso()) {
+    const subs = Array.isArray(ledger?.subscriptions) ? ledger.subscriptions : []
+    const active = subs.filter(s => s.status === 'active')
+    const cancelled = subs.filter(s => s.status === 'cancelled')
+    let monthlyCents = 0, soonCents = 0, reminderSeriesCount = 0
+    const upcoming = []
+    for (const s of active) {
+      monthlyCents += monthlyEquivalentCents(s)
+      if (s.syncToCalendar) reminderSeriesCount += (s.remindOffsets?.length || 0)
+      const nextDate = nextBillingDate(s, fromIso)
+      const daysUntil = diffDaysIso(fromIso, nextDate)
+      const cnyCents = subscriptionCnyCents(s)
+      if (daysUntil >= 0 && daysUntil <= 7) soonCents += cnyCents
+      upcoming.push({ sub: s, nextDate, daysUntil, cnyCents })
+    }
+    upcoming.sort((a, b) => a.daysUntil - b.daysUntil || a.sub.name.localeCompare(b.sub.name, 'zh-CN'))
+    return {
+      activeCount: active.length,
+      cancelledCount: cancelled.length,
+      reminderSeriesCount,
+      monthlyCents,
+      yearlyCents: monthlyCents * 12,
+      soonCents,
+      upcoming,
+    }
+  }
+
+  /** D-150 / R-10: Deterministically project all Ledger subscriptions into Calendar `syncManagedReminders` items. */
+  function buildCalendarManagedItems(ledger, today = todayIso()) {
+    const subs = Array.isArray(ledger?.subscriptions) ? ledger.subscriptions : []
+    const acctMap = new Map((ledger?.accounts || []).map(a => [a.id, a.name]))
+    const out = []
+    for (const s of subs) {
+      const acctName = acctMap.get(s.accountId) || '默认账户'
+      const cm = subCycleMeta(s.cycle)
+      const cnyText = fmtCents(subscriptionCnyCents(s))
+      const origText = fmtOriginCents(s.priceCents, s.currency)
+      const priceDesc = s.currency === 'USD' ? `${origText}（约 ${cnyText}）` : cnyText
+
+      if (s.status === 'active' && s.syncToCalendar) {
+        const offsets = [...new Set((s.remindOffsets || []).filter(n => Number.isInteger(n) && n >= 0 && n <= 30))].sort((a, b) => b - a)
+        for (const off of offsets) {
+          const isWarn = off > 0
+          const title = cleanText(
+            isWarn
+              ? `[续费预警] ${s.name} ${off}天后将${inTrial(s, today) ? '试用结束扣款' : '自动续费'}`
+              : `[今日续费] ${s.name} · ${origText}/${cm.unit}`,
+            160
+          )
+          const notes = isWarn
+            ? `账本订阅 · ${cm.label} · 预计扣款 ${priceDesc}（${acctName}）。如不再使用请提前退订并在账本取消。`
+            : `账本订阅 · ${cm.label} · 账单金额 ${priceDesc}（${acctName}）。${s.plan ? '备注：' + s.plan : ''}`.trim()
+          out.push({
+            externalId: `${s.id}:d${off}`,
+            title,
+            date: s.anchorDate,
+            time: s.remindTime || '09:30',
+            notes,
+            recurrence: s.cycle,
+            advanceDays: off,
+            source: 'ledger',
+            sourceLabel: '来自账本',
+            managedTarget: s.id,
+          })
+        }
+      } else if (s.status === 'cancelled' && s.serviceEndMemo && parseIsoUtc(s.serviceEndMemo)) {
+        out.push({
+          externalId: `${s.id}:end`,
+          title: cleanText(`[服务到期] ${s.name} 当期权益今日到期`, 160),
+          date: s.serviceEndMemo,
+          time: '10:00',
+          notes: `该订阅已在账本取消，不会再续费扣款；此条为一次性到期备忘（原账户：${acctName}）。`,
+          recurrence: 'none',
+          advanceDays: 0,
+          source: 'ledger',
+          sourceLabel: '来自账本',
+          managedTarget: s.id,
+        })
+      }
+    }
+    return out
+  }
+
+  /** R-10. Why this list cannot be synced whole, or ''. A shortened list would drop reminders without a word. */
+  function managedItemsProblem(items) {
+    if (items.length > MAX_MANAGED_REMINDERS) return `续费提醒共 ${items.length} 条，超过日历 ${MAX_MANAGED_REMINDERS} 条的上限，请减少提醒节点。`
+    if (new TextEncoder().encode(JSON.stringify({ items })).length > MAX_MANAGED_BYTES) return '续费提醒的文字总量超过日历的上限，请减少提醒节点或缩短备注。'
+    return ''
+  }
+
   function fmtCents(cents, whole = false) {
     const sign = cents < 0 ? '−' : ''
     const yuan = Math.abs(cents) / 100
@@ -106,6 +382,7 @@ const LedgerModel = (() => {
       budgetCap: 1000000,
       catBudgets: { ...DEFAULT_CAT_BUDGETS },
       goal: { name: '年度旅行基金', saved: 0, target: 1200000 },
+      subscriptions: [],
     }
   }
 
@@ -170,6 +447,26 @@ const LedgerModel = (() => {
       budgetCap: 1000000,
       catBudgets: { ...DEFAULT_CAT_BUDGETS },
       goal: { name: '五月京都之行', saved: 780000, target: 1200000 },
+      subscriptions: [
+        {
+          id: 'sub_sample_claude', name: 'Claude Max 5x', plan: 'Anthropic 主力编程',
+          currency: 'USD', priceCents: 10000, rateBp: DEFAULT_USD_RATE_BP,
+          cycle: 'monthly', anchorDate: addDaysIso(todayIso(anchorDate), 3), accountId: 1,
+          isTrial: false, syncToCalendar: true, remindOffsets: [3, 0], remindTime: '09:30', status: 'active',
+        },
+        {
+          id: 'sub_sample_cursor', name: 'Cursor Pro', plan: 'AI 编辑器月付',
+          currency: 'USD', priceCents: 2000, rateBp: DEFAULT_USD_RATE_BP,
+          cycle: 'monthly', anchorDate: addDaysIso(todayIso(anchorDate), 13), accountId: 1,
+          isTrial: false, syncToCalendar: true, remindOffsets: [3, 0], remindTime: '09:30', status: 'active',
+        },
+        {
+          id: 'sub_sample_pplx', name: 'Perplexity Pro', plan: '年付研究检索',
+          currency: 'USD', priceCents: 20000, rateBp: DEFAULT_USD_RATE_BP,
+          cycle: 'yearly', anchorDate: dayOf(shiftMonth(curYm, 2), 10), accountId: 2,
+          isTrial: false, syncToCalendar: true, remindOffsets: [7, 1, 0], remindTime: '09:00', status: 'active',
+        },
+      ],
     }
   }
 
@@ -220,7 +517,15 @@ const LedgerModel = (() => {
       saved: Math.max(0, Math.round(Number(goalRaw.saved) || 0)),
       target: Math.max(10000, Math.round(Number(goalRaw.target) || base.goal.target)),
     }
-    return { accounts, entries, budgetCap, catBudgets, goal }
+    const subscriptions = []
+    if (Array.isArray(raw.subscriptions)) {
+      const seen = new Set()
+      for (let i = 0; i < raw.subscriptions.length && subscriptions.length < MAX_SUBSCRIPTIONS; i++) {
+        const sub = normalizeSubscription(raw.subscriptions[i], accounts, i)
+        if (sub && !seen.has(sub.id)) { seen.add(sub.id); subscriptions.push(sub) }
+      }
+    }
+    return { accounts, entries, budgetCap, catBudgets, goal, subscriptions }
   }
 
   /** R-1: Single-source 6-month cashflow aggregation (cents). T-5: internal transfers, balance adjustments and accounts kept out of the budget count on neither side. */
@@ -494,9 +799,15 @@ const LedgerModel = (() => {
 
   return {
     SPEND_CATS, EARN_CATS, QUICK_SEALS, DEFAULT_CAT_BUDGETS,
+    SUB_CYCLES, SUB_OFFSET_OPTIONS, SUB_TIME_OPTIONS, AI_SUB_PRESETS,
+    MAX_SUBSCRIPTIONS, MAX_MANAGED_REMINDERS, DEFAULT_USD_RATE_BP,
     clamp, pad2, todayIso, yearMonthOf, shiftMonth, recentSixMonths,
-    shortMonthLabel, fullMonthLabel, daysInMonth,
-    fmtCents, fmtYuanInt, catVisual,
+    shortMonthLabel, fullMonthLabel, daysInMonth, daysInYearMonth,
+    parseIsoUtc, formatIsoUtc, addDaysIso, diffDaysIso, shortDateLabel,
+    fmtCents, fmtYuanInt, fmtOriginCents, catVisual,
+    subCycleMeta, subscriptionCnyCents, monthlyEquivalentCents,
+    isBillingDate, nextBillingDate, normalizeSubscription,
+    computeSubscriptionSummary, buildCalendarManagedItems, managedItemsProblem, inTrial,
     MAX_AMOUNT, MAX_ENTRIES, GOAL_CAT, cleanText, decodeCsvBytes,
     emptyLedger, buildSampleLedger, normalizeLedger,
     computeMonthlySeries, computeCategoryBreakdown, computeNetWorthCents,

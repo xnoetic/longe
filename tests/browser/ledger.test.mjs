@@ -59,6 +59,12 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   const outside = [], pageErrors = [], consoleErrors = []
   const ledgerDiskPath = join(dir, 'profile', 'bundled-ai.longe.zhangben-v1', 'private', 'ledger.json')
   const readDiskLedger = () => existsSync(ledgerDiskPath) ? JSON.parse(readFileSync(ledgerDiskPath, 'utf8')) : null
+  const calendarRemDiskPath = join(dir, 'profile', 'bundled-ai.longe.rili-v1', 'private', 'reminders.json')
+  const readDiskCalendarReminders = () => {
+    if (!existsSync(calendarRemDiskPath)) return []
+    const parsed = JSON.parse(readFileSync(calendarRemDiskPath, 'utf8'))
+    return Array.isArray(parsed?.items) ? parsed.items : []
+  }
 
   t.after(async () => {
     try {
@@ -116,15 +122,22 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
     return control
   }
 
+  // R-10. What stands between the ledger and Calendar: refuse a sync, or keep it waiting.
+  const sync = { refuse: false, hold: false, held: [] }
+  await context.route('**/api/ledger/calendar/sync', route => {
+    if (sync.refuse) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"WIRING_MISSING"}' })
+    if (sync.hold) { sync.held.push(route); return }
+    return route.continue()
+  })
+
+  // Two windows typing at once: the shared draft (#392) answers one of them with 409 and keeps both.
+  const expected = m => m.text().includes('409') && (sync.refuse || m.location().url.endsWith('/api/draft'))
   const watch = (p, label) => {
     p.on('pageerror', e => pageErrors.push(`${label} pageerror: ${e.message}`))
     p.on('console', m => {
-      if (m.type() !== 'error') return
-      const { pathname } = new URL(m.location().url || origin)
-      // R-103. The second window may not replace a draft the first one holds: the Host answers 409 and Chrome logs it.
-      if (label === 'second' && pathname === '/api/draft' && m.text().includes('409')) return
+      if (m.type() !== 'error' || expected(m)) return
       // D-151. The refused style save below is made by this test.
-      if (pathname === '/api/preferences/ui-styles' && m.text().includes('503')) return
+      if (m.location().url.endsWith('/api/preferences/ui-styles') && m.text().includes('503')) return
       consoleErrors.push(`${label} console.error: ${m.text()}`)
     })
   }
@@ -438,6 +451,126 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   await own.close()
   await page.bringToFront()
   frame = await enterLedger(page)
+
+  // D-150 / S-8, S-9, S-10 / A-9, A-10: AI subscriptions tab, Calendar managed reminder sync, book current period, cancel stops reminders.
+  await frame.locator('#overviewSubsSlab').filter({ hasText: 'Claude Max 5x' }).waitFor()
+  await frame.locator('#mainNav [data-tab="4"]').click()
+  await frame.locator('#view-4.is-active').waitFor()
+  await frame.locator('#subCalStatusBar[data-state="ready"]').waitFor({ timeout: 20000 })
+  await until(() => readDiskCalendarReminders().some(r => r.managed && r.source === 'ledger' && r.managedTarget === 'sub_sample_claude'), 'sample subscriptions synced to Calendar')
+
+  // Ensure zero native OS select/date/checkbox/radio/range controls inside Subscriptions tab & modals.
+  const nativeInSubs = await frame.locator('#view-4 select, #view-4 input[type="date"], #view-4 input[type="checkbox"], #view-4 input[type="radio"], #subModalBackdrop select, #subModalBackdrop input[type="date"], #subModalBackdrop input[type="checkbox"], #subCancelBackdrop select, #subCancelBackdrop input[type="checkbox"]').count()
+  assert.equal(nativeInSubs, 0, 'Subscriptions view and modals must use custom porcelain controls only')
+
+  // Create a new AI subscription via preset ("ChatGPT Plus") and verify immediate sync to Calendar as active managed reminders.
+  await frame.locator('#openNewSubBtn').click()
+  await frame.locator('#subModalBackdrop.is-open').waitFor()
+  await frame.locator('#subPresetsGrid button', { hasText: 'ChatGPT Plus' }).click()
+  await frame.locator('#subModalSaveBtn').click()
+  await frame.locator('#subModalBackdrop').waitFor({ state: 'hidden' })
+  await saved(frame)
+  const createdSub = readDiskLedger().ledger.subscriptions.find(s => s.name === 'ChatGPT Plus')
+  assert.ok(createdSub, 'New ChatGPT Plus subscription saved to ledger.json')
+  await until(() => {
+    const rems = readDiskCalendarReminders().filter(r => r.managed && r.managedTarget === createdSub.id)
+    return rems.length === 2 && rems.every(r => r.status === 'active' && r.sourceLabel === '来自账本')
+  }, 'ChatGPT Plus renewal reminder group synced to Calendar')
+
+  // Capture Subscriptions view screenshots in light & dark themes for visual audit.
+  await frame.locator('#view-4').evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(250)
+  await setTheme('#themeDark', 'dark', 'ledger-subs-dark.png')
+  await setTheme('#themeLight', 'light', 'ledger-subs-light.png')
+
+  // Jump from Ledger subscription reminder pill -> Calendar opens on that exact date with managed badge & no trash button.
+  const subCard = frame.locator(`.sub-card[data-sub-card="${createdSub.id}"]`)
+  await subCard.locator('[data-sub-jump]').first().click()
+  const calFrame = appFrame(page)
+  const managedRow = calFrame.locator('#dayRemList .remRow.managed').filter({ hasText: 'ChatGPT Plus' })
+  await managedRow.waitFor({ timeout: 20000 })
+  await managedRow.locator('.managedTag').waitFor({ state: 'visible' })
+  assert.equal(await managedRow.locator('.managedTag').innerText(), '来自账本')
+  assert.equal(await managedRow.locator('.danger').count(), 0, 'Managed ledger reminders cannot be deleted from Calendar')
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: join(report, 'calendar-managed-sub.png') })
+
+  // Jump back from Calendar managed reminder -> Ledger opens directly on Subscriptions tab.
+  await managedRow.hover()
+  await managedRow.locator('.rowActs button').first().click()
+  frame = appFrame(page)
+  await frame.locator('#view-4.is-active').waitFor({ timeout: 20000 })
+  await frame.locator(`.sub-card[data-sub-card="${createdSub.id}"].is-flash`).waitFor()
+
+  // Book current billing period ("记本期账") on Claude Max 5x (due in 3 days -> inside booking window) -> creates expense entry & deducts balance.
+  const entriesBeforeBook = readDiskLedger().ledger.entries.length
+  const claudeCard = frame.locator('.sub-card[data-sub-card="sub_sample_claude"]')
+  await claudeCard.locator('[data-sub-book]').click()
+  await saved(frame)
+  await until(() => readDiskLedger().ledger.entries.length === entriesBeforeBook + 1, 'subscription cycle booked into entries')
+  const bookedEntry = readDiskLedger().ledger.entries[0]
+  assert.ok(bookedEntry.name.includes('Claude Max 5x') && bookedEntry.kind === 'exp' && bookedEntry.amount === -72500)
+  await claudeCard.filter({ hasText: '本期已入账' }).waitFor()
+
+  // Cancel ChatGPT Plus (without end-of-period memo) -> moves to cancelled history and clears all future Calendar reminders.
+  const subCardBack = frame.locator(`.sub-card[data-sub-card="${createdSub.id}"]`)
+  await subCardBack.locator('[data-sub-cancel]').click()
+  await frame.locator('#subCancelBackdrop.is-open').waitFor()
+  await frame.locator('#subCancelConfirmBtn').click()
+  await frame.locator('#subCancelBackdrop').waitFor({ state: 'hidden' })
+  await saved(frame)
+  await until(() => readDiskCalendarReminders().every(r => r.managedTarget !== createdSub.id), 'cancelled subscription reminders removed from Calendar')
+  assert.equal(readDiskLedger().ledger.subscriptions.find(s => s.id === createdSub.id)?.status, 'cancelled')
+  await frame.locator('#subFilterTray button[data-sfilter="cancelled"]').click()
+  await frame.locator('#subList').filter({ hasText: 'ChatGPT Plus' }).waitFor()
+
+  // R-9, R-10: a subscription charged on the 31st, cancelled and taken up again while the first sync is still on its way.
+  const now = new Date()
+  const last31 = new Date(now.getFullYear(), now.getMonth(), 0)
+  while (last31.getDate() !== 31) last31.setDate(0)
+  const anchor31 = `${last31.getFullYear()}-${String(last31.getMonth() + 1).padStart(2, '0')}-31`
+  const picked = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14)
+  await frame.locator('#openNewSubBtn').click()
+  await frame.locator('#subFormName').fill('月末订阅')
+  await frame.locator('#subFormDateBtn').click()
+  const back = (picked.getFullYear() - last31.getFullYear()) * 12 + picked.getMonth() - last31.getMonth()
+  for (let i = 0; i < back; i++) await frame.locator('[data-sub-date-nav="-1"]').click()
+  await frame.locator(`[data-pick-sub-date="${anchor31}"]`).click()
+  await frame.locator('#subModalSaveBtn').click()
+  await saved(frame)
+  const diskSub = name => readDiskLedger().ledger.subscriptions.find(s => s.name === name)
+  const monthEnd = diskSub('月末订阅')
+  const monthEndReminders = () => readDiskCalendarReminders().filter(r => r.managedTarget === monthEnd.id)
+  await until(() => monthEndReminders().length > 0, 'month-end reminders in Calendar')
+  const cancelMonthEnd = async () => {
+    await frame.locator(`[data-sub-cancel="${monthEnd.id}"]`).click()
+    await frame.locator('#subCancelConfirmBtn').click()
+    await until(() => diskSub('月末订阅').status === 'cancelled', 'cancellation saved')
+  }
+  sync.hold = true
+  await cancelMonthEnd()
+  await until(() => sync.held.length === 1, 'the sync of the cancellation is on its way')
+  await frame.locator('#subFilterTray button[data-sfilter="cancelled"]').click()
+  await frame.locator(`[data-sub-resume="${monthEnd.id}"]`).click()
+  await until(() => diskSub('月末订阅').status === 'active', 'resumption saved')
+  sync.hold = false
+  for (const route of sync.held.splice(0)) await route.continue()
+  await frame.locator('#subCalStatusBar[data-state="ready"]').waitFor()
+  assert.equal(diskSub('月末订阅').anchorDate, anchor31)
+  assert.ok(monthEndReminders().length > 0 && monthEndReminders().every(r => r.date === anchor31), 'the later change reached Calendar')
+
+  // R-10: cancelled while Calendar could not be reached, then the ledger was closed. Opening it again settles the rest.
+  sync.refuse = true
+  await cancelMonthEnd()
+  await frame.locator('#subCalStatusBar[data-state="warn"]').waitFor()
+  assert.ok(monthEndReminders().length > 0)
+  await page.reload()
+  sync.refuse = false
+  await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
+  frame = await enterLedger(page)
+  await until(() => monthEndReminders().length === 0, 'reopening the ledger clears what Calendar had missed')
+  await frame.locator('#mainNav [data-tab="0"]').click()
+  await frame.locator('#view-0.is-active').waitFor()
 
   // R-5: a used ledger is only replaced after a second click, and can go back to an empty one.
   await frame.locator('#sampleBtn', { hasText: '重置与恢复' }).click()
