@@ -52,6 +52,7 @@ POST_SAMPLES = {
     200: ("layout", "layout/restore", "windows/register", "windows/close",
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
           "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void",
+          "agent-access/turn-off-unused",
           "daemon/notices/{id}/dismiss", "daemon/pair/{id}/cancel", "shiye/suban/agent-preference"),
     400: ("pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
@@ -59,6 +60,7 @@ POST_SAMPLES = {
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",
           "calendar/memory", "calendar/reminder/resolve", "calendar/vibe/query", "calendar/vibe/open",
+          "agent-access/mode", "agent-access/container",
           "source/{key}", "network/loopback", "accounts/revoke-app", "accounts/sign-out",
           "accounts/github/draft-count", "remote-bridge/pair"),
     401: ("session", "github/action/propose", "github/material/prepare"),
@@ -569,6 +571,9 @@ def sample_body(path: str) -> bytes:
         "/api/accounts/revoke-app": {"appKey": "not-a-key", "slotId": "missing"},
         "/api/accounts/sign-out": {"issuer": "not-an-origin", "clientId": "missing"},
         "/api/accounts/status": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "slot": "missing"},
+        "/api/agent-access/mode": {"packageId": "", "interfaceId": "", "mode": ""},
+        "/api/agent-access/container": {"packageId": "ai.longe.missing", "containerId": "../bad", "access": "off"},
+        "/api/agent-access/turn-off-unused": {"days": 30},
         # Binds the full request, then stops at the read permission before touching any folder.
         "/api/m3/transfer/preview": {"workspaceRoot": "/nonexistent", "semanticPackage": "semantics", "files": [],
                                      "candidates": [{"target": "a.md", "content": "x"}],
@@ -840,6 +845,10 @@ def validate_route(method: str, path: str, category: str, entry: dict) -> None:
         require(status == 409 and entry.get("json", {}).get("code") == "NO_SESSION", check + " missing session")
     elif path == "/api/previous":
         require(status == 200 and entry.get("json") == {"text": "previous-local-export"}, check + " local export")
+    elif path == "/api/agent-access":
+        data = entry.get("json", {})
+        require(status == 200 and data.get("days") == 30 and isinstance(data.get("entries"), list)
+                and isinstance(data.get("agents"), list), check + " agent access snapshot")
     elif path == "/api/shiye/migration":
         data = entry.get("json", {})
         require(status == 200 and data.get("available") is False and data.get("sources") == [],

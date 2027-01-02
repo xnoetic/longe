@@ -41,7 +41,7 @@ bash tools/longe/install.sh
 
 运行 `longe update` 时按以下顺序执行：
 
-1. 在独立的 `~/.local/share/longe-cli/source` 中拉取 `origin/main` 最新提交（不会影响你在开发仓库中正在切换的分支或未提交修改）。
+1. 在独立的 `~/.local/share/longe-cli/source` 中拉取 `origin/main` 最新提交并递归同步子模块（如 `vendor/suban`，不会影响你在开发仓库中正在切换的分支或未提交修改）。
 2. 如最新主干更新了 `tools/longe/`，自动切换到新版更新脚本继续执行。
 3. 若当前运行实例已是最新提交且档案健康，直接打开 Web UI，后面几步都不做。
 4. 在旧服务继续运行期间，将新版本的 `Longe.Host`、`Longe.Migrate` 与 CLI 构建到独立的版本目录；若拉取或编译失败，运行中的服务保持不受影响。
