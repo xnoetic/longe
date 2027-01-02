@@ -660,6 +660,22 @@ if (Longe.checking) {
   showBoard({})
   Longe.ready()
 } else {
+  // D-127, R-103. Flush active inline edit and debounced board save before close;
+  // registering onFlush also keeps generic DOM scraping off dynamic canvas editors.
+  Longe.draft?.onFlush(async () => {
+    finishEditing()
+    if (!app.closed) await settled()
+    const result = await flushDecisions()
+    if (saver.dirty || saver.running || saver.problem) {
+      const code = saver.problem?.code
+      return {
+        saved: false,
+        hasUnsaved: true,
+        reason: app.closed ? 'OFFLINE' : code === 'STORAGE_PAUSED' ? 'STORAGE_PAUSED' : (code === 'too_large' ? 'DRAFT_TOO_LARGE' : 'UNAVAILABLE')
+      }
+    }
+    return result
+  })
   Longe.ready()
-  start()
+  void readDecisions().then(start)
 }

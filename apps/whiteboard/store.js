@@ -154,6 +154,7 @@ async function saveAll() {
       byId('notice').hidden = true
       saver.problem = null
       saver.retry = 0
+      if (!saver.dirty) retireDecisions(id)
     } catch (error) {
       saver.dirty = true
       saver.problem = error
@@ -169,6 +170,8 @@ async function saveAll() {
 
 let savedTimer = 0
 function showSaved() {
+  // D-127 / A-190. A pending write can outlast the Host's close timeout.
+  Longe.draft?.setDirty?.(!!(saver.dirty || saver.running || (draftEpoch !== savedEpoch && drafts.size)))
   const box = document.getElementById('saved'), { problem } = saver, waiting = !app.closed && !problem && (saver.dirty || saver.running)
   const set = (state, text) => {
     box.dataset.state = state

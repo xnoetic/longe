@@ -304,12 +304,12 @@ const LongeCalendarControls = (() => {
         panel.append(box)
         groups.push(items)
       }
-      const write = () => { input.value = `${pad(hour)}:${pad(Math.max(0, minute))}`; tidy(); paint() }
+      const write = () => { input.value = `${pad(hour)}:${pad(Math.max(0, minute))}`; tidy(); paint(); input.dispatchEvent(new Event('change', { bubbles: true })) }
       block('点', [...Array(24).keys()], 6, n => { hour = n; if (minute < 0) minute = 0; write() })
       block('分', [...Array(12).keys()].map(n => n * 5), 6, n => { minute = n; if (hour < 0) hour = new Date().getHours(); write(); hidePop(true) })
       const all = el('button', 'btn quiet', '全天')
       all.type = 'button'
-      all.onclick = () => { input.value = ''; tidy(); hidePop(true) }
+      all.onclick = () => { input.value = ''; tidy(); hidePop(true); input.dispatchEvent(new Event('change', { bubbles: true })) }
       panel.append(all)
       paint()
       showPop(trigger, panel, { wide: 244, fit: true, keep: field, back })
@@ -320,7 +320,15 @@ const LongeCalendarControls = (() => {
     }
     trigger.addEventListener('click', () => isOpen(trigger) ? hidePop(true) : openClock())
     input.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); openClock(input) } })
-    return { read: tidy, clear: () => { input.value = ''; tidy() } }
+    return {
+      read: tidy,
+      clear: () => { input.value = ''; tidy() },
+      set: v => {
+        input.value = v || ''
+        if (!input.value || readTime(input.value) !== null) tidy()
+        else field.classList.add('set')
+      }
+    }
   }
 
   function pager(before, after, turn) {
@@ -378,7 +386,7 @@ const LongeCalendarControls = (() => {
           b.tabIndex = -1
           b.setAttribute('aria-label', `${c.month} 月 ${c.day} 日 ${c.cellLabel}`)
           b.setAttribute('aria-pressed', String(c.date === button.value))
-          b.onclick = () => { set(c.date); hidePop(true); onPick?.(c.date) }
+          b.onclick = () => { set(c.date); hidePop(true); button.dispatchEvent(new Event('change', { bubbles: true })); onPick?.(c.date) }
           return b
         })
         grid.replaceChildren(...items)
