@@ -327,7 +327,7 @@ def formal():
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
@@ -365,7 +365,7 @@ def formal():
                                 ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -422,7 +422,7 @@ def formal():
                                 ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -448,9 +448,9 @@ def formal():
     # M17 (#399). AG-UI 1.0 admission, read-only tool scope, run lifecycle, interview resume & external handoff replay.
     ag_ui = (ROOT / "formal/vectors/ag-ui-protocol-vectors.json").read_bytes()
     ag_ui_cases = json.loads(ag_ui)["vectors"]
-    ag_ui_runs = [r.attrib["testName"] for r in cases if "AgUiProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    ag_ui_runs = [r.attrib["testId"] for r in cases if "AgUiProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     ag_ui_domain = [r for r in cases if r.attrib["testName"].endswith("AgUiProtocolFormalVectorTests.ExhaustiveDomainHasExactSizeAndAllOpsReplayed")]
-    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(ag_ui_domain) != 1:
+    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(set(ag_ui_runs)) != len(ag_ui_cases) or len(ag_ui_domain) != 1:
         raise ValueError("Incomplete or duplicate ag-ui-protocol replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
