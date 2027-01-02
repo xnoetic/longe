@@ -44,6 +44,18 @@ async function expandDesk(page){
   await page.locator('#deskband[data-open=true]').waitFor()
 }
 
+// A page slides in for a moment after it opens. A press during that slide can miss its control.
+async function settled(page){
+  const pane=page.locator('#surface .appPane[data-slot="main"]:not([hidden]) iframe')
+  let last='',same=0
+  for(let i=0;i<60&&same<4;i++){
+    const box=JSON.stringify(await pane.boundingBox())
+    same=box===last?same+1:0;last=box
+    await page.waitForTimeout(50)
+  }
+  assert.ok(same>=4,'the opened page must come to rest')
+}
+
 async function keepSurface(page,section,title){
   await copyButton(section,'留着').click()
   const modal=hostModal(page)
@@ -165,7 +177,7 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   }
 
   // Verify nothing was installed after cancel, then return to workbench and confirm installation.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list').waitFor()
   assert.equal(await page.locator('#list .row',{hasText:'方案与待办'}).count(),0,'cancel must not install')
   await page.locator('#opened button',{hasText:'Agent 工作台'}).click()
@@ -181,13 +193,14 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   }
 
   // Verify the newly installed app appears in 应用管理, then open it from 案头.
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list .row',{hasText:'方案与待办'}).waitFor({timeout:20000})
   await page.locator('#opened button',{hasText:'Agent 工作台'}).click()
   await expandDesk(page)
   await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
   const installedFrame=app(page)
   await installedFrame.locator('main#v .slab').waitFor({timeout:20000})
+  await settled(page)
   assert.equal(await installedFrame.locator('button.btn').count(),0,'stripped conversation button must not exist in installed app')
   await installedFrame.locator('label').filter({hasText:'进阶方案'}).click()
   await installedFrame.locator('.chk label').filter({hasText:'准备材料'}).click()
@@ -210,6 +223,7 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   // A-207: the last edit is not lost when the whole window goes away right after it.
   await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
   await installedFrame.locator('main#v .slab').waitFor()
+  await settled(page)
   await installedFrame.locator('.chk label').filter({hasText:'预约办理'}).click()
   // Cold restart Host and reopen installed app to verify persisted state.
   await page.close()
@@ -242,7 +256,7 @@ test('A-207: saved content that cannot be drawn opens with the packed values and
   await control(modal,'做成应用').click()
   await control(modal,'确认安装').click()
   await modal.waitFor({state:'detached',timeout:30000})
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#list .row',{hasText:'月供'}).waitFor({timeout:20000})
   // Serve the page content the Host would after another writer stored a different shape.
   const writes=[]
