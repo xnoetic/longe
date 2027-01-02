@@ -1173,6 +1173,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.sidebar!=null)setHostSidebar(preferences.sidebar)
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
     if(preferences.steward&&preferences.steward!==steward)await list()

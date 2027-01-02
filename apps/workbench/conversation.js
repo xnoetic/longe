@@ -12,9 +12,10 @@ function pulseLinkedMessage(target){
     linkedPulseTimer=0
   },1600)
 }
+// `seq` is one record, or several in order of preference. The first one the transcript shows wins.
+const shownMessage=seq=>[seq].flat().map(n=>$('event-'+n)).find(Boolean)
 function scrollMessageTo(seq){
-  if(!seq)return
-  const target=$('event-'+seq)
+  const target=shownMessage(seq)
   if(!target)return
   pinned=false
   const fold=target.closest('.retries')
@@ -24,7 +25,7 @@ function scrollMessageTo(seq){
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 }
 function goMessage(seq,focus=true){
-  const target=$('event-'+seq)
+  const target=shownMessage(seq)
   if(!target)return
   pinned=false
   const fold=target.closest('.retries')

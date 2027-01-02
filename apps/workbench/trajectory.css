@@ -94,6 +94,11 @@ mark{background:#ffdf96;color:#472607;border-radius:2px}
   #inspect{position:absolute;inset:0 0 0 auto;width:min(100%,375px);box-shadow:var(--shadow);z-index:2}
   #traceTools button{padding-inline:4px}
   #detailTabs{flex-wrap:wrap;row-gap:0;column-gap:12px;max-height:70px}
+  /* With enough height the records stay in reach, as in the Host panel. */
+  @media (min-height:520px){
+    #ledger{flex-direction:column}
+    #inspect{position:static;width:auto;height:58%;border-left:0;border-top:1px solid var(--line);box-shadow:none}
+  }
 }
 @container tracedrawer (max-width:475px){
   #traceTools button svg{display:none}

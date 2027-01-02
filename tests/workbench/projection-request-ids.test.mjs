@@ -232,3 +232,85 @@ test('D-142 / Host tracepanel buildTrace & searchable preserve D-112 request/tra
   assert.ok(hostSearchable(model.requests[0]).includes('host-req-1'))
   assert.ok(hostSearchable(model.requests[0]).includes('host-trace-1'))
 })
+
+// D-142. The Host panel carries its own copy of the projection, because a trusted page cannot load the sandboxed
+// script. These two tests fail as soon as one copy changes alone.
+function literal(file, name, scope = {}) {
+  const text = readFileSync(join(root, file), 'utf8')
+  const found = text.match(new RegExp(`^const ${name} ?= ?(\\{[\\s\\S]*?\\})$`, 'm'))
+  assert.ok(found, `${file} has no ${name}`)
+  return new Function(...Object.keys(scope), `return ${found[1]}`)(...Object.values(scope))
+}
+const labels = {
+  causes: literal('apps/workbench/workbench.js', 'causes'),
+  noteLabels: literal('apps/workbench/workbench.js', 'noteLabels'),
+  stepLabels: literal('apps/workbench/workbench.js', 'stepLabels')
+}
+
+test('D-142 / both trace views use the same wording', () => {
+  for (const [theirs, file, ours] of [['CAUSES', 'workbench', 'causes'], ['NOTE_LABELS', 'workbench', 'noteLabels'],
+    ['STEP_LABELS', 'workbench', 'stepLabels'], ['KIND_NAMES', 'projection', 'kindNames'],
+    ['EFFECT_STATES', 'projection', 'effectStates'], ['MISSING_OUTPUT_REASONS', 'project', 'missingOutputReasons']])
+    assert.deepEqual(literal('web/tracepanel.js', theirs), literal(`apps/workbench/${file}.js`, ours), ours)
+})
+
+test('D-142 / both trace views project every recorded event kind alike', () => {
+  const icons = readFileSync(join(root, 'apps/workbench/project.js'), 'utf8').match(/^const projectIcons ?= ?(\{[\s\S]*?\})$/m)[1]
+  const isProjectTool = name => Object.hasOwn(new Function(`return ${icons}`)(), name)
+  const source = readFileSync(join(root, 'apps/workbench/projection.js'), 'utf8')
+  const scope = { ...labels, isProjectTool }
+  const sandboxed = new Function(...Object.keys(scope), `${source}\nreturn {buildTrace,searchable}`)(...Object.values(scope))
+
+  const events = []
+  const add = (kind, data = {}) => events.push({ seq: events.length + 1,
+    time: new Date(Date.UTC(2027, 0, 2, 7, 0, events.length)).toISOString(), item: { kind, task: 't1', ...data } })
+  const usage = { input: 120, output: 30, reasoning: 4, cacheRead: 20, write5m: 0, write1h: 0 }
+  const request = (step, data = {}) => {
+    add('modelIntent', { step, model: 'deepseek/deepseek-v4', options: { external: true, label: 'DeepSeek', instruction: 'sys ' + step[0], tools: [], ...data } })
+    add('dispatch', { step })
+  }
+  add('accepted', { text: '第一轮', sources: [{ id: 's1', name: '材料.md' }],
+    runtimeContext: { at: '2027-01-02T15:00:00.5+08:00', zone: 'Asia/Shanghai', platform: 'macOS', gapMinutes: 3 } })
+  for (const code of ['SERVER', 'MODEL_NOT_STARTED', 'MODEL_OUTCOME_UNKNOWN', 'CANCELLED']) {
+    request('1/' + code + '/a')
+    add(code === 'SERVER' ? 'attemptFailed' : 'modelInterrupted', { step: '1/' + code + '/a', code, detail: '说明', usage })
+    add('retry', { step: '1/' + code + '/a', text: '重试', code: 'OVERFLOW_COMPACT_RETRY' })
+  }
+  request('2/1/b')
+  add('settled', { step: '2/1/b', code: 'PROVIDER', usage, timing: { elapsedMs: 300, firstTextMs: 80 }, providerRequestId: 'r', providerTraceId: 't' })
+  const names = ['find_files', 'search_text', 'read_file', 'read_tool_output', 'write_file', 'edit_file', 'run_command', 'update_todos',
+    'typeset_manuscript', 'ui_guide', 'draw_ui', 'run_liupei_harness', 'analyze_dependencies', 'read_material', 'web_search']
+  names.forEach((code, i) => {
+    const step = '2/1/b/' + i + '/' + code
+    add('tool', { step, code, text: '调用 ' + code, sources: [{ id: 's1', name: '材料.md' }] })
+    add('toolStarted', { step })
+    if (i % 3 < 2) add('toolResult', { step, text: '结果', code: i % 3 ? 'TOOL_FAILED' : undefined })
+    else add('toolInterrupted', { step, code: i % 2 ? 'TOOL_NOT_STARTED' : 'OTHER' })
+  })
+  add('toolResult', { step: '9/9/z/0/lost' })
+  for (const state of ['review', 'approved', 'prepared', 'issuing', 'published', 'rejected', 'expired', 'notExecuted', 'unknown'])
+    add('receipt', { step: '2/1/b', document: { id: 'd-' + state, state, target: '稿.md', before: 'a', after: 'b', format: 'md' } })
+  add('steerAccepted', { request: 'q1', text: '插话' })
+  add('steerDelivered', { request: 'q1', step: '2/1/b' })
+  add('steerAccepted', { request: 'q2', text: '又一句' })
+  add('steerNotDelivered', { request: 'q2', code: 'STOPPED' })
+  request('3/1/c')
+  add('answer', { step: '3/1/c', text: '答复', phase: 'completed' })
+  add('rating', { references: [events.length], text: 'up' })
+  // Every kind either view names, with the fields any branch reads. A new label joins the comparison by itself.
+  add('accepted', { task: 't2', text: '第二轮' })
+  const kinds = new Set([...Object.keys(labels.stepLabels), ...Object.keys(labels.noteLabels),
+    ...[...source.matchAll(/k===?'(\w+)'/g)].map(m => m[1])])
+  for (const kind of kinds) if (kind !== 'accepted')
+    for (const code of [undefined, 'FAILED', 'TOOL_FAILED', 'SOURCE_SWITCH'])
+      add(kind, { task: 't2', step: '1/1/' + kind, code, text: code && '文字 ' + kind, model: 'm', usage, references: [1], options: { label: 'L', external: false },
+        hostVerify: { command: 'make test' }, workspaceDiff: { gitAvailable: !code, changedPaths: ['a'] },
+        resourceWriteCard: code ? undefined : { appName: '拾页', containerName: '本', afterTitle: '题', itemId: 'i', proposer: 'p', decision: 'd' } })
+
+  for (const state of [{}, { busy: true, stream: '流式', attempt: '1/1/modelIntent' }, { orphan: true }]) {
+    const ours = sandboxed.buildTrace(events, state), theirs = buildHostTrace(events, state)
+    assert.ok(ours.rows.length > 100)
+    assert.deepEqual(theirs, ours)
+    assert.deepEqual(theirs.rows.map(hostSearchable), ours.rows.map(sandboxed.searchable))
+  }
+})

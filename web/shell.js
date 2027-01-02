@@ -674,10 +674,13 @@ function syncWorkbenchChrome(){
   const page=homePage()
   if (page?.port) {
     const chrome=rightPanel?.triggersVisible?76:0
-    if (page.theme!==mode || page.chrome!==chrome) {
+    // D-142. In the side pane the workbench has no right sidebar beside it and shows its own trace drawer.
+    const sidebar=page===active
+    if (page.theme!==mode || page.chrome!==chrome || page.sidebar!==sidebar) {
       page.theme=mode
       page.chrome=chrome
-      page.port.postMessage({preferences:{chrome,theme:mode}})
+      page.sidebar=sidebar
+      page.port.postMessage({preferences:{chrome,theme:mode,sidebar}})
     }
   }
   // R-46. Application pages follow Longe's own light/dark theme, not the OS color scheme.
@@ -3324,7 +3327,6 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         delete target.pendingDraft
         target.tutorial = false
         target.panelSummary = null
-        target.panelTrace = null
         rightPanel.setSummary(null)
         rightPanel.setTrace(null)
         if (target.selected !== null) {
@@ -3372,8 +3374,8 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
-      if (data?.panelTrace && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
-        target.panelTrace = data.panelTrace
+      // D-142. An explicit null clears the panel, so the previous conversation never stays on show.
+      if (data && typeof data === 'object' && 'panelTrace' in data && typeof data.panelTrace === 'object' && target === homePage() && !target.expired) {
         rightPanel.setTrace(data.panelTrace)
         return
       }
