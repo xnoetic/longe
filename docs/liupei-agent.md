@@ -2,7 +2,7 @@
 
 [默认 Agent](agent.md) · [第一版原文](liupei-first-draft.md) · [第二版原文](https://github.com/xnoetic/longe/blob/74145c0/docs/liupei-agent.md) · [第三版原文](liupei-third-draft.md) · [项目裁定](../semantics/decisions.md) D-31、D-38、D-98、D-147、D-148 · [工作台规则](../semantics/workbench/03-rules.md) R-18、R-22、R-28、R-44 至 R-49 · [工作台界面](../semantics/workbench/05-ui.md) · [第 1 步把关 #418](https://github.com/xnoetic/longe/issues/418) · [第四版演进 #456](https://github.com/xnoetic/longe/issues/456) · [研究草案 #75](https://github.com/xnoetic/longe/issues/75)
 
-> **现在到哪了**　2027-01-02 由所有者在 [#456](https://github.com/xnoetic/longe/issues/456)（D-148）拍板第四版方向：**道管过程、法管核账**，诸子共治、术按需准入。第三版第 1 步底座（#418）、**第 2 步依据新不新（R-45 第 3 格 / S-83）与收不回动作放行核对（R-45 第 11 格 / R-48 / S-81）及宿主受信确认页（`仍然合并` 等）**、第四版少干预开关（`LiupeiPolicySwitches`）、完整 13 格 3,012 条 Lean 形式化向量、五列对照账单（`tools/liupei/compare.py`）及双轨技能右侧栏（`longe.panel.liupei` 与独立窗/并排栏伴随抽屉）均已在代码与离线/浏览器回放中落地；本地调试版支持经 `LONGE_LIUPEI_MODE=v4|control` 与 `LONGE_LIUPEI_SWITCHES` 做开关消融对照（生产版锁定第四版默认且永不放宽安全与核账守卫）。桌面第二版拆旧（第 8 节第 3 步）与真实付费模型十题对照（第 9 节，须另行授权）留待后续推进。D-46、D-47 里引到的「设计总览」小节号指第二版，本机可用 `git show 74145c0:docs/liupei-agent.md` 查看。
+> **现在到哪了**　2027-01-02 由所有者在 [#456](https://github.com/xnoetic/longe/issues/456)（D-148）拍板第四版方向：**道管过程、法管核账**，诸子共治、术按需准入。第三版第 1 步底座（#418）、第 2 步依据新不新（R-45 第 3 格 / S-83）与收不回动作放行核对（R-45 第 11 格 / R-48 / S-81）及宿主受信确认页（`仍然合并` 等）、**第 3 步拆旧（拆除桌面第二版装盘循环、约定卡、规则开关与 `ToolProfile.LiupeiProbes`，保留旧会话日志只读兼容、附表底座与企业端共用七类话题/升格门槛）**、第四版少干预开关（`LiupeiPolicySwitches`）、完整 13 格 3,012 条 Lean 形式化向量、五列对照账单（`tools/liupei/compare.py`）及双轨技能右侧栏（`longe.panel.liupei` 与独立窗/并排栏伴随抽屉）均已在代码与离线/浏览器回放中落地；本地调试版支持经 `LONGE_LIUPEI_MODE=v4|control` 与 `LONGE_LIUPEI_SWITCHES` 做开关消融对照（生产版锁定第四版默认且永不放宽安全与核账守卫）。剩余仅第 9 节真实付费模型十题对照（须另行授权）。D-46、D-47 里引到的「设计总览」小节号指第二版，本机可用 `git show 74145c0:docs/liupei-agent.md` 查看。
 
 ## 1　一句话
 
@@ -98,8 +98,8 @@
 
 1. **把关（[#418](https://github.com/xnoetic/longe/issues/418)）。** 定局表除第 3、11 格以外的各格，尺子（后台跑、单独时限、对照），挑错，交付卡，「成没成看」一行，接上 R-22 的工具。为防跨轮原地打转，每条重错记下文件路径、行区间或符号锚点与类别摘要：下一轮挑错发现同一条重错原样未消、执行者也没走 `settle_finding` 提交反证的，直接按走不动交付交人，不再开第三轮同质重修（动代码前随本步补入语义细项与 Lean 模型）。第 2 步做好之前有两条临时的规矩。[认得出的收不回的命令](../semantics/workbench/04-agent.md)一律不执行；用户要没要做，照 R-48 第 2 款判，要了的不写「做成了」，写明这一步要他自己做。依据新不新不查，交付卡照实写没查过。这一步做完就能派活，也能量第 10 节的三样。
 2. **依据与收不回的动作（已实现，待真实在线模型对照）。** 补全定局表第 3 格（读过的文件外部改动检测、用户点名文件/网址/issue/PR 连评论查看与交付前复核、纯回答脚标）与第 11 格及 R-48（仅看用户原话的零历史准许核对与逐字引文验真、合并请求头提交追踪与漂移作废、条件齐且核准后放行并查回结果、不齐时经宿主受信确认页由本人决定「仍然合并/推主干/发布…」一次执行、点「看过了」续跑已准许动作）。
-3. **拆旧。** 桌面上第二版的循环、约定卡、规则开关，以及对应的 Lean 模型、向量、种子数据和流转页。旧会话要照样打得开，企业端不受影响。
-4. **同题对照。** 按下一节定去留。
+3. **拆旧（已完成）。** 已拆除桌面上第二版的装盘循环（`LiupeiLoop`、`LiupeiCase` 状态机）、约定卡（`covenant` 受信确认页与桥接）、规则开关与 D 组界面（`#liupeiControls`）、`ToolProfile.LiupeiProbes` 与 `stage_liupei_snapshot`，同步将 `Formal.LiupeiReins` 精简为企业端与附表七类话题/升格门槛（85 条穷举向量、8 条公理审计定理，撤去旧定理 `no_command_or_direct_write`）。旧会话日志 DTO（`LiupeiCaseRecord`、`LiupeiOptions`）与回放标签完整保留，旧会话照常打开不报损坏；企业端代码与测试零回归。
+4. **同题对照。** 按下一节定去留（须所有者另行授权样本与预算）。
 
 定局表已用小程序穷举过 66044 种情形，连交付之后用户能点能说的也算在内：写「做成了」的都条件齐，没有漏放的收不回的动作，没有走不出来的情形，只有反复修和量要靠步数上限停。完整 13 格（含第 3、11 格与 R-48、D-148）的 Lean 模型在 `formal/Formal/LiupeiGate.lean`，全部证明和 3,012 条组合穷举回放向量随 #456 分支同步落地。
 

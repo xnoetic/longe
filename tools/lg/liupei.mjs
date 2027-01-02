@@ -223,8 +223,7 @@ export function liupeiAgentSeed() {
   })
   mkdirSync(join(folder, 'docs'), { mode: 0o700 })
   writeFileSync(join(folder, 'docs', 'candidate.md'), '# 待核验候选\n\n初始占位内容。\n', { flag: 'wx', mode: 0o600 })
-  // S-66, S-72 to S-76. A plain-language task needs no table: bind this folder as the project and ask
-  // in plain words. The second question is decided by one line of the rules (D-79).
+  // S-77 to S-84 (D-98, #418, #456). Synthetic workspace file for bound-project 六辔 Agent Gate tests.
   writeFileSync(join(folder, 'docs', 'rooms.md'), '# 会议室规则（合成样本）\n\n两场会议之间最少留空 10 分钟。\n' +
     '上一场结束后，下一场可适当延迟开始。\n', { flag: 'wx', mode: 0o600 })
   return { folder, question: '请用六辔 Agent 核对这份编排表并给出下一步。', executor: 'liupei', target: 'docs/candidate.md', tables,

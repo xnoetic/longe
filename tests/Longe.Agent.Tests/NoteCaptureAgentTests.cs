@@ -53,8 +53,11 @@ public sealed class NoteCaptureAgentTests : IDisposable
             t.Contains("note.capture", StringComparison.OrdinalIgnoreCase) ||
             t.Contains("capture_note", StringComparison.OrdinalIgnoreCase) ||
             t.Contains("capture", StringComparison.OrdinalIgnoreCase));
-        var liupeiTools = Contracts.LiupeiTools(project: true, materials: true);
+        var liupeiTools = Contracts.Tools(Stage.Answer, new AccessGrant("s", "m", "dest", false, [], null, null),
+            dialogue: true, extraGraph: true, executor: "liupei");
         Assert.DoesNotContain(liupeiTools, t =>
+            t.Contains("capture", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(LiupeiGateText.Tools, t =>
             t.Contains("capture", StringComparison.OrdinalIgnoreCase));
     }
 

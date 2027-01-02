@@ -948,62 +948,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
       commit(approve,'decide',decide(true),data.escalationReason&&!data.continueInBackground?'caution':'primary')
     ])
   }
-  // R-41 §1, T-93. The covenant card: accept it, or return it with advice. There is no bare refusal.
-  // Accepting only lets 六辔 Agent go on preparing; it approves no write.
-  function covenant(data,decide){
-    resetViewClass()
-    const card=data.card
-    const lead=node('section',null,'covenantLead')
-    lead.append(info('做成什么',card.goal),info('动哪一份',card.target||'不改文件'),info('最多查几次',card.budget+' 次'))
-    const promise=node('div',null,'covenantPromise')
-    promise.append(icon('shield'),node('p','接受只允许往下准备，不批准任何写入。'))
-    const rows=[lead,promise]
-    const gridItems=[]
-    for(const [title,items] of [['只读范围',card.scope],['怎么算成',card.acceptance]]){
-      if(!items?.length)continue
-      const box=node('section')
-      const list=node('ul',null,'covenantList')
-      for(const text of items){const li=node('li');li.append(node('p',text));list.append(li)}
-      box.append(node('h3',title),list)
-      gridItems.push(box)
-    }
-    if(gridItems.length){
-      const grid=node('div',null,'covenantGrid')
-      grid.append(...gridItems)
-      rows.push(grid)
-    }
-    if(card.protect?.length){
-      const box=node('section',null,'covenantProtect')
-      const list=node('ul',null,'covenantList')
-      for(const text of card.protect){const li=node('li');li.append(node('p',text));list.append(li)}
-      box.append(node('h3','不碰什么'),list)
-      rows.push(box)
-    }
-    if(card.readings?.length){
-      const box=node('section',null,'covenantReadings')
-      box.append(node('h3','关键读法'))
-      const stack=node('div',null,'covenantReadingList')
-      for(const r of card.readings){
-        const item=node('div',null,'covenantReading')
-        item.append(node('p',r.text||r.claim))
-        stack.append(item)
-      }
-      box.append(stack,node('p','接受约定卡，就是确认这几条读法成立。','ownerNote'))
-      rows.push(box)
-    }
-    rows.push(node('p','仅限本次，'+time(data.until)+' 到期。关闭窗口保留待决定状态。','ownerNote'))
-    const advice=field('退回的意见','例如 第二条读法不对，规则只是没写清','textarea')
-    advice.item.maxLength=4000
-    rows.push(advice.box)
-    page('核对约定卡',rows,[
-      commit('附意见退回','decide',()=>{
-        const revise=advice.item.value.trim()
-        if(!revise){advice.item.focus();throw {code:'BAD_INPUT'}}
-        return {...decide(false),revise}
-      },'secondary'),
-      commit('接受','decide',decide(true))
-    ])
-  }
   function renderStructuredCriteria(draft,counts){
     const sec=node('section')
     const c=counts||{total:0,command:0,coldReview:0,manual:0}
@@ -1155,7 +1099,6 @@ async function show({view,session,task,material,call,snapshot,pageName,onDetach,
         commit(data.once?'仅允许这一次':'允许本会话联网','decide',decide(true))])
     }
     if(data.kind==='action')return action(data,decide)
-    if(data.kind==='covenant')return covenant(data,decide)
     if(data.kind==='projectPlan')return projectPlan(data)
     if(data.kind==='projectPlanAmend')return projectPlanAmend(data)
     const plan=data.kind==='plan'

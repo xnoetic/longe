@@ -345,7 +345,7 @@ function updatePlaceholder(){
       :'任务进行中，可补发一句话，下一步生效'
   }
   else if(skill)input.placeholder=skillHints[skill.id]||'使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
-  else if(activeAgentId()==='liupei')input.placeholder=state?.bound?'用白话交代一件事，做完会先自己量、再换人挑错':'用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
+  else if(activeAgentId()==='liupei')input.placeholder=state?.bound?'用白话交代一件事，做完会先自己量、再换人挑错':'绑上项目后做完会先自己量、再换人挑错；未绑项目时正常对话，也可附带编排表'
   else if(isLocalAgent(activeAgentId()))input.placeholder='交代一件事，'+activeAgent().label+' 只看不写，改法会写给你'
   else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }
@@ -417,9 +417,8 @@ function render(){
   } else if(s.pending&&s.pending!=='question'){
     reason=s.pending==='plan'?'先确认计划，尚未修改文件。':s.pending==='projectPlan'?'先核对计划契约。接受只确定目标与范围，后续仍按所选访问模式处理。':
       s.pending==='projectPlanAmend'?'执行中提议修订计划契约。批准仅更新本轮契约，不扩大访问权限。':
-      s.pending==='action'?'等你批准：'+s.action:
-      s.pending==='covenant'?'先确认约定卡。接受只允许往下准备，不批准任何写入。':'请核对文档全文，决定是否写入。'
-    label=s.pending==='plan'?'查看计划':s.pending==='projectPlan'?'打开受信确认…':s.pending==='projectPlanAmend'?'核对契约修订…':s.pending==='action'?'核对操作':s.pending==='covenant'?'核对约定卡':'审阅文档'
+      s.pending==='action'?'等你批准：'+s.action:'请核对文档全文，决定是否写入。'
+    label=s.pending==='plan'?'查看计划':s.pending==='projectPlan'?'打开受信确认…':s.pending==='projectPlanAmend'?'核对契约修订…':s.pending==='action'?'核对操作':'审阅文档'
     taskAction=()=>present('review')
   }
   for(const button of document.querySelectorAll('.openResult')){
@@ -969,7 +968,7 @@ async function send(){
       skill:skill?{id:skill.id,digest:skill.digest,catalog:skill.catalog||catalog.catalog,
         ...(skill.library?{library:skill.library}:{})}:null,method:null,
       attachments:draftFiles().length?draftFiles().map(f=>f.id):null,
-      executor:exec,methodOptions:methodOptionsPayload(),
+      executor:exec,
       ...(carry!=null?{continuePlanSeq:carry}:{})}
     const sendKey=pending.request
     renderPendingSend(sendKey,pending.text,draftFiles())
@@ -1126,7 +1125,6 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     localSteers.clear()
     setContinuePlan(null)
     if(preview?.executor||preview?.agent)preferredAgent=preview.executor||preview.agent
-    resetLiupeiOptions()
     closeTransientOverlays()
     sideVersion=''
     ledger.applySnapshot([],{reason:'reset'})
@@ -1267,7 +1265,6 @@ Longe.signal.addEventListener('abort',()=>{
   forgetLibrary()
   setContinuePlan(null)
   preferredAgent='longe'
-  resetLiupeiOptions()
   renderSkill()
   input.readOnly=true
   for(const b of document.querySelectorAll('button'))b.disabled=true

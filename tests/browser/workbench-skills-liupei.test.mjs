@@ -359,9 +359,8 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   await desk.locator('#agent').click()
   await desk.locator('#menu [role=menuitem]').filter({hasText:'六辔 Agent'}).click()
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
-  assert.match(await desk.locator('#liupeiControls summary').innerText(),/默认只读/)
-  // LB75-002: rule switches stay collapsed by default.
-  assert.equal(await desk.locator('#liupeiControls').evaluate(d=>d.open),false)
+  // D-98, R-30 §3 (Step 3 cleanup): desktop rule switches and Group D controls are removed; all 7 rules run ON by default.
+  assert.equal(await desk.locator('#liupeiControls').count(),0)
 
   async function runHarness(name,question=seed.question){
     const chooser=page.waitForEvent('filechooser')
@@ -412,15 +411,10 @@ test('S-58 S-59 S-60 S-61 S-62 / 六辔 Agent 独立执行者、共同八步、�
   assert.match(await trace.locator('#detailBody').innerText(),/run_liupei_harness/)
   await page.locator('#collapseProjectPanel').click()
 
-  // S-59 & S-62: Contrast tie-break picks X when DualTieBreak is ON, falls back to Y when toggled OFF.
+  // S-59 & S-62: Contrast tie-break picks X with all 7 rules enabled (desktop switches removed per D-98 / R-30 §3).
   const tieOn=await runHarness('contrast-tie','请比较这组对照格，选出先查项。')
   assert.match(await tieOn.innerText(),/首查对照 · 单查快照选择 X/)
-  await desk.locator('#liupeiControls summary').click()
-  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').uncheck()
-  const tieOff=await runHarness('contrast-tie','关闭双路平局排序后再查一次。')
-  assert.match(await tieOff.innerText(),/首查对照 · 单查旧页过滤 Y/)
-  await desk.locator('#liupeiControls input[data-toggle=dualTieBreak]').check()
-  await desk.locator('#liupeiControls summary').click()
+  assert.equal(await desk.locator('#liupeiControls').count(),0)
 
   // S-60: Unverified rollback reports 撤回未验 and keeps target untouched (zero writes).
   const targetFile=join(seed.folder,seed.target)

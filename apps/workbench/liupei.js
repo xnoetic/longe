@@ -7,14 +7,15 @@ const agentCatalog=[
   {id:'longe',label:'Longe Agent',icon:'agent',subtitle:'通用工作台执行者，按权限读写项目并审批命令'},
   {id:'liupei',label:'六辔 Agent',icon:'reins',subtitle:'LiuPei Agent · 做完先自己量、再换人挑错，改好才交'}
 ]
-const toggleDefs=[
-  ['keepPath','中介保留','允许生成保留中介通路案'],
-  ['legislationClosedSet','立法闭集','按调候、病药、扶抑、通关、从势依次选类'],
-  ['dualTieBreak','双路平局排序','同价同分末位平局优先查两面因素'],
-  ['mandatoryCoverage','强制覆盖','追问元忌两面与成破救三项'],
-  ['activeProbe','主动探测','常规不可分时在获准副本上最小探测'],
-  ['governedReframe','受控换框','穷尽且预算足时至多换一次等价表征'],
-  ['rollbackRehearsal','先验退路','依赖可逆性前核验五项退路凭据']
+// R-30 §3 (D-98). Read-only labels kept only for replaying historical sessions that saved MethodOptions.
+const toggleLabels=[
+  ['keepPath','中介保留'],
+  ['legislationClosedSet','立法闭集'],
+  ['dualTieBreak','双路平局排序'],
+  ['mandatoryCoverage','强制覆盖'],
+  ['activeProbe','主动探测'],
+  ['governedReframe','受控换框'],
+  ['rollbackRehearsal','先验退路']
 ]
 let preferredAgent='longe'
 // R-50, D-101. The Codex, Claude Code and pi shells the owner has running. Longe names them; this page cannot add one.
@@ -24,8 +25,6 @@ const localNames={codex:'Codex',claude:'Claude Code',pi:'pi'}
 const isLocalAgent=id=>Object.hasOwn(localNames,id)
 const agentChoices=()=>[...agentCatalog,...localAgents.map(o=>({id:o.id,label:o.label,icon:localIcons[o.id],
   subtitle:o.ready?o.description:'这台电脑上还没装 '+o.label}))]
-let liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
-let groupDSeed=''
 const activeAgentId=()=>state?.executor||state?.agent||preferredAgent||'longe'
 const activeAgent=()=>agentChoices().find(a=>a.id===activeAgentId())||
   (isLocalAgent(activeAgentId())?{id:activeAgentId(),label:localNames[activeAgentId()],icon:localIcons[activeAgentId()]}:agentCatalog[0])
@@ -257,18 +256,6 @@ methodRecord.addEventListener('focusin',e=>{
 function executorLabel(id=activeAgentId()){
   return localNames[id]||(id==='liupei'?'六辔 Agent':'Longe Agent')
 }
-function resetLiupeiOptions(){
-  liupeiToggles=Object.fromEntries(toggleDefs.map(([k])=>[k,true]))
-  groupDSeed=''
-  renderLiupeiBar.stamp=''
-}
-function methodOptionsPayload(){
-  if(activeAgentId()!=='liupei')return null
-  const off=toggleDefs.some(([k])=>!liupeiToggles[k])
-  const seed=groupDSeed.trim()
-  if(!off&&!seed)return null
-  return {toggles:{...liupeiToggles},groupDSeed:seed||null}
-}
 
 // R-18, R-28. Original stamp shown under the user's message.
 function methodNote(stamp,exec,opts){
@@ -277,7 +264,7 @@ function methodNote(stamp,exec,opts){
     parts.push('执行者：六辔 Agent')
     if(stamp)parts.push((kernelLabels[stamp.kernel]||stamp.kernel)+' 事版 '+stamp.version)
     if(opts?.toggles){
-      const closed=toggleDefs.filter(([k])=>opts.toggles[k]===false).map(([,l])=>l)
+      const closed=toggleLabels.filter(([k])=>opts.toggles[k]===false).map(([,l])=>l)
       if(closed.length)parts.push('关闭规则：'+closed.join('、'))
     }
     if(opts?.groupDSeed)parts.push('D 组对照')
@@ -745,45 +732,16 @@ function syncHostLiupei(force=false){
 function renderLiupeiBar(){
   const host=$('liupeiBar')
   if(!host)return
-  const show=activeAgentId()==='liupei'&&!!state&&!state.readOnly
+  const show=activeAgentId()==='liupei'&&!!state&&!state.readOnly&&!!state.bound
   host.hidden=!show
   syncActiveTags()
   syncHostLiupei()
-  if(!show){renderLiupeiBar.stamp='';return}
-  if(state.bound){renderLiupeiBar.stamp='';renderGateLine(host);return}
-  renderGateLine.stamp=''
-  const stamp=session||'blank'
-  if(stamp===renderLiupeiBar.stamp&&$('liupeiControls'))return
-  const wasOpen=$('liupeiControls')?.open||false
-  renderLiupeiBar.stamp=stamp
-  const ctrl=node('details',null,'ruleControls')
-  ctrl.id='liupeiControls'
-  ctrl.open=wasOpen
-  ctrl.append(node('summary','规则开关与 D 组对照 · 默认只读'))
-  const grid=node('div',null,'toggleGrid')
-  for(const [key,label,hint] of toggleDefs){
-    const wrap=node('label')
-    wrap.title=hint
-    const box=node('input')
-    box.type='checkbox'
-    box.dataset.toggle=key
-    box.checked=!!liupeiToggles[key]
-    box.onchange=()=>{liupeiToggles[key]=box.checked}
-    wrap.append(box,document.createTextNode(' '+label))
-    grid.append(wrap)
+  if(!show){
+    renderGateLine.stamp=''
+    host.replaceChildren()
+    return
   }
-  const seedWrap=node('label',null,'seedRow')
-  seedWrap.append(document.createTextNode('D 组封存种子（可选）'))
-  const seedIn=node('input')
-  seedIn.type='text'
-  seedIn.id='groupDSeed'
-  seedIn.maxLength=64
-  seedIn.placeholder='留空按正常 B事 运行'
-  seedIn.value=groupDSeed
-  seedIn.oninput=()=>{groupDSeed=seedIn.value}
-  seedWrap.append(seedIn)
-  ctrl.append(grid,seedWrap)
-  host.replaceChildren(ctrl)
+  renderGateLine(host)
 }
 function renderAgent(){
   const current=activeAgent(),b=$('agent')

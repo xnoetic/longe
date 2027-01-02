@@ -110,7 +110,6 @@ public sealed partial class AgentDesk
         if (wait.Kind == ProjectPlan.AmendDecisionKind) return "projectPlanAmend";
         if (wait.Web is { } net)
             return net.Scope == WebDecision.AskOnce ? "networkOnce" : "networkSession";
-        if (wait.Card is not null) return "liupei";
         if (string.Equals(wait.Kind, "taskBoard", StringComparison.OrdinalIgnoreCase)) return "taskBoard";
         return "resourceWrite";
     }
@@ -388,8 +387,7 @@ public sealed partial class AgentDesk
             {
                 Check(job, false);
                 var expectedToolId = wait.Proposal != null ? Contracts.Propose : wait.Web?.Request.Tool ?? wait.Action?.Tool ??
-                    (wait.Card != null ? Contracts.Covenant :
-                     wait.Kind == ProjectPlan.AmendDecisionKind ? ProjectPlan.AmendTool :
+                    (wait.Kind == ProjectPlan.AmendDecisionKind ? ProjectPlan.AmendTool :
                      wait.ProjectPlan != null ? ProjectPlan.Tool : "plan_approval");
                 var expectedToolVersion = wait.Proposal != null ? binding.EditorVersion : job.Snapshot.RuntimeVersion;
                 var expectedSchemaDigest = wait.Proposal != null ? Contracts.ToolSchemaDigest(Contracts.Propose) :
@@ -427,7 +425,7 @@ public sealed partial class AgentDesk
                         job.Grant.Check();
                         var planRemoteStamp = ComputeClampedStamp(s, caller, s.Seq + 3);
                         var effectiveExecMode = EffectiveModeFor(requestedMode.Value, planRemoteStamp);
-                        var execProject = ProjectFor(s, execModel, job.Grant, excluded: false, probesOnly: false, modeOverride: effectiveExecMode)
+                        var execProject = ProjectFor(s, execModel, job.Grant, excluded: false, modeOverride: effectiveExecMode)
                             ?? throw new DeskError("FOLDER");
                         var execWeb = WebFor(s, execModel, "longe", null);
                         var execSnapshot = ResolveSnapshot(execModel, job.Grant, write: false, editor,
@@ -552,22 +550,14 @@ public sealed partial class AgentDesk
                 }
                 else
                 {
-                    // Non-approvable kinds (liupei / proposal / plan / resourceWrite): only Reject is allowed remotely.
+                    // Non-approvable kinds (proposal / plan / resourceWrite): only Reject is allowed remotely.
                     if (input.Approve) throw new DeskError("REMOTE_CAPABILITY_FORBIDDEN");
                     if (!wait.TryStepGrant(GrantAction.Reject)) throw new DeskError("STALE_DECISION");
                     job.Pending = null;
-                    if (wait.Card is not null)
-                    {
-                        Move(job, JobSignal.Resume, "covenantReturned", "已从远端拒绝约定卡" + auditTag, provenance: provenance);
-                        wait.Answer.TrySetResult(new(Course.Revise, "远端设备拒绝了本次约定卡。"));
-                    }
-                    else
-                    {
-                        var rejected = wait.Proposal is null ? null : DocumentService.Change(wait.Proposal.Fact, OperationCommand.Reject);
-                        Move(job, JobSignal.Decline, "declined", "已从远端拒绝修改，文件未变" + auditTag,
-                            document: rejected, provenance: provenance);
-                        wait.Answer.TrySetResult(new(Course.End));
-                    }
+                    var rejected = wait.Proposal is null ? null : DocumentService.Change(wait.Proposal.Fact, OperationCommand.Reject);
+                    Move(job, JobSignal.Decline, "declined", "已从远端拒绝修改，文件未变" + auditTag,
+                        document: rejected, provenance: provenance);
+                    wait.Answer.TrySetResult(new(Course.End));
                     result = RecordAndBuildResult(wait.Id, actualKind, "rejected", caller, s);
                 }
 

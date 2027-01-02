@@ -40,12 +40,12 @@ public sealed class CommandOutputArtifactsTests
         calls.Select((c,i)=>new ToolCall($"c{turn.Messages.Length}-{i}",c.Name,JsonSerializer.Serialize(c.Args,TestWire.Json))).ToArray(),new(1,1));
 
     [Fact]
-    public void EvaluateAllowsAllFourLongeModesAndDeniesProbesOnly()
+    public void EvaluateAllowsAllFourLongeModesAndDeniesColdReview()
     {
         foreach (var mode in Enum.GetValues<AccessMode>())
         {
-            Assert.Equal(ToolPolicy.AllowInProject,ProjectTools.Evaluate(mode,ProjectTools.ReadToolOutput,probesOnly:false));
-            Assert.Equal(ToolPolicy.Deny,ProjectTools.Evaluate(mode,ProjectTools.ReadToolOutput,probesOnly:true));
+            Assert.Equal(ToolPolicy.AllowInProject,ProjectTools.Evaluate(mode,ProjectTools.ReadToolOutput,coldReview:false));
+            Assert.Equal(ToolPolicy.Deny,ProjectTools.Evaluate(mode,ProjectTools.ReadToolOutput,coldReview:true));
         }
     }
 

@@ -1020,9 +1020,9 @@ public sealed partial class AgentDesk
                         }
                         catch { }
                     }
-                    else if (outcome.Receipt is { Lines.Length:>0 } rec)
+                    else if (outcome.ReadLines is { Length:>0 } lines)
                     {
-                        foreach (var grp in rec.Lines.GroupBy(l=>ProjectPlan.NormalizeRelPath(l.Path)))
+                        foreach (var grp in lines.GroupBy(l=>ProjectPlan.NormalizeRelPath(l.Path)))
                         {
                             var joined=string.Join("\n",grp.Select(l=>l.Text));
                             run.KnownFiles[grp.Key]=run.KnownFiles.TryGetValue(grp.Key,out var prev)

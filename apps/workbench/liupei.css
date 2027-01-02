@@ -7,15 +7,6 @@
 
 #agent[data-agent=liupei]{color:var(--term) !important}
 #liupeiBar{flex:1 1 100%;min-width:0}
-.ruleControls{width:100%;font-size:var(--text-xs);color:var(--muted)}
-.ruleControls summary{cursor:pointer;color:var(--muted);font-weight:var(--weight-medium);user-select:none}
-.ruleControls summary:hover{color:var(--ink)}
-.ruleControls[open] summary{color:var(--ink)}
-.toggleGrid{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
-.toggleGrid label{display:inline-flex;align-items:center;gap:4px;font-size:var(--text-xs);color:var(--ink);cursor:pointer}
-.toggleGrid input{width:auto;margin:0}
-.seedRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;font-size:var(--text-xs);color:var(--muted)}
-.seedRow input{flex:1 1 160px;min-width:120px;padding:4px 8px;font-size:var(--text-xs);border:1px solid var(--hair);border-radius:6px;background:var(--paper);color:var(--ink)}
 .method .badges{flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .method .badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;font-size:var(--text-xs);border:1px solid var(--hair);background:var(--paper);color:var(--ink)}
 .method .badge.verified,.method .badge.passed{color:var(--positive);border-color:color-mix(in srgb,var(--positive) 45%,var(--hair))}

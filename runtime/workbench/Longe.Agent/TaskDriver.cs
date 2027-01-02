@@ -12,8 +12,6 @@ public sealed partial class AgentDesk
         ProjectPlanDraft? projectPlan=null,string? projectPlanDigest=null,ProjectPlanRecord? previousPlan=null,
         string? lead=null)
     {
-        // R-41 §1. The covenant card the user decides on, exactly as staged.
-        internal LiupeiCovenantView? Card { get; init; }
         internal string Id { get; }=id;
         internal string Kind { get; }=kind;
         internal string Text { get; }=text;
@@ -245,9 +243,8 @@ public sealed partial class AgentDesk
         internal string? StopReason;
         internal bool PreserveRunningCommandsOnStop;
         internal readonly Dictionary<string,BackgroundCommand> Commands=new(StringComparer.Ordinal);
-        // R-34 (D-46). Set when 六辔 Agent loads a plain-language task: the case ledger, the move the
-        // program allows this round and the readings it was computed from.
-        internal LiupeiCase? Case;
+        // R-34 (D-98). True only when a 六辔 Agent turn carries an attached dependency/harness table.
+        internal bool AttachedTable { get; init; }
         // R-44 to R-49 (#418). The ledger of the 六辔 Agent work this turn continues; null for every other turn.
         internal LiupeiJobRecord? Gate;
         internal bool GateAnswer;
@@ -262,9 +259,6 @@ public sealed partial class AgentDesk
         internal CancellationTokenSource GateStop=new();
         internal string? GateStepText;
         internal DateTimeOffset GateStepSince;
-        internal LiupeiNext? Next;
-        internal LiupeiReinsReading Reins;
-        internal int Journalled=-1;
         private bool UsesDialogue=>Executor!="liupei" && Model.Profile.Dialogue &&
             Snapshot.Capabilities.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         private ProjectTools? ActiveProject=>UsesDialogue ? Project : null;
@@ -290,23 +284,13 @@ public sealed partial class AgentDesk
             var receipt=SkillCatalog.Instruction(Skill,record:true);
             return sent.Contains(section,StringComparison.Ordinal) ? sent.Replace(section,receipt,StringComparison.Ordinal) : receipt;
         }
-        private Turn BuildTurn(Line[]? overrideMessages=null)=>Case is { } c ? LoadingTurn(c,overrideMessages) :
+        private Turn BuildTurn(Line[]? overrideMessages=null)=>
             ForCorrection(new(Session.Id,Id,Step,Stage,Question,
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
             Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,BundledReadApps,OffersUi,LeadMode),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources));
-
-        // R-40. Only the tools of the move the program allows this round.
-        private Turn LoadingTurn(LiupeiCase c,Line[]? overrideMessages)
-        {
-            var next=Next ?? throw new DeskError("STALE");
-            var tools=c.Ordinary ? [] : c.Tools(next,Reins).Select(LiupeiCase.ToolName).ToArray();
-            return new(Session.Id,Id,Step,Stage.Answer,Question,
-                [new("system",Contracts.LiupeiLoading(Grant,Skill,Project,c.Summary(next))),..(overrideMessages ?? Messages.ToArray())],
-                Grant.Materials.Select(m=>m.Source).ToArray(),null,tools,Skill==null ? null : Contracts.Use(Skill),Method,Executor);
-        }
     }
 
     private const int MaxSteps=8,MaxRounds=40;
@@ -458,7 +442,7 @@ public sealed partial class AgentDesk
     private static SteerWaitKind WaitKindOf(Job? job)=>job?.Pending?.Kind switch
     {
         null => SteerWaitKind.None,
-        "plan" or ProjectPlan.DecisionKind or ProjectPlan.AmendDecisionKind or "covenant" => SteerWaitKind.PlanConfirm,
+        "plan" or ProjectPlan.DecisionKind or ProjectPlan.AmendDecisionKind => SteerWaitKind.PlanConfirm,
         "action" => SteerWaitKind.ActionApproval,
         "document" => SteerWaitKind.DocApproval,
         "question" => SteerWaitKind.Question,
@@ -564,12 +548,27 @@ public sealed partial class AgentDesk
             NotifyTaskBoardPhase(s.Id,next,code,s.Seq);
     }
 
+    // R-34 (D-98, docs/liupei-agent.md §6). On desktop, refuse the seven non-entry topics before any
+    // model call or kernel ONLY when an attached dependency/harness table is present. Ordinary unbound
+    // and bound project work do not invoke divination rules and answer normally.
+    private bool Refused(Job job)
+    {
+        if (!job.AttachedTable || LiupeiTriageText.Topic(job.Question) is not { } topic) return false;
+        lock (sync)
+        {
+            Check(job);
+            Move(job,JobSignal.Finish,"answer",LiupeiTriageText.Refusal(topic),"NON_ENTRY_DOMAIN",
+                liupei:new LiupeiCaseRecord("triage",0,"none",Triage:"nonEntry"));
+        }
+        return true;
+    }
+
     private async Task DriveAsync(Job job)
     {
         job.RearviewId=binding.Trace.Begin("turn",job.Session.Id,job.Id);
         try
         {
-            if (job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+            if (job.Project!=null && job.Executor=="longe")
             {
                 try { job.WorkspaceBefore=await Task.Run(()=>WorkspaceAudit.Capture(job.Project.Root)).ConfigureAwait(false); }
                 catch (Exception e) when (e is not OutOfMemoryException) { }
@@ -591,12 +590,6 @@ public sealed partial class AgentDesk
                 Move(job,JobSignal.Start,"running");
             }
             if (Refused(job)) return;
-            // R-34 (D-46). 六辔 Agent without a table runs the loading loop instead.
-            if (job.Case!=null)
-            {
-                await LoadAsync(job).ConfigureAwait(false);
-                return;
-            }
             // R-9. Eight steps without the user, and a hard limit however often they answer.
             // #336. Ranged reading of 300k-char notes / multi-page search may take 20+ chunks in one turn.
             var (steps,rounds)=job.Project!=null ? (ProjectSteps,ProjectRounds)
@@ -749,7 +742,7 @@ public sealed partial class AgentDesk
                     else if (reply.Calls is [{Name:ProjectPlan.Tool} planCall])
                     {
                         // T-98, R-22, R-27 (#156). Plan mode only, strictly read-only, independent decision kind.
-                        if (job.Project==null || job.Project.ProbesOnly || job.Project.Mode!=AccessMode.Plan || job.Session.Mode!=AccessMode.Plan)
+                        if (job.Project==null || job.Project.Mode!=AccessMode.Plan || job.Session.Mode!=AccessMode.Plan)
                             throw new DeskError("STALE");
                         var draft=ProjectPlan.Parse(planCall,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
@@ -766,7 +759,7 @@ public sealed partial class AgentDesk
                     else if (reply.Calls is [{Name:ProjectPlan.AmendTool} amendCall])
                     {
                         // D-89 (#178). Plan amendment only when this turn holds a frozen ActivePlan.
-                        if (job.Project==null || job.Project.ProbesOnly || job.ActivePlan==null)
+                        if (job.Project==null || job.ActivePlan==null)
                             throw new DeskError("STALE");
                         var draft=ProjectPlan.ParseAmend(amendCall,job.ActivePlan,job.Project.Root);
                         var digest=ProjectPlan.Digest(draft);
@@ -831,7 +824,6 @@ public sealed partial class AgentDesk
                         string? announcedAction=null;
                         if (ui==null && answerCode==null &&
                             job.Executor=="longe" &&
-                            job.Case==null &&
                             job.Stage==Stage.Answer &&
                             job.Session.Mode!=AccessMode.Plan &&
                             job.Project?.Mode!=AccessMode.Plan &&
@@ -847,8 +839,8 @@ public sealed partial class AgentDesk
                         }
                         // R-27, S-108 (#419). A turn bound to a frozen plan that has not met the plan's verification
                         // is sent back once, with the facts, before it can end.
-                        if (ui==null && (answerCode is null or "ANNOUNCED_NOT_DONE") && job.Executor=="longe" && job.Case==null && job.ActivePlan!=null &&
-                            job.Project is {ProbesOnly:false} planProject && job.Stage==Stage.Answer && job.Model is not LocalAgent &&
+                        if (ui==null && (answerCode is null or "ANNOUNCED_NOT_DONE") && job.Executor=="longe" && job.ActivePlan!=null &&
+                            job.Project is {} planProject && job.Stage==Stage.Answer && job.Model is not LocalAgent &&
                             TurnCheck.Project(job.Session,projectRoot:planProject.Root,provisional:job.Id)
                                 .FirstOrDefault(c=>c.Task==job.Id) is { } check &&
                             TurnCheckDecisions.WorkOrder(true,(check.MissingVerifyCommands?.Length ?? 0)>0,
@@ -991,7 +983,7 @@ public sealed partial class AgentDesk
             try { await cleanup.ConfigureAwait(false); }
             catch (Exception e) when (e is not OutOfMemoryException) { /* preserve the first stop reason */ }
             WorkspaceDiffSummary? workspaceDiff=null;
-            if (job.WorkspaceBefore is { } beforeSnap && job.Project!=null && !job.Project.ProbesOnly && job.Executor=="longe")
+            if (job.WorkspaceBefore is { } beforeSnap && job.Project!=null && job.Executor=="longe")
             {
                 try
                 {
@@ -1017,10 +1009,7 @@ public sealed partial class AgentDesk
                     if (s.Task==job.Id && !s.ReadOnly && s.Phase==JobState.Stopping)
                     {
                         if (job.Snapshot.HasProvenCancellation)
-                            Move(job,JobSignal.Halted,"stopped","已终止。",document:s.RecoveredDocument(),
-                                // R-43. A stop the user asked for is still delivered, with the program's half of the card.
-                                liupei:job.Case is { } c ? c.Snapshot("delivery",job.Next,job.Reins,
-                                    delivery:c.Card("按你的要求停下了。","",true)) : null);
+                            Move(job,JobSignal.Halted,"stopped","已终止。",document:s.RecoveredDocument());
                         else
                             Move(job,JobSignal.Interrupt,"interrupt","停止请求已发出，缺少终止证据，状态待核对。",
                                 "CANCELLATION_UNPROVEN",s.RecoveredDocument());
@@ -1168,13 +1157,13 @@ public sealed partial class AgentDesk
     }
 
     private static bool CanSelfCorrectLeakedToolCall(Job job,Turn? turn)=>
-        job.Executor=="longe" && job.Case==null && job.Stage!=Stage.Propose &&
+        job.Executor=="longe" && job.Stage!=Stage.Propose &&
         job.Model.Profile.Dialogue && turn is {Tools.Length:>0};
 
     // #63 / R-67. Admission and model handovers must agree with the actual tool catalogue in BuildTurn.
     private RuntimeCapabilitySnapshot RefreshSnapshot(Job job) =>
         ResolveSnapshot(job.Model,job.Grant,job.Write,ReadEditor(),job.Method,job.Project,
-            job.GraphInputs is {Count:>0},job.Executor,job.Case!=null,job.ActivePlan!=null,job.MemoryToolsEnabled,
+            job.GraphInputs is {Count:>0},job.Executor,job.ActivePlan!=null,job.MemoryToolsEnabled,
             job.OfferedResources,job.OffersWeb,job.CalendarReminderToolEnabled,job.CalendarJournalToolEnabled,job.BundledReadApps,job.Session,job.LeadMode);
 
     private bool ApplyHandover(Job job)
