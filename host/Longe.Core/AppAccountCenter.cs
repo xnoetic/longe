@@ -16,13 +16,15 @@ public sealed partial class ApplicationCenter
     private readonly Lock accountLedgerGate = new();
     private readonly ConcurrentDictionary<string, PendingAccountLogin> pendingLogins = new(StringComparer.Ordinal);
     private bool accountsReadable = true;
+    // The formerly authorized slot should be prompted to sign in again, without keeping its grant.
+    private readonly HashSet<(string Key, string Slot, string Fingerprint, string Issuer, string ClientId)> signedOutSlots = [];
     private AccountLedgerRecord accountLedger = AccountLedgerRecord.Empty;
     private TokenExchangeClient? tokenExchangeClient;
     private readonly Lock tokenExchangeInitGate = new();
 
     private sealed class PendingAccountLogin(
         string loginId, string issuer, string clientId, string appKey, string slotId,
-        bool reusedSession, CancellationTokenSource cts)
+        bool reusedSession, CancellationTokenSource cts, string authFlow = "oidc_pkce")
     {
         internal string LoginId { get; } = loginId;
         internal string Issuer { get; } = issuer;
@@ -31,14 +33,23 @@ public sealed partial class ApplicationCenter
         internal string SlotId { get; } = slotId;
         internal bool ReusedSession { get; } = reusedSession;
         internal CancellationTokenSource Cts { get; } = cts;
+        internal string AuthFlow { get; } = authFlow;
         internal IOAuthLoopbackSession? Listener { get; set; }
+        // R-112: RFC 8628 device_code stays strictly in Host memory; NEVER exported by View().
+        internal string? DeviceCode { get; set; }
+        internal string? UserCode { get; set; }
+        internal string? VerificationUri { get; set; }
+        internal string? ExpiresAt { get; set; }
+        internal int? IntervalSec { get; set; }
+        internal bool SlowedDown { get; set; }
         internal string Phase { get; set; } = "pending";
         internal string? ErrorCode { get; set; }
         internal DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
         internal Task? BackgroundTask { get; set; }
 
         internal AccountLoginStatusView View() =>
-            new(LoginId, Phase, Issuer, ClientId, AppKey, SlotId, ReusedSession, ErrorCode);
+            new(LoginId, Phase, Issuer, ClientId, AppKey, SlotId, ReusedSession, ErrorCode,
+                AuthFlow, UserCode, VerificationUri, ExpiresAt, IntervalSec, SlowedDown);
     }
 
     /// <summary>R-84. Platform secret-slot factory (<c>DeviceKeychain</c> / <c>LinuxSecretService</c>, 4,096 B cap).
@@ -54,12 +65,60 @@ public sealed partial class ApplicationCenter
     /// <summary>R-83. Login callback timeout (5 minutes in production; configurable in tests).</summary>
     internal TimeSpan AccountLoginTimeout { get; init; } = DefaultAccountLoginTimeout;
 
+    /// <summary>R-112. Official Longe GitHub App clientId registered under xnoetic; overridable via LONGE_GITHUB_CLIENT_ID.</summary>
+    internal string OfficialGitHubClientId { get; init; } = Environment.GetEnvironmentVariable("LONGE_GITHUB_CLIENT_ID") ?? WellKnownAccountProviders.OfficialGitHubClientId;
+
+    /// <summary>R-112. Loopback GitHub provider registry for local mock servers. Never registered by the production entry; each origin must also be on the allowlist.</summary>
+    internal IReadOnlyDictionary<string, WellKnownAccountProvider>? DevGitHubProviders { get; init; }
+
+    /// <summary>Test-only override for RFC 8628 poll wait delay while keeping reported <c>IntervalSec</c> exact.</summary>
+    internal TimeSpan? AccountDeviceFlowPollIntervalOverride { get; init; }
+
+    /// <summary>Test-only override for RFC 8628 login timeout cap.</summary>
+    internal TimeSpan? AccountDeviceFlowTimeoutOverride { get; init; }
+
+    internal WellKnownAccountProvider? ResolveBuiltInProvider(string? issuer)
+    {
+        if (WellKnownAccountProviders.TryGet(issuer) is { } prod) return prod;
+        if (string.IsNullOrEmpty(issuer) || DevGitHubProviders == null) return null;
+        var hostFacts = Facts();
+        if (!hostFacts.LoopbackOrigins.Contains(issuer)) return null;
+        return DevGitHubProviders.TryGetValue(issuer, out var dev) ? dev : null;
+    }
+
+    internal WellKnownAccountProvider? ResolveBuiltInProviderByApiOrigin(string? origin)
+    {
+        if (WellKnownAccountProviders.IsBuiltInApiOrigin(origin)) return WellKnownAccountProviders.GitHub;
+        if (string.IsNullOrEmpty(origin) || DevGitHubProviders == null) return null;
+        var hostFacts = Facts();
+        if (!hostFacts.LoopbackOrigins.Contains(origin)) return null;
+        return DevGitHubProviders.Values.FirstOrDefault(p => string.Equals(p.ApiOrigin, origin, StringComparison.Ordinal));
+    }
+
     /// <summary>Notified when a triple signs out or is remotely revoked (<c>invalid_grant</c>) or an app's consent changes.</summary>
     public Action<string, string>? OnAccountStateChanged { get; set; }
 
     internal string ProfileId => VerifiedPackage.Hash(Encoding.UTF8.GetBytes(Path.GetFullPath(home)));
 
-    private AccountTriple TripleFor(string issuer, string clientId) => new(ProfileId, issuer, clientId);
+    private AccountTriple TripleFor(string issuer, string clientId, string? credentialId) => new(ProfileId, issuer, clientId, credentialId);
+
+    private static PersistedAccountMaster? ActiveMaster(AccountLedgerRecord ledger, string issuer, string clientId) =>
+        ledger.Masters.FirstOrDefault(m => !m.Dormant && m.InGroup(issuer, clientId));
+
+    private static bool Owns(PersistedAccountMaster master, PersistedAccountConsent consent) =>
+        master.InGroup(consent.Issuer, consent.ClientId) && master.CredentialId == consent.CredentialId;
+
+    // S-81. An in-flight request is bound to the exact consent object that started it.
+    // A late reply, including one arriving after A → B → A, cannot be delivered to a new selection.
+    private void RequireCurrentConsent(PersistedAccountConsent consent)
+    {
+        lock (accountLedgerGate)
+        {
+            var current = ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
+            if (current == null || !Owns(current, consent) || !accountLedger.Consents.Any(c => ReferenceEquals(c, consent)))
+                throw new HostError("NETWORK_CANCELLED", 409);
+        }
+    }
 
     internal TokenExchangeClient TokenExchange()
     {
@@ -74,7 +133,8 @@ public sealed partial class ApplicationCenter
                 store,
                 () => new AppNetworkClient(NetworkEgressPolicy, NetworkEgressNetwork, ResolveDevTransportOrigin),
                 NetworkClock,
-                NetworkTimeout);
+                NetworkTimeout,
+                ResolveBuiltInProvider);
             return tokenExchangeClient;
         }
     }
@@ -103,6 +163,7 @@ public sealed partial class ApplicationCenter
         var bumped = next with { Revision = next.Revision + 1 };
         AccountLedgerStore.Write(home, bumped, storage);
         accountLedger = bumped;
+        foreach (var c in bumped.Consents) signedOutSlots.Remove((c.AppKey, c.SlotId, c.AppKeyFingerprint, c.Issuer, c.ClientId));
     }
 
     // R-82. Computes account widening for upgrade / replace previews and verifies confirmation digest on commit.
@@ -170,10 +231,8 @@ public sealed partial class ApplicationCenter
         var groups = new List<AccountGroupView>();
         foreach (var (issuer, clientId) in groupKeys.OrderBy(k => k.Issuer, StringComparer.Ordinal).ThenBy(k => k.ClientId, StringComparer.Ordinal))
         {
-            var triple = TripleFor(issuer, clientId);
-            var master = ledger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, clientId, StringComparison.Ordinal));
+            var master = ActiveMaster(ledger, issuer, clientId);
+            var triple = TripleFor(issuer, clientId, master?.CredentialId);
             var signedIn = master != null && exchange.HasMasterSecret(triple);
             var approvedAudiences = signedIn ? master!.ApprovedAudiences : [];
             var approvedScopes = signedIn ? master!.ApprovedScopes : [];
@@ -183,7 +242,7 @@ public sealed partial class ApplicationCenter
                 string.Equals(x.Slot.Issuer, issuer, StringComparison.Ordinal) &&
                 string.Equals(x.Slot.ClientId, clientId, StringComparison.Ordinal)))
             {
-                var consent = ledger.Consents.FirstOrDefault(c =>
+                var consent = ledger.Consents.FirstOrDefault(c => signedIn && Owns(master!, c) &&
                     string.Equals(c.AppKey, d.AppKey, StringComparison.Ordinal) &&
                     string.Equals(c.SlotId, d.Slot.Id, StringComparison.Ordinal) &&
                     string.Equals(c.AppKeyFingerprint, d.Fingerprint, StringComparison.Ordinal) &&
@@ -217,7 +276,9 @@ public sealed partial class ApplicationCenter
                 ApprovedAudiences: approvedAudiences,
                 ApprovedScopes: approvedScopes,
                 SignedInAt: signedIn ? master!.SignedInAt : null,
-                Apps: appGrants.ToArray()));
+                Apps: appGrants.ToArray(),
+                SavedAccounts: ledger.Masters.Where(m => m.InGroup(issuer, clientId))
+                    .Select(m => new SavedAccountView(m.LocalId, m.Subject, m.DisplayName, !m.Dormant && signedIn)).ToArray()));
         }
 
         var pending = pendingLogins.Values
@@ -239,18 +300,16 @@ public sealed partial class ApplicationCenter
 
         var (appId, appName, publisher, fp, _, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
         var exchange = TokenExchange();
-        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId);
 
         PersistedAccountMaster? master;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            master = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, declaredSlot.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, declaredSlot.ClientId, StringComparison.Ordinal));
+            master = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
         }
 
-        var borrowing = master != null && exchange.HasMasterSecret(triple);
+        var borrowing = !input.ChooseAccount && master != null &&
+            exchange.HasMasterSecret(TripleFor(master.Issuer, master.ClientId, master.CredentialId));
         var missingAud = borrowing && master!.ApprovedAudiences.Contains(declaredSlot.Audience, StringComparer.Ordinal)
             ? Array.Empty<string>()
             : [declaredSlot.Audience];
@@ -258,6 +317,12 @@ public sealed partial class ApplicationCenter
             ? declaredSlot.Scopes.Where(s => !master!.ApprovedScopes.Contains(s, StringComparer.Ordinal)).ToArray()
             : declaredSlot.Scopes;
         var needsBrowser = !borrowing || missingAud.Length > 0 || missingScopes.Length > 0;
+
+        var builtInProvider = ResolveBuiltInProvider(declaredSlot.Issuer);
+        var authFlow = builtInProvider?.Flow == AccountAuthFlow.GitHubDeviceCode ? "github_device_code" : "oidc_pkce";
+        var scopesNotice = builtInProvider?.Flow == AccountAuthFlow.GitHubDeviceCode
+            ? "上述范围仅表示 Longe 内允许本应用使用的路径与能力，不会作为 OAuth 范围发送给 GitHub；实际仓库权限以你在 GitHub 上为官方应用授权的仓库为准。"
+            : null;
 
         return new AccountConsentPromptView(
             input.AppKey, appId, appName, publisher, fp, declaredSlot.Id,
@@ -268,7 +333,9 @@ public sealed partial class ApplicationCenter
             AccountSubject: borrowing ? master!.Subject : null,
             NeedsBrowserConsent: needsBrowser,
             MissingAudiences: missingAud,
-            MissingScopes: missingScopes);
+            MissingScopes: missingScopes,
+            AuthFlow: authFlow,
+            ScopesNotice: scopesNotice);
     }
 
     /// <summary>R-83, D-118, D-119. Trusted UI only. Grants consent directly if the <c>(profile, issuer, clientId)</c>
@@ -285,7 +352,6 @@ public sealed partial class ApplicationCenter
 
         var (appId, _, _, fp, signer, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
         var appIdentity = Resolve(input.AppKey).Label.Identity;
-        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId);
         var exchange = TokenExchange();
         if (!exchange.VaultAvailable) throw new HostError("ACCOUNT_VAULT_UNAVAILABLE", 503);
 
@@ -293,7 +359,7 @@ public sealed partial class ApplicationCenter
         if (isLoopbackIssuer)
         {
             var hostFacts = Facts();
-            if (!hostFacts.Mode || signer != Signer.Local || !hostFacts.LoopbackOrigins.Contains(declaredSlot.Issuer))
+            if (signer != Signer.Local || !hostFacts.LoopbackOrigins.Contains(declaredSlot.Issuer))
                 throw new HostError("NETWORK_LOOPBACK_NOT_ALLOWED", 403, new[] { declaredSlot.Issuer });
         }
 
@@ -301,12 +367,17 @@ public sealed partial class ApplicationCenter
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            existingMaster = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, declaredSlot.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, declaredSlot.ClientId, StringComparison.Ordinal));
+            existingMaster = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
         }
 
-        var hasMaster = existingMaster != null && exchange.HasMasterSecret(triple);
+        if (input.SavedAccountId != null)
+        {
+            if (input.ChooseAccount) throw new HostError("BAD_INPUT", 400);
+            await SelectSavedAccountAsync(declaredSlot, input.SavedAccountId, existingMaster, cancellationToken).ConfigureAwait(false);
+            return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
+        }
+        var hasMaster = !input.ChooseAccount && existingMaster != null &&
+            exchange.HasMasterSecret(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
         var coveredByMaster = hasMaster &&
             existingMaster!.ApprovedAudiences.Contains(declaredSlot.Audience, StringComparer.Ordinal) &&
             declaredSlot.Scopes.All(sc => existingMaster.ApprovedScopes.Contains(sc, StringComparer.Ordinal));
@@ -314,9 +385,17 @@ public sealed partial class ApplicationCenter
         if (coveredByMaster)
         {
             // Case A: Same (issuer, clientId) already signed in & covers audience + scopes -> local trusted confirmation suffices!
-            RecordAppConsent(input.AppKey, appIdentity, fp, declaredSlot);
+            RecordAppConsent(input.AppKey, appIdentity, fp, declaredSlot, existingMaster!);
             OnAccountStateChanged?.Invoke(declaredSlot.Issuer, declaredSlot.ClientId);
             return new AccountLoginStartResponse(null, "completed", ReusedSession: true, BrowserOpened: false);
+        }
+
+        // Case A2 (R-112): Built-in GitHub provider uses RFC 8628 Device Flow (no ephemeral callback port, no OIDC discovery).
+        if (ResolveBuiltInProvider(declaredSlot.Issuer) is { Flow: AccountAuthFlow.GitHubDeviceCode } builtInGitHub)
+        {
+            return await StartGitHubDeviceFlowAsync(
+                builtInGitHub, input, appIdentity, fp, declaredSlot, existingMaster, hasMaster, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         // Case B: Fresh login OR passwordless incremental consent via system browser + ephemeral Kestrel loopback listener.
@@ -349,6 +428,7 @@ public sealed partial class ApplicationCenter
             unionAudiences,
             isIncremental: hasMaster);
 
+        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId, Guid.NewGuid().ToString("N"));
         var loginId = Guid.NewGuid().ToString("N");
         var loginCts = new CancellationTokenSource();
         var pending = new PendingAccountLogin(loginId, declaredSlot.Issuer, declaredSlot.ClientId,
@@ -407,13 +487,26 @@ public sealed partial class ApplicationCenter
                     appIdentity, declaredSlot.Id, declaredSlot.Audience, declaredSlot.Scopes, unionAudiences,
                     loginCts.Token).ConfigureAwait(false);
 
-                RecordMasterAndConsent(
-                    triple,
-                    exchanged.Subject,
-                    exchanged.DisplayName,
-                    unionAudiences.Concat(exchanged.ApprovedAudiences).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
-                    unionScopes.Concat(exchanged.ApprovedScopes).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray(),
-                    input.AppKey, appIdentity, fp, declaredSlot);
+                PersistedAccountMaster? replaced;
+                try
+                {
+                    loginCts.Token.ThrowIfCancellationRequested();
+                    replaced = RecordMasterAndConsent(triple, existingMaster, hasMaster, exchanged,
+                        unionAudiences, unionScopes, input.AppKey, appIdentity, fp, declaredSlot);
+                }
+                catch
+                {
+                    await exchange.DiscardCredentialAsync(triple).ConfigureAwait(false);
+                    throw;
+                }
+                if (replaced != null)
+                    await exchange.DiscardCredentialAsync(TripleFor(replaced.Issuer, replaced.ClientId, replaced.CredentialId)).ConfigureAwait(false);
+                if (existingMaster != null)
+                {
+                    exchange.ClearTripleCache(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
+                    if (existingMaster != replaced)
+                        InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+                }
 
                 pending.Phase = "completed";
                 pending.ErrorCode = null;
@@ -448,6 +541,237 @@ public sealed partial class ApplicationCenter
         });
 
         return new AccountLoginStartResponse(loginId, "pending", ReusedSession: hasMaster, BrowserOpened: true);
+    }
+
+    /// <summary>R-112, D-144 Q5. Starts an RFC 8628 device authorization flow for the built-in GitHub provider.</summary>
+    private async Task<AccountLoginStartResponse> StartGitHubDeviceFlowAsync(
+        WellKnownAccountProvider provider,
+        AccountTargetRequest input,
+        string appIdentity,
+        string fp,
+        NormalizedAccountSlot declaredSlot,
+        PersistedAccountMaster? existingMaster,
+        bool hasMaster,
+        CancellationToken cancellationToken)
+    {
+        var isProdGitHub = WellKnownAccountProviders.IsBuiltInIssuer(declaredSlot.Issuer);
+        var devMapped = isProdGitHub && ResolveDevTransportOrigin(WellKnownAccountProviders.GitHubIssuer) != null;
+        if (isProdGitHub && !devMapped)
+        {
+            if (string.IsNullOrWhiteSpace(OfficialGitHubClientId) ||
+                string.Equals(declaredSlot.ClientId, WellKnownAccountProviders.UnconfiguredClientIdPlaceholder, StringComparison.Ordinal))
+                throw new HostError("GITHUB_APP_UNCONFIGURED", 503);
+            // R-112: one client id for the whole life of the login. Asking with one id and polling or refreshing
+            // with another would leave a credential that can never be renewed.
+            if (!string.Equals(declaredSlot.ClientId, OfficialGitHubClientId, StringComparison.Ordinal))
+                throw new HostError("ACCOUNT_PROVIDER_APP_FORBIDDEN", 403);
+        }
+
+        var exchange = TokenExchange();
+        var device = await exchange.StartDeviceAuthorizationAsync(provider, declaredSlot.ClientId, cancellationToken)
+            .ConfigureAwait(false);
+
+        var now = NetworkClock.GetUtcNow();
+        var expiresAt = now.AddSeconds(device.ExpiresInSec);
+        var triple = TripleFor(declaredSlot.Issuer, declaredSlot.ClientId, Guid.NewGuid().ToString("N"));
+        var loginId = Guid.NewGuid().ToString("N");
+        var loginCts = new CancellationTokenSource();
+        var pending = new PendingAccountLogin(loginId, declaredSlot.Issuer, declaredSlot.ClientId,
+            input.AppKey, declaredSlot.Id, reusedSession: hasMaster, loginCts, authFlow: "github_device_code")
+        {
+            DeviceCode = device.DeviceCode,
+            UserCode = device.UserCode,
+            VerificationUri = device.VerificationUri,
+            ExpiresAt = expiresAt.ToString("O"),
+            IntervalSec = device.IntervalSec,
+            SlowedDown = false,
+            CreatedAt = now
+        };
+        PruneFinishedLogins();
+        pendingLogins[loginId] = pending;
+
+        var browserOpened = false;
+        if (AccountBrowserLauncher != null)
+        {
+            try
+            {
+                await AccountBrowserLauncher.LaunchAsync(
+                    RewriteDevTransportUri(new Uri(device.VerificationUri)), cancellationToken)
+                    .ConfigureAwait(false);
+                browserOpened = true;
+            }
+            catch
+            {
+                // Device flow still allows manual copy + opening verificationUri in the trusted UI.
+            }
+        }
+
+        var unionAudiences = (hasMaster ? existingMaster!.ApprovedAudiences : [])
+            .Concat([declaredSlot.Audience])
+            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+        var unionScopes = (hasMaster ? existingMaster!.ApprovedScopes : [])
+            .Concat(declaredSlot.Scopes)
+            .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+
+        var timeoutSpan = AccountDeviceFlowTimeoutOverride is { } ov && ov < TimeSpan.FromSeconds(device.ExpiresInSec)
+            ? ov
+            : TimeSpan.FromSeconds(device.ExpiresInSec);
+        var deadline = now + timeoutSpan;
+
+        pending.BackgroundTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var remaining = deadline - NetworkClock.GetUtcNow();
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        pending.Phase = "timeout";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_TIMEOUT";
+                        return;
+                    }
+                    var wait = AccountDeviceFlowPollIntervalOverride ?? TimeSpan.FromSeconds(pending.IntervalSec ?? 5);
+                    if (wait > remaining) wait = remaining;
+                    await Task.Delay(wait, loginCts.Token).ConfigureAwait(false);
+
+                    if (NetworkClock.GetUtcNow() >= deadline)
+                    {
+                        pending.Phase = "timeout";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_TIMEOUT";
+                        return;
+                    }
+
+                    var code = pending.DeviceCode;
+                    if (string.IsNullOrEmpty(code))
+                    {
+                        pending.Phase = "cancelled";
+                        pending.ErrorCode = "ACCOUNT_LOGIN_CANCELLED";
+                        return;
+                    }
+
+                    var step = await exchange.PollDeviceTokenOnceAsync(
+                        provider, triple, code, declaredSlot.Scopes, loginCts.Token).ConfigureAwait(false);
+
+                    switch (step.Kind)
+                    {
+                        case DevicePollKind.Pending:
+                            continue;
+                        case DevicePollKind.SlowDown:
+                            pending.IntervalSec = GitHubAppPolicy.NextSlowDownInterval(pending.IntervalSec ?? 5, step.ServerIntervalSec);
+                            pending.SlowedDown = true;
+                            continue;
+                        case DevicePollKind.Cancelled:
+                            pending.Phase = "cancelled";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_CANCELLED";
+                            return;
+                        case DevicePollKind.TimedOut:
+                            pending.Phase = "timeout";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_TIMEOUT";
+                            return;
+                        case DevicePollKind.UnverifiedEmail:
+                            pending.Phase = "failed";
+                            pending.ErrorCode = "ACCOUNT_EMAIL_UNVERIFIED";
+                            return;
+                        case DevicePollKind.Failed:
+                            pending.Phase = "failed";
+                            pending.ErrorCode = step.ErrorCode ?? "ACCOUNT_LOGIN_FAILED";
+                            return;
+                        case DevicePollKind.Completed when step.Outcome is { } outcome:
+                            PersistedAccountMaster? replaced;
+                            try
+                            {
+                                loginCts.Token.ThrowIfCancellationRequested();
+                                replaced = RecordMasterAndConsent(triple, existingMaster, hasMaster, outcome,
+                                    unionAudiences, unionScopes, input.AppKey, appIdentity, fp, declaredSlot);
+                            }
+                            catch
+                            {
+                                await exchange.DiscardCredentialAsync(triple).ConfigureAwait(false);
+                                throw;
+                            }
+                            if (replaced != null)
+                                await exchange.DiscardCredentialAsync(TripleFor(replaced.Issuer, replaced.ClientId, replaced.CredentialId)).ConfigureAwait(false);
+                            if (existingMaster != null)
+                            {
+                                exchange.ClearTripleCache(TripleFor(existingMaster.Issuer, existingMaster.ClientId, existingMaster.CredentialId));
+                                if (existingMaster != replaced)
+                                    InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+                            }
+                            pending.Phase = "completed";
+                            pending.ErrorCode = null;
+                            OnAccountStateChanged?.Invoke(declaredSlot.Issuer, declaredSlot.ClientId);
+                            return;
+                    }
+                }
+            }
+            catch (HostError err)
+            {
+                pending.Phase = "failed";
+                pending.ErrorCode = err.Code;
+            }
+            catch (OperationCanceledException)
+            {
+                pending.Phase = "cancelled";
+                pending.ErrorCode = "ACCOUNT_LOGIN_CANCELLED";
+            }
+            catch
+            {
+                pending.Phase = "failed";
+                pending.ErrorCode = "ACCOUNT_LOGIN_FAILED";
+            }
+            finally
+            {
+                pending.DeviceCode = null;
+                loginCts.Dispose();
+            }
+        });
+
+        return new AccountLoginStartResponse(
+            loginId, "pending", ReusedSession: hasMaster, BrowserOpened: browserOpened,
+            AuthFlow: "github_device_code", UserCode: device.UserCode,
+            VerificationUri: device.VerificationUri, ExpiresAt: expiresAt.ToString("O"),
+            IntervalSec: device.IntervalSec);
+    }
+
+    /// <summary>R-112. Trusted UI button "打开 GitHub 输入验证码": re-opens the already-validated pinned
+    /// verification URI in the OS browser without ever accepting a URL from the page.</summary>
+    public async Task OpenAccountLoginBrowserAsync(string loginId, CancellationToken cancellationToken = default)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (string.IsNullOrEmpty(loginId) || !pendingLogins.TryGetValue(loginId, out var pending))
+            throw new HostError("BAD_INPUT", 404);
+        if (pending.Phase != "pending" || string.IsNullOrEmpty(pending.VerificationUri))
+            throw new HostError("BAD_INPUT", 409);
+        var provider = ResolveBuiltInProvider(pending.Issuer)
+            ?? throw new HostError("ACCOUNT_DISCOVERY_INVALID", 400);
+        if (!WellKnownAccountProviders.IsValidVerificationUri(provider, pending.VerificationUri))
+            throw new HostError("ACCOUNT_DISCOVERY_INVALID", 400);
+        var launcher = AccountBrowserLauncher ?? throw new HostError("UNAVAILABLE", 503);
+        await launcher.LaunchAsync(RewriteDevTransportUri(new Uri(pending.VerificationUri)), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>R-112. Trusted UI / onboarding helper: inspects GitHub App installations for the active account.</summary>
+    public async Task<GitHubInstallationsView> GetGitHubInstallationsAsync(
+        AccountTargetRequest input, CancellationToken cancellationToken = default)
+    {
+        if (unavailable) throw new HostError("READ_ONLY");
+        if (input == null || !IsKey(input.AppKey) || !AppNetworkPolicy.IsValidDestId(input.SlotId))
+            throw new HostError("BAD_INPUT", 400);
+        var (_, _, _, _, _, declaredSlot) = ResolveDeclaredAccountSlot(input.AppKey, input.SlotId);
+        var provider = ResolveBuiltInProvider(declaredSlot.Issuer)
+            ?? throw new HostError("BAD_INPUT", 400);
+        PersistedAccountMaster? master;
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            master = ActiveMaster(accountLedger, declaredSlot.Issuer, declaredSlot.ClientId);
+        }
+        if (master == null) throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        var triple = TripleFor(master.Issuer, master.ClientId, master.CredentialId);
+        return await TokenExchange().FetchGitHubInstallationsAsync(provider, triple, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     public AccountLoginStatusView GetAccountLoginStatus(string loginId)
@@ -504,10 +828,12 @@ public sealed partial class ApplicationCenter
         string? evictedIdentity = null;
         string? affectedIssuer = null;
         string? affectedClientId = null;
+        string? affectedSubject = null;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             var existing = accountLedger.Consents.FirstOrDefault(c =>
+                ActiveMaster(accountLedger, c.Issuer, c.ClientId) is { } current && Owns(current, c) &&
                 string.Equals(c.AppKey, input.AppKey, StringComparison.Ordinal) &&
                 string.Equals(c.SlotId, input.SlotId, StringComparison.Ordinal));
             if (existing != null)
@@ -515,9 +841,9 @@ public sealed partial class ApplicationCenter
                 evictedIdentity = existing.AppIdentity;
                 affectedIssuer = existing.Issuer;
                 affectedClientId = existing.ClientId;
+                affectedSubject = ActiveMaster(accountLedger, existing.Issuer, existing.ClientId)?.Subject;
                 var nextConsents = accountLedger.Consents
-                    .Where(c => !(string.Equals(c.AppKey, input.AppKey, StringComparison.Ordinal) &&
-                                  string.Equals(c.SlotId, input.SlotId, StringComparison.Ordinal)))
+                    .Where(c => !ReferenceEquals(c, existing))
                     .ToArray();
                 SaveAccountLedgerLocked(accountLedger with { Consents = nextConsents });
             }
@@ -526,6 +852,12 @@ public sealed partial class ApplicationCenter
         {
             TokenExchange().EvictAppTokens(evictedIdentity, input.SlotId);
             InvalidateManuscriptTypesetConsentsByApp(input.AppKey, input.SlotId);
+            if (string.Equals(evictedIdentity.Split('@')[0], WellKnownAccountProviders.OfficialGitHubPackageId, StringComparison.Ordinal) &&
+                !string.IsNullOrEmpty(affectedSubject))
+            {
+                EraseGitHubPartitionAsync(affectedIssuer!, affectedClientId!, affectedSubject, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
             OnAccountStateChanged?.Invoke(affectedIssuer!, affectedClientId!);
         }
         else if (slots.TryGetValue(input.AppKey, out var slot))
@@ -548,14 +880,37 @@ public sealed partial class ApplicationCenter
             throw new HostError("BAD_INPUT", 400);
         storage?.Require(StorageWork.Change);
 
-        var triple = TripleFor(input.Issuer, input.ClientId);
-        RemoveMasterFromLedger(input.Issuer, input.ClientId);
-        AccountSignOutResult result;
-        // Credentials go first: a typeset consent file that cannot be saved must not keep them on this device.
-        try { result = await TokenExchange().RevokeAndClearTripleAsync(triple, cancellationToken).ConfigureAwait(false); }
-        finally { InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId); }
-        OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
-        return result;
+        PersistedAccountMaster? removed;
+        string? githubPartition = null;
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(input.Issuer, input.ClientId) &&
+                (input.AccountId == null ? !m.Dormant : m.LocalId == input.AccountId));
+            if (removed == null) return new AccountSignOutResult(true, true);
+            // R-116, S-121. Closed before the account is gone: a crash between the two must not leave the data readable.
+            if (ResolveBuiltInProvider(input.Issuer) != null && !string.IsNullOrEmpty(removed.Subject))
+                githubPartition = MarkGitHubPartitionErasing(input.Issuer, input.ClientId, removed.Subject);
+            RemoveMasterLocked(removed);
+        }
+        if (githubPartition != null) ForgetGitHubActionsFor(input.Issuer, input.ClientId, removed.Subject!);
+        var triple = TripleFor(input.Issuer, input.ClientId, removed.CredentialId);
+        try
+        {
+            var result = await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+            return result;
+        }
+        finally
+        {
+            if (githubPartition != null)
+            {
+                // The account is already signed out. Files that cannot be deleted now stay closed and go at the next start.
+                try { await CompleteGitHubPartitionEraseAsync(githubPartition, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
+            if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId);
+            OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
+        }
     }
 
     /// <summary>R-85. Minimal slot status exposed to an active application page.
@@ -587,13 +942,11 @@ public sealed partial class ApplicationCenter
         {
             if (!accountsReadable) return new AccountStatusView(false, null, []);
             consent = FindValidConsentLocked(input.Key, slot.Label.Identity, lease.KeyFingerprint, declared);
-            master = consent == null ? null : accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, consent.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, consent.ClientId, StringComparison.Ordinal));
+            master = consent == null ? null : ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
         }
 
         if (consent == null || master == null) return new AccountStatusView(false, null, []);
-        var triple = TripleFor(consent.Issuer, consent.ClientId);
+        var triple = TripleFor(consent.Issuer, consent.ClientId, consent.CredentialId);
         if (!TokenExchange().HasMasterSecret(triple)) return new AccountStatusView(false, null, []);
 
         var hasProfile = consent.Scopes.Contains("profile", StringComparer.Ordinal);
@@ -652,6 +1005,7 @@ public sealed partial class ApplicationCenter
         IReadOnlyList<NormalizedAccountSlot> previousAccounts)
     {
         await CancelPendingLoginsAsync(appKey).ConfigureAwait(false);
+        lock (accountLedgerGate) signedOutSlots.RemoveWhere(s => s.Key == appKey);
         lock (accountLedgerGate)
         {
             if (accountsReadable)
@@ -700,9 +1054,16 @@ public sealed partial class ApplicationCenter
 
         foreach (var (issuer, clientId) in orphaned)
         {
-            RemoveMasterFromLedger(issuer, clientId);
-            await TokenExchange().RevokeAndClearTripleAsync(TripleFor(issuer, clientId), CancellationToken.None)
-                .ConfigureAwait(false);
+            PersistedAccountMaster[] removed;
+            lock (accountLedgerGate)
+            {
+                if (!accountsReadable) continue;
+                removed = accountLedger.Masters.Where(m => m.InGroup(issuer, clientId)).ToArray();
+                foreach (var m in removed) RemoveMasterLocked(m);
+            }
+            foreach (var m in removed)
+                await TokenExchange().RevokeAndClearTripleAsync(TripleFor(issuer, clientId, m.CredentialId), CancellationToken.None)
+                    .ConfigureAwait(false);
             OnAccountStateChanged?.Invoke(issuer, clientId);
         }
     }
@@ -755,9 +1116,9 @@ public sealed partial class ApplicationCenter
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             consent = FindValidConsentLocked(appKey, appIdentity, keyFingerprint, declared);
-            master = consent == null ? null : accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, consent.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, consent.ClientId, StringComparison.Ordinal));
+            if (consent == null && signedOutSlots.Contains((appKey, slotId, keyFingerprint, declared.Issuer, declared.ClientId)))
+                throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+            master = consent == null ? null : ActiveMaster(accountLedger, consent.Issuer, consent.ClientId);
         }
 
         if (consent == null)
@@ -769,7 +1130,7 @@ public sealed partial class ApplicationCenter
         if (!consent.Methods.Contains(method, StringComparer.Ordinal))
             throw new HostError("NETWORK_METHOD_REFUSED", 403);
 
-        var triple = TripleFor(consent.Issuer, consent.ClientId);
+        var triple = TripleFor(consent.Issuer, consent.ClientId, consent.CredentialId);
         if (master == null || !TokenExchange().HasMasterSecret(triple))
             throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
 
@@ -778,93 +1139,138 @@ public sealed partial class ApplicationCenter
 
     internal void HandleTripleSignedOutFromInvalidGrant(AccountTriple triple)
     {
-        RemoveMasterFromLedger(triple.Issuer, triple.ClientId);
-        InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
-        OnAccountStateChanged?.Invoke(triple.Issuer, triple.ClientId);
-    }
-
-    private void RemoveMasterFromLedger(string issuer, string clientId)
-    {
+        PersistedAccountMaster? removed;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) return;
-            var nextMasters = accountLedger.Masters
-                .Where(m => !(string.Equals(m.Issuer, issuer, StringComparison.Ordinal) &&
-                              string.Equals(m.ClientId, clientId, StringComparison.Ordinal)))
-                .ToArray();
-            if (nextMasters.Length != accountLedger.Masters.Length)
-                SaveAccountLedgerLocked(accountLedger with { Masters = nextMasters });
+            removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(triple.Issuer, triple.ClientId) &&
+                m.CredentialId == triple.CredentialId);
+            if (removed == null) return;
+            RemoveMasterLocked(removed);
         }
+        if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(triple.Issuer, triple.ClientId);
+        OnAccountStateChanged?.Invoke(triple.Issuer, triple.ClientId);
     }
 
-    private void RecordAppConsent(string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot)
+    private void RemoveMasterLocked(PersistedAccountMaster removed)
+    {
+        var prior = accountLedger.Consents.Where(c => Owns(removed, c)).ToArray();
+        SaveAccountLedgerLocked(accountLedger with
+        {
+            Masters = accountLedger.Masters.Where(m => m != removed).ToArray(),
+            Consents = accountLedger.Consents.Where(c => !Owns(removed, c)).ToArray()
+        });
+        if (!removed.Dormant)
+            foreach (var c in prior) signedOutSlots.Add((c.AppKey, c.SlotId, c.AppKeyFingerprint, c.Issuer, c.ClientId));
+    }
+
+    // R-84, S-81. A saved login is only a candidate. Refresh it against the issuer before changing
+    // the active account; a transient failure leaves the previous selection and its grants intact.
+    private async Task SelectSavedAccountAsync(NormalizedAccountSlot slot, string id,
+        PersistedAccountMaster? previous, CancellationToken cancellationToken)
+    {
+        PersistedAccountMaster selected;
+        PersistedAccountConsent? grant;
+        lock (accountLedgerGate)
+        {
+            selected = accountLedger.Masters.FirstOrDefault(m => m.InGroup(slot.Issuer, slot.ClientId) && m.LocalId == id)
+                ?? throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+            if (!selected.Dormant) return;
+            grant = accountLedger.Consents.FirstOrDefault(c => Owns(selected, c));
+        }
+        // Refresh only a single previously granted resource and its scopes, never combine scopes
+        // from several services into one request. If no local grant remains, use only the master.
+        var audience = grant?.Audience ?? selected.ApprovedAudiences.FirstOrDefault()
+            ?? throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        var triple = TripleFor(selected.Issuer, selected.ClientId, selected.CredentialId);
+        var exchange = TokenExchange();
+        var isBuiltInGitHub = ResolveBuiltInProvider(selected.Issuer)?.Flow == AccountAuthFlow.GitHubDeviceCode;
+        var check = await exchange.AcquireAccessTokenAsync(triple, "", "", audience, grant?.Scopes ?? selected.ApprovedScopes,
+            forceRefresh: true, cancellationToken).ConfigureAwait(false);
+        // R-113: Built-in GitHub shares a single ghu_ across account switch and subsequent API requests;
+        // do not discard the freshly rotated ghu_ for the newly selected GitHub account.
+        if (!isBuiltInGitHub) exchange.ClearTripleCache(triple);
+        if (check.SignedOutTriple)
+        {
+            HandleTripleSignedOutFromInvalidGrant(triple);
+            throw new HostError("ACCOUNT_SIGNIN_REQUIRED", 401);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (accountLedgerGate)
+        {
+            if (!accountsReadable) throw new HostError("READ_ONLY");
+            var current = ActiveMaster(accountLedger, slot.Issuer, slot.ClientId);
+            if (!ReferenceEquals(current, previous) || !accountLedger.Masters.Any(m => ReferenceEquals(m, selected)))
+                throw new HostError("NETWORK_CANCELLED", 409);
+            var group = accountLedger.Masters.Where(m => m.InGroup(slot.Issuer, slot.ClientId));
+            var choice = AppAccountPolicy.SelectedAccount(current?.LocalId ?? "", id, group.Select(m => m.LocalId),
+                check.AccessToken != null);
+            if (choice != selected.LocalId) throw new HostError(check.ErrorCode ?? "ACCOUNT_SIGNIN_REQUIRED", 409);
+            SaveAccountLedgerLocked(accountLedger with
+            {
+                Masters = accountLedger.Masters.Select(m => m.InGroup(slot.Issuer, slot.ClientId)
+                    ? m with { Dormant = m.LocalId != choice } : m).ToArray(),
+                Consents = accountLedger.Consents.Select(c => Owns(selected, c) ? c with { } : c).ToArray()
+            });
+        }
+        if (previous != null) exchange.ClearTripleCache(TripleFor(previous.Issuer, previous.ClientId, previous.CredentialId));
+        InvalidateManuscriptTypesetConsentsByAccount(slot.Issuer, slot.ClientId);
+        OnAccountStateChanged?.Invoke(slot.Issuer, slot.ClientId);
+    }
+
+    private void RecordAppConsent(string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot,
+        PersistedAccountMaster expected)
     {
         var now = NetworkClock.GetUtcNow().ToString("O");
         var entry = new PersistedAccountConsent(
             appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
-            slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now);
+            slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now, expected.CredentialId);
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            var rest = accountLedger.Consents
-                .Where(c => !(string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
-                              string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal)))
-                .ToArray();
+            if (!ReferenceEquals(ActiveMaster(accountLedger, slot.Issuer, slot.ClientId), expected))
+                throw new HostError("NETWORK_CANCELLED", 409);
+            var rest = accountLedger.Consents.Where(c => !(Owns(expected, c) && c.AppKey == appKey && c.SlotId == slot.Id));
             SaveAccountLedgerLocked(accountLedger with { Consents = [.. rest, entry] });
         }
     }
 
-    private void RecordMasterAndConsent(
-        AccountTriple triple,
-        string? subject,
-        string? displayName,
-        string[] approvedAudiences,
-        string[] approvedScopes,
-        string appKey,
-        string appIdentity,
-        string keyFp,
-        NormalizedAccountSlot slot)
+    private PersistedAccountMaster? RecordMasterAndConsent(AccountTriple triple, PersistedAccountMaster? expected,
+        bool incremental, CodeExchangeOutcome outcome, string[] requestedAudiences, string[] requestedScopes,
+        string appKey, string appIdentity, string keyFp, NormalizedAccountSlot slot)
     {
         var now = NetworkClock.GetUtcNow().ToString("O");
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
-            var prevMaster = accountLedger.Masters.FirstOrDefault(m =>
-                string.Equals(m.Issuer, triple.Issuer, StringComparison.Ordinal) &&
-                string.Equals(m.ClientId, triple.ClientId, StringComparison.Ordinal));
-            var nextMaster = new PersistedAccountMaster(
-                triple.Issuer,
-                triple.ClientId,
-                subject ?? prevMaster?.Subject,
-                displayName ?? prevMaster?.DisplayName,
-                approvedAudiences,
-                approvedScopes,
-                prevMaster?.SignedInAt ?? now);
-            var restMasters = accountLedger.Masters
-                .Where(m => !(string.Equals(m.Issuer, triple.Issuer, StringComparison.Ordinal) &&
-                              string.Equals(m.ClientId, triple.ClientId, StringComparison.Ordinal)))
-                .ToArray();
-
-            var consent = new PersistedAccountConsent(
-                appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
-                slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now);
-            var restConsents = accountLedger.Consents
-                .Where(c => !(string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
-                              string.Equals(c.SlotId, slot.Id, StringComparison.Ordinal)))
-                .ToArray();
-
-            SaveAccountLedgerLocked(accountLedger with
-            {
-                Masters = [.. restMasters, nextMaster],
-                Consents = [.. restConsents, consent]
-            });
+            var previous = ActiveMaster(accountLedger, triple.Issuer, triple.ClientId);
+            if (!ReferenceEquals(previous, expected)) throw new HostError("NETWORK_CANCELLED", 409);
+            if (incremental && (previous == null || previous.Subject != outcome.Subject))
+                throw new HostError("ACCOUNT_LOGIN_FAILED", 409);
+            var same = incremental ? previous : accountLedger.Masters.FirstOrDefault(m =>
+                m.InGroup(triple.Issuer, triple.ClientId) && outcome.Subject is { Length: > 0 } && m.Subject == outcome.Subject);
+            var next = new PersistedAccountMaster(triple.Issuer, triple.ClientId, outcome.Subject,
+                outcome.DisplayName ?? same?.DisplayName, requestedAudiences, requestedScopes, same?.SignedInAt ?? now,
+                triple.CredentialId);
+            var masters = accountLedger.Masters.Where(m => m != same)
+                .Select(m => m == previous ? m with { Dormant = true } : m);
+            var consent = new PersistedAccountConsent(appKey, appIdentity, keyFp, slot.Id, slot.Issuer, slot.ClientId,
+                slot.Destination, slot.Audience, slot.Scopes, slot.Paths, slot.Methods, now, next.CredentialId);
+            // A login without an identity must never inherit an unrelated user's grants.
+            var rest = accountLedger.Consents
+                .Where(c => same == null || !Owns(same, c) || (incremental && (c.AppKey != appKey || c.SlotId != slot.Id)))
+                .Select(c => same != null && Owns(same, c) ? c with { CredentialId = next.CredentialId } : c);
+            SaveAccountLedgerLocked(accountLedger with { Masters = [.. masters, next], Consents = [.. rest, consent] });
+            return same;
         }
     }
 
     private PersistedAccountConsent? FindValidConsentLocked(
         string appKey, string appIdentity, string keyFp, NormalizedAccountSlot declared)
     {
-        return accountLedger.Consents.FirstOrDefault(c =>
+        var master = ActiveMaster(accountLedger, declared.Issuer, declared.ClientId);
+        if (master == null) return null;
+        return accountLedger.Consents.FirstOrDefault(c => Owns(master, c) &&
             string.Equals(c.AppKey, appKey, StringComparison.Ordinal) &&
             string.Equals(c.AppIdentity, appIdentity, StringComparison.Ordinal) &&
             string.Equals(c.AppKeyFingerprint, keyFp, StringComparison.Ordinal) &&
@@ -961,8 +1367,7 @@ public sealed partial class ApplicationCenter
         };
         foreach (var res in resources)
             parts.Add("resource=" + Uri.EscapeDataString(res));
-        if (isIncremental)
-            parts.Add("prompt=consent");
+        parts.Add(isIncremental ? "prompt=consent" : "prompt=select_account");
         var sep = authorizationEndpoint.Contains('?') ? '&' : '?';
         return new Uri(authorizationEndpoint + sep + string.Join('&', parts));
     }

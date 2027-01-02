@@ -1,14 +1,38 @@
-// S-2, S-9, S-11, S-17. Append messages once. Polls and streaming do not
+// S-2, S-9, S-11, S-17, D-142 (#459). Append messages once. Polls and streaming do not
 // replace the transcript, steal a text selection, or reset expanded evidence.
-function goMessage(seq,focus=true){
-  const target=$('event-'+seq)
+let linkedPulseTimer=0,linkedPulseTarget=null
+function pulseLinkedMessage(target){
+  if(linkedPulseTimer){clearTimeout(linkedPulseTimer);linkedPulseTimer=0}
+  if(linkedPulseTarget&&linkedPulseTarget!==target)linkedPulseTarget.classList.remove('traceLinked')
+  linkedPulseTarget=target
+  target.classList.add('traceLinked')
+  linkedPulseTimer=setTimeout(()=>{
+    target.classList.remove('traceLinked')
+    if(linkedPulseTarget===target)linkedPulseTarget=null
+    linkedPulseTimer=0
+  },1600)
+}
+// `seq` is one record, or several in order of preference. The first one the transcript shows wins.
+const shownMessage=seq=>[seq].flat().map(n=>$('event-'+n)).find(Boolean)
+function scrollMessageTo(seq){
+  const target=shownMessage(seq)
   if(!target)return
-  if(view!=='chat')showView('chat',false)
+  pinned=false
+  const fold=target.closest('.retries')
+  if(fold){fold.hidden=false;fold.open=true}
+  target.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})
+  pulseLinkedMessage(target)
+  $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
+}
+function goMessage(seq,focus=true){
+  const target=shownMessage(seq)
+  if(!target)return
   pinned=false
   const fold=target.closest('.retries')
   if(fold){fold.hidden=false;fold.open=true}
   if(focus)target.focus({preventScroll:true})
   target.scrollIntoView({block:'start'})
+  pulseLinkedMessage(target)
   $('latest').hidden=reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 }
 // R-9, S-14. Failed attempts that follow each other in a turn share one closed line. A reply that was cut off
@@ -251,6 +275,7 @@ function renderEvent(entry,replay=false){
     $('record').append(block)
     return
   }
+  if(e.kind==='liupeiDelivery'&&e.liupeiJob)return renderDelivery(entry)
   if(!noteLabels[e.kind]||e.kind==='published'||e.kind==='review')return
   const type=e.kind==='accepted'||e.kind==='steerAccepted'?'user':e.kind==='plan'||e.kind==='projectPlanReview'||e.kind==='projectPlanAmendReview'?'plan':['failed','attemptFailed','interrupt'].includes(e.kind)?'issue':
     e.kind==='receipt'?'done':e.kind==='answer'?'answer':'note'
@@ -387,6 +412,12 @@ function renderEvent(entry,replay=false){
     fold.append(node('summary','看板上下文'),node('pre',metaText))
     block.append(fold)
   }
+  else if(e.kind==='workOrder'){
+    // R-27, S-108 (#419). The one work order before a planned turn may end: facts only, folded.
+    const fold=node('details',null,'workOrder')
+    fold.append(node('summary','宿主打回一次：计划里的验证还没跑通'),node('pre',e.text))
+    block.append(fold)
+  }
   else if(e.text)block.append(node('pre',e.text))
   else if(!e.attachments)return
   if(e.attachments)block.append(fileList(e.attachments,true))
@@ -477,6 +508,7 @@ function renderEvent(entry,replay=false){
   const host=$('record')
   if(e.kind==='accepted'&&e.request)block.dataset.sendKey=e.request
   host.append(block)
+  if(type==='answer'&&e.ui)attachGeneratedUi(block,entry)
   if(type==='user'){
     const actions=node('div',null,'row messageButtons userMeta')
     actions.append(node('time',localTime(entry.time)),button('复制',()=>copyValue(e.text),null,'copy'))
@@ -1002,6 +1034,18 @@ function renderTurnChecks(byId){
     if(!wanted.has(old.dataset.task))old.remove()
   }
   for(const check of checks){
+    // R-49 (#418). A 六辔 Agent turn with a delivery card shows the same checklist inside the card, not beside it.
+    const delivery=host.querySelector(':scope > .liupeiCard[data-task="'+CSS.escape(check.task)+'"] .gateCard')
+    if(delivery){
+      const sig=JSON.stringify(check)+'|'+(state?.readOnly?1:0)
+      const inner=delivery.querySelector(':scope > .turnCheck')
+      if(inner?.dataset.sig===sig)continue
+      host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')?.remove()
+      const card=buildTurnCheckCard(check,byId.get(check.task))
+      card.dataset.sig=sig
+      if(inner)inner.replaceWith(card);else delivery.append(card)
+      continue
+    }
     const anchor=turnCheckAnchor(check)
     if(!anchor)continue
     const existing=host.querySelector(':scope > .turnCheck[data-task="'+CSS.escape(check.task)+'"]')
@@ -1092,7 +1136,7 @@ function renderTurns(){
   }
   renderColdReviews()
   const jump=$('jump')
-  jump.hidden=view!=='chat'||turns.length<2
+  jump.hidden=turns.length<2
   if(jump.childElementCount!==turns.length){
     jump.replaceChildren(...turns.map(t=>{
       const b=button('跳转到第 '+t.number+' 轮',()=>goMessage(t.seq))

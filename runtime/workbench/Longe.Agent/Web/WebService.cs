@@ -46,8 +46,7 @@ internal sealed class WebService
     internal WebService(DeskBinding binding, Func<string, IDeviceSecret>? secrets = null, WebReader? reader = null)
     {
         folder = binding.Providers == null ? Path.Combine(Wire.Absolute(binding.Store), "connection") : Wire.Absolute(binding.Providers.Folder);
-        vault = secrets ?? (place => OperatingSystem.IsLinux() ? new LinuxSecretService(place, ServiceName, "Longe · 搜索服务") :
-            new DeviceKeychain(place, ServiceName));
+        vault = secrets ?? (place => DeviceSecretFactory.Create(place, ServiceName, "Longe · 搜索服务", profileHome: binding.Store));
         Reader = reader ?? new WebReader();
         Available = vault(Wire.Digest(new WebKeyScope(folder, ServiceName))).Available;
         Config = new(null, Wire.Id());

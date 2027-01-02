@@ -229,6 +229,10 @@ public sealed class WorkerRoutineService(
             {
                 return ServiceOutcome<DraftRoutineResponse>.Fail(StatusCodes.Status404NotFound, "TARGET_SESSION_NOT_FOUND", "目标会话不存在或不属于当前客户端与账户。");
             }
+            if (targetSession.AgUiReadOnly)
+            {
+                return ServiceOutcome<DraftRoutineResponse>.Fail(StatusCodes.Status403Forbidden, "AGUI_ROUTINE_FORBIDDEN", "AG-UI 专用只读会话禁止绑定例行任务（R-15）。");
+            }
         }
 
         // Said now rather than by three failed runs and an automatic pause.

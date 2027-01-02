@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.NetworkInformation;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -115,6 +116,63 @@ internal class AppEgressNetwork
         }
     }
 
+    /// <summary>R-80. Returns true when <paramref name="address"/> is a standard transparent TUN Fake-IP
+    /// currently routed out through an active local virtual L3 tunnel interface (zero wire packets).</summary>
+    internal virtual bool IsActiveTunFakeIp(IPAddress address)
+    {
+        if (!AppPublicAddress.IsTunFakeIpCandidate(address)) return false;
+        var localSource = ProbeEgressLocalAddress(address);
+        if (localSource == null) return false;
+        var interfaces = CaptureLocalInterfaces();
+        return TunFakeIpPolicy.IsAdmittedTunFakeIp(address, localSource, interfaces);
+    }
+
+    private static IPAddress? ProbeEgressLocalAddress(IPAddress target)
+    {
+        try
+        {
+            // Unconnected UDP Connect() performs a synchronous kernel route-table lookup with zero wire packets.
+            using var socket = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(target, 443);
+            return (socket.LocalEndPoint as IPEndPoint)?.Address;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static LocalInterfaceInfo[] CaptureLocalInterfaces()
+    {
+        try
+        {
+            var result = new List<LocalInterfaceInfo>();
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                try
+                {
+                    var unicast = ni.GetIPProperties().UnicastAddresses
+                        .Select(u => u.Address)
+                        .Where(a => a != null)
+                        .ToArray();
+                    byte[] mac;
+                    try { mac = ni.GetPhysicalAddress().GetAddressBytes(); }
+                    catch { mac = []; }
+                    result.Add(new LocalInterfaceInfo(ni.NetworkInterfaceType, ni.OperationalStatus, mac, unicast));
+                }
+                catch
+                {
+                    // Skip transient or unreadable interfaces; fail closed if the egress NIC cannot be verified.
+                }
+            }
+            return [.. result];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     /// <summary>Test-only custom CA trust store for real X.509 chain &amp; hostname verification against
     /// ephemeral local HTTPS servers. Always <see langword="null"/> in production so the OS trust store is used.</summary>
     internal virtual X509Certificate2Collection? AdditionalTestTrustRoots => null;
@@ -122,15 +180,16 @@ internal class AppEgressNetwork
 
 internal sealed record AppNetworkSendResult(AppNetworkResponse Response, string Route);
 
-internal sealed record IssuerHttpResult(int Status, string Body, string Route);
+internal sealed record IssuerHttpResult(int Status, string Body, string Route, string? SsoHeader = null);
 
-/// <summary>R-79, R-80. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
+/// <summary>R-79, R-80, R-114. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
 /// application requests and trusted issuer token exchange.</summary>
 internal sealed class AppNetworkClient(
     AppEgressPolicy policy,
     AppEgressNetwork network,
     Func<string, string?>? devOriginRewrite = null)
 {
+    internal const string FixedUserAgent = "Longe-AppProxy/1.0";
     internal static readonly AppNetworkClient Default = new(AppEgressPolicy.SystemDefault(), new AppEgressNetwork());
 
     internal async Task<AppNetworkSendResult> SendAsync(
@@ -145,7 +204,9 @@ internal sealed class AppNetworkClient(
         CancellationToken lifecycleToken,
         string? authorizationBearer = null,
         Func<string, IReadOnlyList<(string Name, string Value)>, bool>? echoGuard = null,
-        bool intercept401ForRefresh = false)
+        bool intercept401ForRefresh = false,
+        string? ifNoneMatch = null,
+        bool isGitHubApiDestination = false)
     {
         var wireOrigin = devOriginRewrite?.Invoke(destination.Origin) ?? destination.Origin;
         var isLoopback = AppNetworkPolicy.IsLoopbackOrigin(wireOrigin);
@@ -193,10 +254,23 @@ internal sealed class AppNetworkClient(
                 Version = HttpVersion.Version11,
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
             };
-            // R-80: isolated, cookieless, identity-free outbound request; no custom app headers.
+            // R-80, R-114: isolated, cookieless, identity-free outbound request with fixed User-Agent; no custom app headers.
             // R-85: when an account slot is active, Longe blind-injects ONLY the audience-scoped access token.
             outbound.Headers.Clear();
-            outbound.Headers.TryAddWithoutValidation("Accept", "application/json, text/*;q=0.9");
+            outbound.Headers.TryAddWithoutValidation("User-Agent", FixedUserAgent);
+            if (isGitHubApiDestination)
+            {
+                outbound.Headers.TryAddWithoutValidation("Accept", WellKnownAccountProviders.GitHubAcceptHeader);
+                outbound.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", WellKnownAccountProviders.GitHubApiVersion);
+            }
+            else
+            {
+                outbound.Headers.TryAddWithoutValidation("Accept", "application/json, text/*;q=0.9");
+            }
+            if (!string.IsNullOrEmpty(ifNoneMatch))
+            {
+                outbound.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
             if (!string.IsNullOrEmpty(authorizationBearer))
             {
                 outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authorizationBearer);
@@ -229,10 +303,13 @@ internal sealed class AppNetworkClient(
                 return new AppNetworkSendResult(new AppNetworkResponse(401, "", new Dictionary<string, string>()), route.Name);
             }
 
+            var hadIfNoneMatch = !string.IsNullOrEmpty(ifNoneMatch);
             var rawContentType = response.Content.Headers.ContentType?.ToString();
             var mediaType = AppNetworkPolicy.NormalizeMediaType(rawContentType);
-            // Reject obviously disallowed non-204 media types before streaming body bytes.
-            if (status != 204 && !AppNetworkPolicy.AllowedContentType(status, 1, mediaType))
+            // R-80, R-114: Reject disallowed non-204 media types before streaming body bytes; allow 304 pre-check
+            // ONLY when the request actually sent If-None-Match (non-empty 304 is still rejected below).
+            if (status != 204 && !(status == 304 && hadIfNoneMatch) &&
+                !AppNetworkPolicy.AllowedContentType(status, 1, mediaType, hadIfNoneMatch))
             {
                 throw new AppNetworkTransportException("NETWORK_CONTENT_TYPE_REFUSED", route.Name,
                     string.IsNullOrEmpty(mediaType) ? "missing_content_type" : mediaType);
@@ -245,7 +322,7 @@ internal sealed class AppNetworkClient(
             var responseBytes = await ReadBoundedAsync(response.Content, limits.MaxResponseBytes, route.Name, token)
                 .ConfigureAwait(false);
 
-            var verdict = AppNetworkPolicy.EvaluateResponse(limits, status, hasLocation, mediaType, responseBytes.Length, timedOut: false);
+            var verdict = AppNetworkPolicy.EvaluateResponse(limits, status, hasLocation, mediaType, responseBytes.Length, timedOut: false, hadIfNoneMatch);
             if (verdict.Status is null)
             {
                 throw new AppNetworkTransportException(verdict.Code, route.Name, verdict.Code);
@@ -253,7 +330,7 @@ internal sealed class AppNetworkClient(
 
             var rawHeaders = CollectRawHeaders(response);
             var text = Encoding.UTF8.GetString(responseBytes);
-            // R-85: discard entire response if current access token or master refresh token echoes in body OR ANY response header!
+            // R-85, R-114: discard entire response (including 304) if current access token or master refresh token echoes in body OR ANY response header!
             if (echoGuard != null && echoGuard(text, rawHeaders))
             {
                 throw new AppNetworkTransportException("ACCOUNT_TOKEN_ECHO_REFUSED", route.Name, "token_echo_detected");
@@ -283,11 +360,12 @@ internal sealed class AppNetworkClient(
 
     private async Task<SocketsHttpHandler> CreateDirectHandlerAsync(Uri uri, bool isLoopback, CancellationToken token)
     {
+        var isIpLiteral = IPAddress.TryParse(uri.IdnHost, out var literal);
         IPAddress[] addresses;
         try
         {
-            addresses = IPAddress.TryParse(uri.IdnHost, out var literal)
-                ? [literal]
+            addresses = isIpLiteral
+                ? [literal!]
                 : await network.ResolveAsync(uri.IdnHost, token).ConfigureAwait(false);
             addresses = addresses.Select(a => a.AddressFamily == AddressFamily.InterNetworkV6
                 ? new IPAddress(a.GetAddressBytes(), a.ScopeId)
@@ -304,9 +382,10 @@ internal sealed class AppNetworkClient(
             throw new AppNetworkTransportException("NETWORK_ADDRESS_REFUSED", "direct", "empty_dns");
         }
 
+        var allowTunFakeIp = !isLoopback && !isIpLiteral && string.Equals(uri.Scheme, "https", StringComparison.Ordinal);
         var admitted = isLoopback
             ? addresses.All(AppPublicAddress.IsPureLoopback)
-            : addresses.All(AppPublicAddress.IsPublic);
+            : addresses.All(a => AppPublicAddress.IsPublic(a) || (allowTunFakeIp && network.IsActiveTunFakeIp(a)));
         if (!admitted)
         {
             throw new AppNetworkTransportException("NETWORK_ADDRESS_REFUSED", "direct", "non_admitted_ip");
@@ -402,8 +481,8 @@ internal sealed class AppNetworkClient(
         }
     }
 
-    /// <summary>R-83, R-84. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
-    /// for <see cref="TokenExchangeClient"/> calls to an <c>issuer</c> (discovery, token, userinfo, revocation).</summary>
+    /// <summary>R-83, R-84, R-112. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
+    /// for <see cref="TokenExchangeClient"/> calls to an <c>issuer</c> (discovery, device auth, token, userinfo, revocation).</summary>
     internal async Task<IssuerHttpResult> SendIssuerHttpAsync(
         Uri uri,
         bool isLoopback,
@@ -411,7 +490,8 @@ internal sealed class AppNetworkClient(
         IReadOnlyList<KeyValuePair<string, string>>? formFields,
         string? bearerToken,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<(string Name, string Value)>? extraHeaders = null)
     {
         if (devOriginRewrite != null)
         {
@@ -456,7 +536,14 @@ internal sealed class AppNetworkClient(
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
             };
             outbound.Headers.Clear();
-            outbound.Headers.TryAddWithoutValidation("Accept", "application/json");
+            outbound.Headers.TryAddWithoutValidation("User-Agent", FixedUserAgent);
+            var hasAccept = extraHeaders != null && extraHeaders.Any(h => string.Equals(h.Name, "Accept", StringComparison.OrdinalIgnoreCase));
+            if (!hasAccept) outbound.Headers.TryAddWithoutValidation("Accept", "application/json");
+            if (extraHeaders != null)
+            {
+                foreach (var (name, value) in extraHeaders)
+                    outbound.Headers.TryAddWithoutValidation(name, value);
+            }
             if (!string.IsNullOrEmpty(bearerToken))
                 outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
             if (formFields != null)
@@ -468,9 +555,11 @@ internal sealed class AppNetworkClient(
             if (AppNetworkPolicy.IsRedirectStatus(status, hasLocation))
                 throw new AppNetworkTransportException("NETWORK_REDIRECT_REFUSED", route.Name, $"status_{status}");
 
+            var ssoHeader = response.Headers.TryGetValues("X-GitHub-SSO", out var ssoVals)
+                ? string.Join(", ", ssoVals) : null;
             var bytes = await ReadBoundedAsync(response.Content, AppNetworkPolicy.DefaultMaxResponseBytes, route.Name, token)
                 .ConfigureAwait(false);
-            return new IssuerHttpResult(status, Encoding.UTF8.GetString(bytes), route.Name);
+            return new IssuerHttpResult(status, Encoding.UTF8.GetString(bytes), route.Name, ssoHeader);
         }
         catch (AppNetworkTransportException)
         {
@@ -576,6 +665,12 @@ internal static class AppPublicAddress
 
     private static readonly IPAddress Nat64 = IPAddress.Parse("64:ff9b::");
     private static readonly IPAddress GlobalV6 = IPAddress.Parse("2000::");
+    private static readonly IPAddress LinkLocalV4 = IPAddress.Parse("169.254.0.0");
+    private static readonly IPAddress UnspecifiedV4 = IPAddress.Parse("0.0.0.0");
+    private static readonly IPAddress FakeIpV4 = IPAddress.Parse("198.18.0.0");
+    private static readonly IPAddress FakeIpV4Broadcast = IPAddress.Parse("198.19.255.255");
+    private static readonly IPAddress FakeIpV6Bench = IPAddress.Parse("2001:2::");
+    private static readonly IPAddress FakeIpV6Ula = IPAddress.Parse("fc00::");
     private static readonly (IPAddress Network, int Prefix)[] DeniedV6 =
     [
         (IPAddress.Parse("2001::"), 23), (IPAddress.Parse("2001:db8::"), 32),
@@ -593,6 +688,49 @@ internal static class AppPublicAddress
         return InPrefix(address, GlobalV6, 3)
             && !DeniedV6.Any(range => InPrefix(address, range.Network, range.Prefix));
     }
+
+    /// <summary>R-80. Returns true only for addresses inside standard transparent TUN proxy Fake-IP pools
+    /// (RFC 2544 <c>198.18.0.0/15</c>, RFC 5180 <c>2001:2::/48</c>, and <c>fc00::/18</c>), excluding
+    /// network/broadcast/subnet-router-anycast addresses, scoped IPv6, and IPv4-mapped IPv6.</summary>
+    internal static bool IsTunFakeIpCandidate(IPAddress address)
+    {
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (address.ScopeId != 0 || address.IsIPv4MappedToIPv6) return false;
+            if (InPrefix(address, FakeIpV6Bench, 48))
+                return !SameAddressBytes(address, FakeIpV6Bench);
+            if (InPrefix(address, FakeIpV6Ula, 18))
+                return !SameAddressBytes(address, FakeIpV6Ula);
+            return false;
+        }
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return InPrefix(address, FakeIpV4, 15)
+                && !SameAddressBytes(address, FakeIpV4)
+                && !SameAddressBytes(address, FakeIpV4Broadcast);
+        }
+        return false;
+    }
+
+    internal static bool IsUsableTunnelSource(IPAddress address)
+    {
+        if (IsPureLoopback(address)) return false;
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return !InPrefix(address, UnspecifiedV4, 8)
+                && !InPrefix(address, LinkLocalV4, 16);
+        }
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (address.IsIPv6LinkLocal || address.IsIPv4MappedToIPv6) return false;
+            var bytes = address.GetAddressBytes();
+            return bytes.Any(b => b != 0);
+        }
+        return false;
+    }
+
+    internal static bool SameAddressBytes(IPAddress a, IPAddress b) =>
+        a.AddressFamily == b.AddressFamily && a.GetAddressBytes().AsSpan().SequenceEqual(b.GetAddressBytes());
 
     internal static bool IsPureLoopback(IPAddress address)
     {
@@ -614,5 +752,76 @@ internal static class AppPublicAddress
         var bits = prefix % 8;
         return bytes.AsSpan(0, full).SequenceEqual(net.AsSpan(0, full))
             && (bits == 0 || (bytes[full] & (255 << (8 - bits))) == (net[full] & (255 << (8 - bits))));
+    }
+}
+
+internal sealed record LocalInterfaceInfo(
+    NetworkInterfaceType Type,
+    OperationalStatus Status,
+    byte[] PhysicalAddress,
+    IPAddress[] UnicastAddresses);
+
+/// <summary>R-80. Pure, deterministic verifier deciding whether a candidate Fake-IP is routed out through
+/// an active local virtual L3 TUN interface (Clash/Mihomo, Surge, sing-box, etc.).</summary>
+internal static class TunFakeIpPolicy
+{
+    // Reject physical and loopback adapters; Windows Wintun uses IF_TYPE_PROP_VIRTUAL (53),
+    // which .NET surfaces as (NetworkInterfaceType)53 with an empty physical address.
+    private static bool IsPhysicalOrNonTunnelType(NetworkInterfaceType type) => type is
+        NetworkInterfaceType.Loopback or
+        NetworkInterfaceType.Ethernet or
+        NetworkInterfaceType.Ethernet3Megabit or
+        NetworkInterfaceType.FastEthernetT or
+        NetworkInterfaceType.FastEthernetFx or
+        NetworkInterfaceType.GigabitEthernet or
+        NetworkInterfaceType.Wireless80211 or
+        NetworkInterfaceType.TokenRing or
+        NetworkInterfaceType.Fddi or
+        NetworkInterfaceType.Atm or
+        NetworkInterfaceType.Wman or
+        NetworkInterfaceType.Wwanpp or
+        NetworkInterfaceType.Wwanpp2;
+
+    internal static bool HasNoPhysicalAddress(byte[]? physicalAddress) =>
+        physicalAddress == null || physicalAddress.Length == 0 || physicalAddress.All(b => b == 0);
+
+    internal static bool IsVirtualTunnelInterface(LocalInterfaceInfo nic)
+    {
+        // Linux IFF_TUN devices report operstate "unknown" (RFC 2863 IF_OPER_UNKNOWN -> OperationalStatus.Unknown).
+        if (nic.Status is not (OperationalStatus.Up or OperationalStatus.Unknown)) return false;
+        if (IsPhysicalOrNonTunnelType(nic.Type)) return false;
+        return nic.Type is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp
+            || HasNoPhysicalAddress(nic.PhysicalAddress);
+    }
+
+    internal static bool IsAdmittedTunFakeIp(
+        IPAddress target,
+        IPAddress? egressLocalAddress,
+        IReadOnlyList<LocalInterfaceInfo> interfaces)
+    {
+        if (!AppPublicAddress.IsTunFakeIpCandidate(target)) return false;
+        if (egressLocalAddress == null) return false;
+        if (egressLocalAddress.AddressFamily != target.AddressFamily) return false;
+        if (!AppPublicAddress.IsUsableTunnelSource(egressLocalAddress)) return false;
+        if (AppPublicAddress.SameAddressBytes(target, egressLocalAddress)) return false;
+
+        // Never allow targeting an IP owned by any local interface (e.g. a TUN adapter's own 198.18.0.1 IP).
+        foreach (var nic in interfaces)
+        {
+            foreach (var local in nic.UnicastAddresses)
+            {
+                if (AppPublicAddress.SameAddressBytes(target, local)) return false;
+            }
+        }
+
+        foreach (var nic in interfaces)
+        {
+            if (!IsVirtualTunnelInterface(nic)) continue;
+            foreach (var local in nic.UnicastAddresses)
+            {
+                if (AppPublicAddress.SameAddressBytes(egressLocalAddress, local)) return true;
+            }
+        }
+        return false;
     }
 }

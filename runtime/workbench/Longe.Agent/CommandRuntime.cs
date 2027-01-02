@@ -114,6 +114,40 @@ internal sealed partial class ProjectTools
         catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return false; }
     }
 
+    // R-46 item 4 (#418). The yardstick runs restricted, with pipefail, its own time limit (up to four hours)
+    // and its own folder. Stop, plan mode, revocation and disabling all cancel the token.
+    internal async Task<ToolOutcome> MeasureCommandAsync(string command, int seconds, string? workdir, CancellationToken token)
+    {
+        try
+        {
+            Check();
+            var spec = ResolveCommand(new("set -o pipefail\n" + command, 600, workdir is null or "." ? null : workdir), AccessMode.Ask)
+                with { Seconds = Math.Clamp(seconds, 1, LiupeiGateText.MaxSeconds) };
+            token.ThrowIfCancellationRequested();
+            if (storage?.AllowsChange == false) throw new ToolRefusal("本机存储已暂停保护，未运行命令。");
+            var run = CommandRun.Start(spec, CommandScope.Workspace, token);
+            try { return await run.Result.WaitAsync(TimeSpan.FromSeconds(spec.Seconds), token).ConfigureAwait(false); }
+            catch (TimeoutException) { return await run.StopAsync(timedOut:true).ConfigureAwait(false); }
+            finally { await run.StopAsync().ConfigureAwait(false); }
+        }
+        catch (Exception e) when (e is ToolRefusal or Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            var message = CommandRuntime.StartError(e);
+            return new("失败：" + message, message, Failed:true);
+        }
+    }
+
+    // R-46 item 5. The exact command an approval of the yardstick is bound to: text, folder and its identity.
+    internal string? MeasureBinding(string command, string? workdir)
+    {
+        try
+        {
+            var spec = ResolveCommand(new(command, 600, workdir is null or "." ? null : workdir), AccessMode.Ask);
+            return Wire.Digest(new CommandBindingPayload(command, spec.Directory.Path, spec.Directory.Identity));
+        }
+        catch (Exception e) when (e is ToolRefusal or IOException or UnauthorizedAccessException) { return null; }
+    }
+
     // R-22. The independent verification path uses the same resolver and launcher. It is
     // owner-triggered, always restricted, never promoted, and cannot grant a later exception.
     internal async Task<ToolOutcome> VerifyCommandAsync(string command, CancellationToken token)

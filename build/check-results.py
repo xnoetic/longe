@@ -22,4 +22,11 @@ for name in sys.argv[1:]:
         report = json.loads(file.read_bytes())
         if report.get("pass") is not True or report["tests"] <= len(report.get("skips", [])) or report.get("failed"):
             raise SystemExit(f"Bad or empty result: {name}")
+        if name == "local-pack.json":
+            # A-49..A-53, A-101. A report from the retired switch flow cannot stand in for these checks.
+            if (report.get("cancelledBy") != ["取消", "Esc", "背景"] or report.get("packedPreview") != "本机打包"
+                    or report.get("afterRestart") is not True or report.get("legacyRecordUnchanged") is not True
+                    or report.get("disabledPreserved") != 2 or report.get("replaced") != 1
+                    or report.get("externalRequests") != 0):
+                raise SystemExit("Local packing: missing or inconsistent browser evidence")
         print(f"{name}: {report['tests']} tests, {len(report.get('skips', []))} skipped")

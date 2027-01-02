@@ -322,16 +322,585 @@ public sealed class LeadCoordinatorTests : IDisposable
             maxBudgetTokens = 10000,
             confirmedByOwner = true
         }, TestWire.Json), true);
+        // No model is chosen here, so nothing can start. The owner sees an error, not a child that hangs.
         var childId = Wire.Id();
-        desk.Invoke("leadDispatch", JsonSerializer.SerializeToElement(new
+        Assert.Equal("MODEL", Assert.Throws<DeskError>(() => desk.Invoke("leadDispatch", JsonSerializer.SerializeToElement(new
         {
             session = sessionId,
             childSession = childId,
             brief = MakeBrief("dogfood")
-        }, TestWire.Json), true);
+        }, TestWire.Json), true)).Code);
         var state = (JsonElement)desk.Invoke("leadState", JsonSerializer.SerializeToElement(new { session = sessionId }, TestWire.Json), false);
-        Assert.Single(state.GetProperty("children").EnumerateArray());
+        Assert.Equal("Error", Assert.Single(state.GetProperty("children").EnumerateArray()).GetProperty("status").GetString());
         var stopRes = (JsonElement)desk.Invoke("leadStop", JsonSerializer.SerializeToElement(new { session = sessionId, trigger = "watchdog_halt", reason = "STALL" }, TestWire.Json), true);
-        Assert.Single(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
+        Assert.Empty(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
+        var snapshot = stopRes.GetProperty("progress");
+        Assert.Equal(sessionId, snapshot.GetProperty("threadId").GetString());
+        Assert.Equal("longe.subagent.progress.v1", snapshot.GetProperty("activityType").GetString());
+        var child = Assert.Single(snapshot.GetProperty("items").EnumerateArray());
+        Assert.Equal(snapshot.GetProperty("runId").GetString(), child.GetProperty("runId").GetString());
+        Assert.Equal("Failed", child.GetProperty("status").GetString());
+    }
+
+    private sealed class ScriptedLeadModel(Func<Turn, Completion> handler) : IModel
+    {
+        public ModelProfile Profile { get; } = new(
+            "lead-scripted", "Lead Scripted", "local", External: false,
+            Capacity: 32000, Reserve: 2048, SupportsTools: true, MaxInput: 24000, Dialogue: true);
+        public bool AllowRetry => false;
+        public Task<Completion> BeginAsync(Turn turn, Action<string> onText, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var reply = handler(turn);
+            if (!string.IsNullOrEmpty(reply.Text)) onText(reply.Text);
+            return Task.FromResult(reply);
+        }
+    }
+
+    [Fact]
+    public void CA50_ExplicitUpstreamDependencies_AntiSpeculation_And_ReturnPathInvalidation()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero));
+        var svc = new LeadCoordinatorService(Wire.Id(), "wi-dep", clock);
+        svc.ConfigurePreGrant(new LeadPreGrant(AccessMode.AcceptEdits, ["longe"], 20, 50000, true, clock.Now), true);
+
+        var idA = Wire.Id();
+        var idB = Wire.Id();
+        var idC = Wire.Id();
+        var idD = Wire.Id();
+
+        // Missing upstream rejected.
+        var missing = svc.Dispatch(idB, MakeBrief("B", isWrite: false) with { DependsOnChildIds = [idA] });
+        Assert.False(missing.Accepted);
+        Assert.Equal("INVALID_DEPENDENCY", missing.Code);
+
+        // Self-cycle rejected.
+        var selfCycle = svc.Dispatch(idA, MakeBrief("A", isWrite: false) with { DependsOnChildIds = [idA] });
+        Assert.False(selfCycle.Accepted);
+        Assert.Equal("DEPENDENCY_CYCLE", selfCycle.Code);
+
+        // Dispatch upstream A and independent sibling D.
+        Assert.True(svc.Dispatch(idA, MakeBrief("A", isWrite: false)).Accepted);
+        Assert.True(svc.Dispatch(idD, MakeBrief("D", isWrite: false)).Accepted);
+        svc.VerifyCompletionReport(idD, "dotnet test D", "D ok", 0, "D done", artifactDigest: "sha-d-1");
+
+        // Speculative dispatch of B before A finishes with verified evidence is rejected.
+        var spec = svc.Dispatch(idB, MakeBrief("B", isWrite: false) with { DependsOnChildIds = [idA] });
+        Assert.False(spec.Accepted);
+        Assert.Equal("UPSTREAM_NOT_DONE", spec.Code);
+
+        // Once A finishes with verified evidence, B can be dispatched and freezes A's artifact digest.
+        var evA = svc.VerifyCompletionReport(idA, "dotnet test A", "A ok", 0, "A done", artifactDigest: "sha-a-1");
+        Assert.True(evA.Verified);
+        var dispB = svc.Dispatch(idB, MakeBrief("B", isWrite: false) with { DependsOnChildIds = [idA] });
+        Assert.True(dispB.Accepted);
+        Assert.Equal("sha-a-1", dispB.Child!.ConsumedUpstreamDigests![idA]);
+
+        // Finish B and dispatch transitive downstream C -> finish C.
+        svc.VerifyCompletionReport(idB, "dotnet test B", "B ok", 0, "B done", artifactDigest: "sha-b-1");
+        var dispC = svc.Dispatch(idC, MakeBrief("C", isWrite: false) with { DependsOnChildIds = [idB] });
+        Assert.True(dispC.Accepted);
+        svc.VerifyCompletionReport(idC, "dotnet test C", "C ok", 0, "C done", artifactDigest: "sha-c-1");
+
+        // Return-path follow-up on A reworks A and transitively invalidates B & C to StaleUpstream,
+        // while independent branch D stays Done!
+        var fu = svc.FollowUp(idA, "修正接口返回字段");
+        Assert.True(fu.Accepted);
+        Assert.Equal(LeadChildState.Working, fu.Child!.Status);
+        Assert.Equal(1, fu.Child.Revision);
+        Assert.Null(fu.Child.ArtifactDigest);
+        Assert.Equal(new[] { idB, idC }.Order(StringComparer.Ordinal).ToArray(), fu.InvalidatedChildIds);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(idB)!.Status);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(idC)!.Status);
+        Assert.Equal(LeadChildState.Done, svc.GetChild(idD)!.Status);
+
+        var grouped = svc.BuildGroupedSummary();
+        Assert.Single(grouped.Completed);
+        Assert.Equal(idD, grouped.Completed[0].ChildSessionId);
+        Assert.Equal(2, grouped.Unverified.Length);
+        Assert.Contains(grouped.Unverified, c => c.ChildSessionId == idB && c.Status == LeadChildState.StaleUpstream);
+        Assert.Contains(grouped.Unverified, c => c.ChildSessionId == idC && c.Status == LeadChildState.StaleUpstream);
+    }
+
+    [Fact]
+    public async Task CA50_LiveLeadFiveTools_DrivesRealChildSession_ApprovalRetraction_AndCascadeStop()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 2, 12, 30, 0, TimeSpan.Zero));
+        var store = Path.Combine(root, "live-lead-store");
+        Directory.CreateDirectory(store);
+
+        var leadId = Wire.Id();
+        var childA = Wire.Id();
+        var childB = Wire.Id();
+        string[]? seenLeadTools = null;
+        var leadRound = 0;
+        var childStartedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var model = new ScriptedLeadModel(turn =>
+        {
+            if (turn.Session == leadId)
+            {
+                seenLeadTools = turn.Tools;
+                leadRound++;
+                if (leadRound == 1)
+                {
+                    return new Completion("", [
+                        new ToolCall("c1", "decompose", JsonSerializer.Serialize(new
+                        {
+                            goal = "双阶段任务",
+                            subtasks = new object[]
+                            {
+                                new { id = "t1", title = "上游调研" },
+                                new { id = "t2", title = "下游汇总", dependsOn = new[] { "t1" } }
+                            }
+                        }))
+                    ], new Usage(10, 10));
+                }
+                if (leadRound == 2)
+                {
+                    return new Completion("", [
+                        new ToolCall("c2", "dispatch", JsonSerializer.Serialize(new
+                        {
+                            childSessionId = childA,
+                            goal = "执行上游确认任务",
+                            acceptanceCriteria = new[] { "用户确认后输出结论" },
+                            forbiddenPaths = new[] { "formal/" },
+                            budgetCapRequests = 4,
+                            budgetCapTokens = 4000,
+                            seamInvariants = new[] { "只读不改文件" },
+                            destination = "longe",
+                            requestedAccessMode = "ask",
+                            isWrite = false,
+                            prompt = "请向用户发起一次选择题确认"
+                        }))
+                    ], new Usage(10, 10));
+                }
+                if (leadRound == 3)
+                {
+                    // Wait briefly until childA hits its pending ask_user decision, then probe speculative dispatch + read_child_status.
+                    childStartedTcs.Task.Wait(TimeSpan.FromSeconds(5));
+                    return new Completion("", [
+                        new ToolCall("c3", "dispatch", JsonSerializer.Serialize(new
+                        {
+                            childSessionId = childB,
+                            goal = "投机下游",
+                            acceptanceCriteria = new[] { "ok" },
+                            forbiddenPaths = Array.Empty<string>(),
+                            budgetCapRequests = 2,
+                            budgetCapTokens = 2000,
+                            seamInvariants = new[] { "不变" },
+                            destination = "longe",
+                            requestedAccessMode = "ask",
+                            isWrite = false,
+                            dependsOnChildIds = new[] { childA }
+                        })),
+                        new ToolCall("c4", "read_child_status", JsonSerializer.Serialize(new { childSessionId = childA })),
+                        new ToolCall("c5", "summarize", "{}")
+                    ], new Usage(10, 10));
+                }
+                return new Completion("Lead 已派发并发现上游等待确认，已拒绝投机下游。", [], new Usage(10, 10));
+            }
+            if (turn.Session == childA)
+            {
+                childStartedTcs.TrySetResult(true);
+                return new Completion("需要确认方案", [
+                    new ToolCall("ask1", "ask_user", JsonSerializer.Serialize(new
+                    {
+                        questions = new[]
+                        {
+                            new
+                            {
+                                question = "采用哪种方案？",
+                                options = new[]
+                                {
+                                    new { label = "方案甲", detail = "保守实现" },
+                                    new { label = "方案乙", detail = "激进实现" }
+                                }
+                            }
+                        }
+                    }))
+                ], new Usage(10, 10));
+            }
+            return new Completion("done", [], new Usage(5, 5));
+        });
+
+        var binding = new DeskBinding(
+            "signed@lead-live",
+            store,
+            1,
+            "pkg-hash",
+            ["sessions@1", "agent@1", "materials@1", "documents@1", "models@1"],
+            "doc-v1",
+            (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
+        var journal = new Journal(store, binding.Identity, clock);
+        await using var desk = new AgentDesk(binding, [model], clock, journal: journal);
+
+        desk.Invoke("create", JsonSerializer.SerializeToElement(new { session = leadId }, TestWire.Json), false);
+        desk.Invoke("leadConfigure", JsonSerializer.SerializeToElement(new
+        {
+            session = leadId,
+            maxChildAccessMode = "ask",
+            allowedDestinations = new[] { "longe" },
+            maxBudgetRequests = 12,
+            maxBudgetTokens = 20000,
+            confirmedByOwner = true
+        }, TestWire.Json), true);
+
+        var snap0 = (JsonElement)desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = leadId }, TestWire.Json), false);
+        var rev = ((JsonElement)desk.Invoke("route", JsonSerializer.SerializeToElement(new RouteInput(
+            leadId, snap0.GetProperty("seq").GetInt64(), model.Profile.Id, [], External: false), TestWire.Json), true))
+            .GetProperty("revision").GetString()!;
+
+        desk.Invoke("draft", JsonSerializer.SerializeToElement(new { session = leadId, version = 0L, text = "协调执行双阶段任务" }, TestWire.Json), false);
+        var before = (JsonElement)desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = leadId }, TestWire.Json), false);
+        desk.Invoke("submit", JsonSerializer.SerializeToElement(new Submission(
+            leadId, Wire.Id(), before.GetProperty("seq").GetInt64(), before.GetProperty("draftVersion").GetInt64(),
+            rev, model.Profile.Id, "协调执行双阶段任务"), TestWire.Json), false);
+
+        // Wait until Lead turn finishes and childA reaches Waiting (needs_you).
+        JsonElement leadSnap;
+        JsonElement childSnap = default;
+        var hasChildSnap = false;
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+        do
+        {
+            await Task.Delay(25);
+            leadSnap = (JsonElement)desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = leadId }, TestWire.Json), false);
+            try
+            {
+                childSnap = (JsonElement)desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = childA }, TestWire.Json), false);
+                hasChildSnap = true;
+            }
+            catch (DeskError de) when (de.Code == "NO_SESSION")
+            {
+                hasChildSnap = false;
+            }
+        } while ((leadSnap.GetProperty("busy").GetBoolean() || !hasChildSnap || childSnap.GetProperty("phase").GetString() != "waiting") &&
+                 DateTimeOffset.UtcNow < deadline);
+        Assert.True(hasChildSnap);
+
+        // 1. Lead model physically received ONLY the 5 stripped coordination tools.
+        Assert.NotNull(seenLeadTools);
+        Assert.Equal(LeadToolCatalog.AllowedNames.Order(StringComparer.Ordinal).ToArray(),
+            seenLeadTools!.Order(StringComparer.Ordinal).ToArray());
+        Assert.DoesNotContain("write_file", seenLeadTools!);
+        Assert.DoesNotContain("edit_file", seenLeadTools!);
+        Assert.DoesNotContain("run_command", seenLeadTools!);
+
+        // 2. Child A is really paused in Waiting with an active pending ask_user Decision,
+        // and Lead state reflects NeedsYou with the exact Decision ID; speculative child B was NOT dispatched.
+        Assert.Equal("waiting", childSnap.GetProperty("phase").GetString());
+        var liveDecisionId = childSnap.GetProperty("ask").GetProperty("decision").GetString()!;
+        Assert.False(string.IsNullOrEmpty(liveDecisionId));
+
+        var leadState = (JsonElement)desk.Invoke("leadState", JsonSerializer.SerializeToElement(new { session = leadId }, TestWire.Json), false);
+        var childRows = leadState.GetProperty("children").EnumerateArray().ToArray();
+        Assert.Single(childRows);
+        Assert.Equal(childA, childRows[0].GetProperty("childSessionId").GetString());
+        Assert.Equal("NeedsYou", childRows[0].GetProperty("status").GetString());
+        Assert.Equal(liveDecisionId, childRows[0].GetProperty("needsYouApprovalId").GetString());
+
+        // 3. LeadStop atomically stops the real child Job and retracts its live pending decision!
+        var stopRes = (JsonElement)desk.Invoke("leadStop", JsonSerializer.SerializeToElement(new
+        {
+            session = leadId,
+            trigger = "lead_stop",
+            reason = "USER_STOP"
+        }, TestWire.Json), true);
+        var receipt = stopRes.GetProperty("receipt");
+        Assert.Contains(childA, receipt.GetProperty("cascadeCancelled").EnumerateArray().Select(e => e.GetString()));
+        Assert.Contains(liveDecisionId, receipt.GetProperty("retractedApprovalIds").EnumerateArray().Select(e => e.GetString()));
+
+        // Wait until childA transitions out of busy/waiting cleanly.
+        var stopDeadline = DateTimeOffset.UtcNow.AddSeconds(5);
+        do
+        {
+            await Task.Delay(25);
+            childSnap = (JsonElement)desk.Invoke("snapshot", JsonSerializer.SerializeToElement(new { session = childA }, TestWire.Json), false);
+        } while (childSnap.GetProperty("busy").GetBoolean() && DateTimeOffset.UtcNow < stopDeadline);
+
+        Assert.False(childSnap.GetProperty("busy").GetBoolean());
+        Assert.False(childSnap.TryGetProperty("ask", out var askAfter) && askAfter.ValueKind != JsonValueKind.Null);
+    }
+
+    private static LeadCoordinatorService Service(ManualClock clock, string id = "wi")
+    {
+        var svc = new LeadCoordinatorService(Wire.Id(), id, clock);
+        svc.ConfigurePreGrant(new LeadPreGrant(AccessMode.AcceptEdits, ["longe"], 20, 20000, true, clock.Now), true);
+        return svc;
+    }
+
+    [Fact]
+    public void CA50_FollowUp_RechecksBusyUpstreamAndWriters_AndRunningWorkIsComparedWhenItEnds()
+    {
+        var svc = Service(new ManualClock(DateTimeOffset.UtcNow));
+        string a = Wire.Id(), b = Wire.Id(), w1 = Wire.Id(), w2 = Wire.Id();
+        Assert.Equal(AccessMode.Plan, svc.Dispatch(a, MakeBrief("A", mode: AccessMode.AcceptEdits, isWrite: false)).EffectiveMode);
+        Assert.Equal("CHILD_BUSY", svc.FollowUp(a, "再来").Code);
+        Assert.Equal(0, svc.GetChild(a)!.Revision);
+        svc.VerifyCompletionReport(a, "t", "ok", 0);
+
+        // B runs on A's first output. A is reworked meanwhile, so B's result is already out of date.
+        Assert.True(svc.Dispatch(b, MakeBrief("B", isWrite: false) with { DependsOnChildIds = [a] }).Accepted);
+        Assert.True(svc.FollowUp(a, "改字段", invalidateOutput: false).Accepted);
+        svc.VerifyCompletionReport(a, "t", "ok 2", 0);
+        Assert.Equal("UPSTREAM_CHANGED", svc.VerifyCompletionReport(b, "t", "ok", 0).Code);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(b)!.Status);
+
+        // A stale child starts again only on a finished upstream, and takes its new output.
+        Assert.True(svc.FollowUp(a, "再改").Accepted);
+        Assert.Equal("UPSTREAM_NOT_DONE", svc.FollowUp(b, "重验").Code);
+        svc.VerifyCompletionReport(a, "t", "ok 3", 0);
+        Assert.Equal(svc.GetChild(a)!.ArtifactDigest, svc.FollowUp(b, "重验").Child!.ConsumedUpstreamDigests![a]);
+        Assert.True(svc.VerifyCompletionReport(b, "t", "ok", 0).Verified);
+
+        // Changed output reaches finished work even when the Lead said nothing would change.
+        Assert.True(svc.FollowUp(a, "只问一句", invalidateOutput: false).Accepted);
+        Assert.Equal(LeadChildState.Done, svc.GetChild(b)!.Status);
+        svc.VerifyCompletionReport(a, "t", "ok 4", 0);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(b)!.Status);
+
+        var two = Service(new ManualClock(DateTimeOffset.UtcNow), "wi-2");
+        Assert.True(two.Dispatch(w1, MakeBrief("W1")).Accepted);
+        two.VerifyCompletionReport(w1, "t", "ok", 0);
+        Assert.True(two.Dispatch(w2, MakeBrief("W2")).Accepted);
+        Assert.Equal("PARALLEL_WRITE_UNISOLATED", two.FollowUp(w1, "再改").Code);
+    }
+
+    [Fact]
+    public void CA41_FailedLaunchIsAnErrorAndGivesItsBudgetBack_AndOldOrHiddenFailuresAreNotProof()
+    {
+        var svc = Service(new ManualClock(DateTimeOffset.UtcNow));
+        for (var i = 0; i < 6; i++)
+        {
+            var id = Wire.Id();
+            Assert.True(svc.Dispatch(id, MakeBrief()).Accepted);
+            Assert.Equal(LeadChildState.Error, svc.FailLaunch(id, "MODEL").Status);
+        }
+
+        TurnCheckCommand Ran(string command, int exit, long seq, bool after) =>
+            new(command, exit, false, false, exit != 0, "1s", after, seq, seq.ToString());
+        TurnCheckSummary Check(params TurnCheckCommand[] commands) =>
+            new("t", 1, 1, 9, JobState.Completed, "", "", "", "", 0, 0, 0, null, null, false, [], commands, [], [], 0, []);
+        Assert.Null(AgentDesk.LeadEvidence(Check(Ran("npm test", 0, 2, after: false))));
+        Assert.Equal("npm test", AgentDesk.LeadEvidence(Check(Ran("npm test", 1, 2, true), Ran("ls", 0, 3, true)))!.Command);
+        Assert.Equal(0, AgentDesk.LeadEvidence(Check(Ran("npm test", 1, 2, true), Ran("npm test", 0, 3, true)))!.ExitCode);
+    }
+
+    private sealed class LiveLead : IAsyncDisposable
+    {
+        internal readonly string Id = Wire.Id(), Repo, Tree, Store;
+        private readonly DeskBinding binding;
+        private readonly IModel model;
+        private AgentDesk desk;
+
+        internal LiveLead(string root, Func<Turn, Completion> handler)
+        {
+            Repo = Path.Combine(root, "repo");
+            Tree = Path.Combine(root, "tree");
+            Store = Path.Combine(root, "live-store");
+            Directory.CreateDirectory(Repo);
+            Directory.CreateDirectory(Store);
+            Git(Repo, "init", "-b", "main");
+            Git(Repo, "config", "user.email", "t@example.com");
+            Git(Repo, "config", "user.name", "t");
+            File.WriteAllText(Path.Combine(Repo, "app.txt"), "hello\n");
+            Git(Repo, "add", ".");
+            Git(Repo, "commit", "-m", "initial");
+            Git(Repo, "worktree", "add", "-b", "lane", Tree, "HEAD");
+            var parent = WorktreeAutoCleanup.Normalize(Repo);
+            var tree = WorktreeAutoCleanup.Normalize(Tree);
+            var target = WorktreeAutoCleanup.ComputeWorkspaceId(tree);
+            new ManagedWorktreeStore(Store).Upsert(new ManagedWorktreeEntry(target, tree,
+                WorktreeAutoCleanup.ComputeWorkspaceId(parent), parent, "lane", DateTimeOffset.UtcNow,
+                EffectiveWorkspaceId: target, EffectiveRootPath: tree));
+            binding = new DeskBinding("signed@live", Store, 1, "pkg-hash",
+                ["sessions@1", "agent@1", "materials@1", "documents@1", "models@1"], "doc-v1",
+                (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
+            model = new ScriptedLeadModel(handler);
+            desk = Open();
+            Call("create", new { session = Id });
+            Call("project", new { session = Id, expected = Seq(Id), root = Repo }, true);
+            Call("leadConfigure", new
+            {
+                session = Id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe" },
+                maxBudgetRequests = 40, maxBudgetTokens = 90000, confirmedByOwner = true
+            }, true);
+            Call("route", new RouteInput(Id, Seq(Id), model.Profile.Id, [], External: false), true);
+        }
+
+        private AgentDesk Open() => new(binding, [model], TimeProvider.System, journal: new Journal(Store, binding.Identity, TimeProvider.System));
+        internal async Task Reopen() { await desk.DisposeAsync(); desk = Open(); }
+        internal JsonElement Call(string op, object value, bool owner = false) =>
+            (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(value, TestWire.Json), owner);
+        internal long Seq(string id) => Call("snapshot", new { session = id }).GetProperty("seq").GetInt64();
+        internal JsonElement Child(string id) => Call("leadState", new { session = Id }).GetProperty("children")
+            .EnumerateArray().Single(c => c.GetProperty("childSessionId").GetString() == id);
+        internal string Dispatch(LeadBrief brief)
+        {
+            var id = Wire.Id();
+            Call("leadDispatch", new { session = Id, childSession = id, brief }, true);
+            return id;
+        }
+        internal string Submit(string text)
+        {
+            var snap = Call("snapshot", new { session = Id });
+            Call("draft", new { session = Id, version = snap.GetProperty("draftVersion").GetInt64(), text });
+            snap = Call("snapshot", new { session = Id });
+            Call("submit", new Submission(Id, Wire.Id(), snap.GetProperty("seq").GetInt64(), snap.GetProperty("draftVersion").GetInt64(),
+                snap.GetProperty("revision").GetString()!, model.Profile.Id, text));
+            return Call("snapshot", new { session = Id }).GetProperty("task").GetString()!;
+        }
+        internal async Task<JsonElement> Until(Func<JsonElement> read, Func<JsonElement, bool> done)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                var now = read();
+                if (done(now)) return now;
+                await Task.Delay(25);
+            }
+            throw new TimeoutException(read().ToString());
+        }
+        internal Task<JsonElement> Settled(string id) => Until(() => Child(id),
+            c => c.GetProperty("status").GetString() is not ("Starting" or "Working" or "NeedsYou"));
+        internal Task Idle() => Until(() => Call("snapshot", new { session = Id }), s => !s.GetProperty("busy").GetBoolean());
+        public ValueTask DisposeAsync() => desk.DisposeAsync();
+
+        private static void Git(string cwd, params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardError = true, RedirectStandardOutput = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var p = Process.Start(start)!;
+            var error = p.StandardError.ReadToEndAsync();
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            Assert.True(p.ExitCode == 0, error.Result);
+        }
+    }
+
+    private static Completion Say(string text, params ToolCall[] calls) => new(text, calls, new Usage(10, 10));
+
+    [Fact]
+    public async Task CA40_WriteChildWorksInItsOwnTree_UnprovenWorkIsNotDone_AndExistingSessionsAreLeftAlone()
+    {
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var live = new LiveLead(root, turn =>
+        {
+            seen.Enqueue(string.Join("\n", turn.Messages.Select(m => m.Content)));
+            return turn.Messages.Any(m => m.Role == "tool") ? Say("改好了，测试全过。")
+                : Say("", new ToolCall("w", "write_file", JsonSerializer.Serialize(new { path = "new.txt", content = "x\n" })));
+        });
+        var brief = MakeBrief(mode: AccessMode.AcceptEdits, worktree: live.Tree) with { Instruction = "先写 new.txt" };
+        var child = live.Dispatch(brief);
+        var end = await live.Settled(child);
+        Assert.Equal("Idle", end.GetProperty("status").GetString());
+        Assert.Equal("MISSING_VERIFICATION_EVIDENCE", end.GetProperty("terminalReason").GetString());
+        Assert.True(File.Exists(Path.Combine(live.Tree, "new.txt")));
+        Assert.False(File.Exists(Path.Combine(live.Repo, "new.txt")));
+        Assert.Contains(seen, text => text.Contains("formal/") && text.Contains("单元测试全部通过") && text.Contains("先写 new.txt"));
+
+        var mine = Wire.Id();
+        live.Call("create", new { session = mine });
+        var before = live.Seq(mine);
+        Assert.Equal("INVALID_CHILD_SESSION", Assert.Throws<DeskError>(() =>
+            live.Call("leadDispatch", new { session = live.Id, childSession = mine, brief }, true)).Code);
+        Assert.Equal(before, live.Seq(mine));
+        Assert.Equal("WORKTREE_NOT_FOUND", Assert.Throws<DeskError>(() =>
+            live.Dispatch(brief with { WorktreePath = Path.Combine(root, "elsewhere") })).Code);
+    }
+
+    [Fact]
+    public async Task CA39_ChildStopsAtItsOwnBudget()
+    {
+        await using var live = new LiveLead(root, turn => Say("", new ToolCall("r" + turn.Messages.Length, "read_file",
+            JsonSerializer.Serialize(new { path = "app.txt", start = turn.Messages.Length }))));
+        var child = live.Dispatch(MakeBrief(isWrite: false) with { BudgetCapRequests = 2 });
+        var end = await live.Settled(child);
+        Assert.Equal("Error", end.GetProperty("status").GetString());
+        Assert.Equal("BUDGET", end.GetProperty("terminalReason").GetString());
+        Assert.Equal(2, live.Call("snapshot", new { session = child }).GetProperty("history").EnumerateArray()
+            .Count(e => e.GetProperty("item").GetProperty("kind").GetString() == "dispatch"));
+    }
+
+    [Fact]
+    public async Task CA50_FollowUpRunsANewTurn_StalesDownstream_AndReopeningRestoresTheSameState()
+    {
+        string? target = null, leadId = null;
+        var asked = 0;
+        await using var live = new LiveLead(root, turn =>
+        {
+            if (turn.Session != leadId) return Say("结论 " + Interlocked.Increment(ref asked));
+            return turn.Messages.Any(m => m.Role == "tool") ? Say("已追问。")
+                : Say("", new ToolCall("f", "follow_up", JsonSerializer.Serialize(new { childSessionId = target, instruction = "换个角度" })));
+        });
+        leadId = live.Id;
+        var a = live.Dispatch(MakeBrief("A", isWrite: false));
+        target = a;
+        Assert.Equal("Done", (await live.Settled(a)).GetProperty("status").GetString());
+        await live.Reopen();
+        Assert.Equal("Done", live.Child(a).GetProperty("status").GetString());
+        var b = live.Dispatch(MakeBrief("B", isWrite: false) with { DependsOnChildIds = [a] });
+        Assert.Equal("Done", (await live.Settled(b)).GetProperty("status").GetString());
+
+        live.Submit("追问 A");
+        await live.Idle();
+        var end = await live.Settled(a);
+        Assert.Equal("Done", end.GetProperty("status").GetString());
+        Assert.Equal("结论 3", end.GetProperty("lastReplySummary").GetString());
+        Assert.Equal("StaleUpstream", live.Child(b).GetProperty("status").GetString());
+
+        var before = live.Call("leadState", new { session = live.Id }).GetProperty("children").ToString();
+        await live.Reopen();
+        var after = live.Call("leadState", new { session = live.Id }).GetProperty("children");
+        Assert.Equal(["Done", "StaleUpstream"], after.EnumerateArray().Select(c => c.GetProperty("status").GetString()!).Order());
+        Assert.Equal(live.Child(a).GetProperty("artifactDigest").GetString(), end.GetProperty("artifactDigest").GetString());
+        Assert.NotEmpty(before);
+    }
+
+    [Fact]
+    public async Task CA42_StoppingTheLeadsOwnTurnStopsItsChildren()
+    {
+        string? leadId = null;
+        var ask = JsonSerializer.Serialize(new { questions = new[] { new { question = "选哪种？", options = new[] {
+            new { label = "甲", detail = "a" }, new { label = "乙", detail = "b" } } } } });
+        await using var live = new LiveLead(root, turn => turn.Session == leadId
+            ? Say("", new ToolCall("s" + turn.Messages.Length, "read_child_status", "{}"))
+            : Say("请选择", new ToolCall("q", "ask_user", ask)));
+        leadId = live.Id;
+        var child = live.Dispatch(MakeBrief(isWrite: false));
+        await live.Until(() => live.Child(child), c => c.GetProperty("status").GetString() == "NeedsYou");
+        // The turn may already have ended by its own step limit. Only a stop that was accepted must cascade.
+        var task = live.Submit("看进度");
+        live.Call("stop", new { session = live.Id, task });
+        Assert.Equal("CascadeCancelled", live.Child(child).GetProperty("status").GetString());
+        await live.Until(() => live.Call("snapshot", new { session = child }), s => !s.GetProperty("busy").GetBoolean());
+        await live.Idle();
+        await live.Reopen();
+        Assert.Equal("CascadeCancelled", live.Child(child).GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task M17_LeadStop_ProjectsRealCascadeCancelledSubagentProgress()
+    {
+        string? leadId = null;
+        var ask = JsonSerializer.Serialize(new { questions = new[] { new { question = "选哪种？", options = new[] {
+            new { label = "甲", detail = "a" }, new { label = "乙", detail = "b" } } } } });
+        await using var live = new LiveLead(root, turn => turn.Session == leadId
+            ? Say("等待子线程。")
+            : Say("请选择", new ToolCall("q", "ask_user", ask)));
+        leadId = live.Id;
+        var child = live.Dispatch(MakeBrief(isWrite: false));
+        await live.Until(() => live.Child(child), c => c.GetProperty("status").GetString() == "NeedsYou");
+        var stopRes = live.Call("leadStop", new { session = live.Id, trigger = "watchdog_halt", reason = "STALL" }, owner: true);
+        var cancelledId = Assert.Single(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray()).GetString();
+        Assert.Equal(child, cancelledId);
+        var snapshot = stopRes.GetProperty("progress");
+        Assert.Equal(live.Id, snapshot.GetProperty("threadId").GetString());
+        Assert.Equal("longe.subagent.progress.v1", snapshot.GetProperty("activityType").GetString());
+        var item = Assert.Single(snapshot.GetProperty("items").EnumerateArray());
+        Assert.Equal(snapshot.GetProperty("runId").GetString(), item.GetProperty("runId").GetString());
+        Assert.Equal("CascadeCancelled", item.GetProperty("status").GetString());
+        Assert.Equal(child, item.GetProperty("subagentRunId").GetString());
+        await live.Until(() => live.Call("snapshot", new { session = child }), s => !s.GetProperty("busy").GetBoolean());
     }
 }

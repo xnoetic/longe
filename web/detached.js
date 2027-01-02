@@ -1,8 +1,9 @@
-// M3 #48, Host S-10, Workbench R-15. Standalone OS window controller for detached views.
-// Explicit phase machine: attaching -> active -> (closed | revoked). First terminal reason wins.
-// Never persists user drafts, message text, paths or credentials in browser storage.
+// M3 #48 / #50 / #51, Host S-10 / S-11, Workbench R-15 / R-17 / S-31 / S-32.
+// Standalone OS window controller for detached views with trusted review context,
+// original-operation-only reconciliation (D-25), D-72 layout safety, and D-77 last-window leave.
 import { brief, userActed } from './storage.js'
 import { relayWiring } from './wiring.js'
+import { clampBoundsToDisplays, currentDisplays, applyWindowBounds, renderLeaveDialog, stopListedTask } from './layout-recovery.js'
 const el = id => document.getElementById(id)
 const kindLabels = {
   application: '应用',
@@ -76,14 +77,37 @@ function currentHelpState() {
   return { topic, gap }
 }
 
+// S-31. Snapshots contain at most one page and may omit drafts. Follow the Host's
+// cursor, not the number of visible rows. Stop at the first observed head so an
+// active task cannot keep a refresh spinning. Polls then need just the new tail.
+export function inspectorReader(snapshot) {
+  let through = 0
+  const events = []
+  return async () => {
+    let state = await snapshot(through)
+    const head = state.seq
+    while (true) {
+      if (!Number.isSafeInteger(state.through) || state.through < through || (state.through === through && through < head)) {
+        throw Object.assign(new Error('STALE'), { code: 'STALE' })
+      }
+      for (const entry of state.history || []) {
+        if (Object.hasOwn(eventLabels, entry.item?.kind)) events.push(entry)
+      }
+      through = state.through
+      if (through >= head) return { state, events }
+      state = await snapshot(through)
+    }
+  }
+}
+
 export async function startDetachedWindow({
-  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, changes, storage, captureNote, getDark, syncTheme, setDark, onUnauthorized
+  viewId, api, getToken, message, failure, applicationDocument, wiring, present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage, captureNote, copyGeneratedUi, getDark, syncTheme, setDark, onUnauthorized
 }) {
   const root = el('layout')
   root.classList.add('detachedWindow')
   el('gate').hidden = true
   root.hidden = false
-  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'sideChoices', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'projectPanelTriggers', 'projectPanel'])
+  for (const id of ['rail', 'navGrip', 'sideGrip', 'sideHead', 'workbar', 'desk', 'horizon', 'terrain', 'leaveFocus', 'projectPanelTriggers', 'projectPanel'])
     if (el(id)) el(id).hidden = true
   el('detachedBar').hidden = false
 
@@ -104,7 +128,13 @@ export async function startDetachedWindow({
   let inspectorFlight = null
   let inspectorQueued = false
   let lastInspectorSig = ''
+  let visibleHistory = 240
   let unsubStorage = null
+  let presenceId = null
+  let activeReview = null
+  let leaveDialog = null
+  let checkingClose = false
+  let lastProjectLabel = ''
   const networkAbort = new AbortController()
   const ownerToken = {}
   const isLive = () => phase === 'attaching' || phase === 'loadingPrefs' || phase === 'openingApp' || phase === 'active'
@@ -125,13 +155,6 @@ export async function startDetachedWindow({
   el('detachedTheme').onclick = () => { setDark(!getDark()); applyTheme() }
   applyTheme()
 
-  // S-19 / R-22. This window's top bar also says, in words, that developer mode is on.
-  // Reading it never waits on the view itself; the badge follows the owner's switch in any window.
-  function readDeveloper() {
-    api('developer').then(mode => { el('detachedDeveloper').hidden = mode?.enabled !== true }).catch(() => {})
-  }
-  readDeveloper()
-
   function showBanner(text) {
     const banner = el('detachedBanner')
     banner.textContent = text
@@ -139,6 +162,7 @@ export async function startDetachedWindow({
   }
 
   function updateIdentity(v, projectName = null, sessionTitle = null) {
+    if (projectName) lastProjectLabel = projectName
     el('detachedTitle').textContent = v.objectKind === 'tutorial' ? '帮助与教程' : v.appName
     const kind = el('detachedKind')
     kind.textContent = kindLabels[v.objectKind] || v.objectKind
@@ -190,11 +214,61 @@ export async function startDetachedWindow({
     if (port) {
       try { port.postMessage({ stopped: true }) } catch { /* already closed */ }
     }
+    if (leaveDialog?.open) { leaveDialog.close(); leaveDialog.remove(); leaveDialog = null }
     cleanup()
     el('reattachView').disabled = true
     showBanner(reasonText)
     for (const btn of el('detachedInspector').querySelectorAll('button')) btn.disabled = true
   }
+
+  function ensureVisibleBounds() {
+    const displays = currentDisplays()
+    const raw = {
+      x: Number.isFinite(window.screenX) ? window.screenX : 0,
+      y: Number.isFinite(window.screenY) ? window.screenY : 0,
+      width: window.outerWidth || window.innerWidth || 880,
+      height: window.outerHeight || window.innerHeight || 640
+    }
+    const clamped = clampBoundsToDisplays(raw, displays)
+    if (clamped && (clamped.x !== raw.x || clamped.y !== raw.y || clamped.width !== raw.width || clamped.height !== raw.height)) {
+      applyWindowBounds(clamped, displays)
+    }
+  }
+
+  function sendPresenceCloseKeepalive() {
+    const token = getToken()
+    if (!token || !presenceId) return
+    const id = presenceId
+    presenceId = null
+    try {
+      fetch('/api/windows/close', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'omit',
+        headers: {
+          'X-Longe-Client': 'ui',
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ windowId: id })
+      }).catch(() => {})
+    } catch { /* unload best-effort */ }
+  }
+
+  function registerPresence() {
+    return api('windows/register?kind=detached', {})
+      .then(res => {
+        if (isTerminal() && res?.windowId) {
+          presenceId = res.windowId
+          sendPresenceCloseKeepalive()
+          return
+        }
+        presenceId = res?.windowId || null
+      })
+      .catch(() => { /* presence check is best-effort */ })
+  }
+  const registration = registerPresence()
+  window.addEventListener('resize', ensureVisibleBounds)
 
   onUnauthorized?.(() => revoke('宿主连接已结束。请复制未保存的内容后重新打开。'))
 
@@ -235,9 +309,14 @@ export async function startDetachedWindow({
       changes.postMessage({ type: 'reattach', view: target })
     }
     const shouldNotifyHost = isLive()
+    const closingPresence = presenceId
+    presenceId = null
     phase = 'closing'
+    window.removeEventListener('resize', ensureVisibleBounds)
+    if (leaveDialog?.open) { leaveDialog.close(); leaveDialog.remove(); leaveDialog = null }
     cleanup()
     try {
+      if (closingPresence) await api('windows/close', { windowId: closingPresence }).catch(() => {})
       if (shouldNotifyHost) await api('views/' + encodeURIComponent(viewId) + '/close', { reason }).catch(() => {})
     } finally {
       phase = 'closed'
@@ -245,17 +324,65 @@ export async function startDetachedWindow({
     window.close()
   }
 
+  async function requestCloseView(reattach = false) {
+    if (phase === 'closing' || phase === 'closed' || leaveDialog?.open || checkingClose) return
+    if (phase === 'revoked' || phase === 'failed') return closeAndExit('window_closed', false)
+    // D-77 / R-17 / S-32: when closing the LAST open window while tasks are running/pending/unresolved,
+    // list them and allow leaving directly (tasks continue and remain inspectable on reopen).
+    // Closing a non-last window unsubscribes immediately with zero prompt.
+    checkingClose = true
+    try {
+      await registration
+      const qs = 'windowId=' + encodeURIComponent(presenceId || '') + '&workspace=' + encodeURIComponent(view?.workspace || '')
+      const summary = await api('windows/leave-summary?' + qs)
+      if (isTerminal()) return
+      if (reattach) {
+        if (summary?.hasMainWindow) return closeAndExit('reattached', true)
+        showBanner('主窗口已关闭。请先重新打开主窗口，或点「关闭视图」离开。')
+        return
+      }
+      const hasItems = (summary?.running?.length || 0) + (summary?.pending?.length || 0) + (summary?.unresolved?.length || 0) > 0
+      if (summary?.isLastWindow && hasItems) {
+        leaveDialog = renderLeaveDialog({
+          node,
+          summary,
+          onLeave: () => { leaveDialog = null; closeAndExit('window_closed', false) },
+          onStay: () => { leaveDialog = null },
+          resolveWorkspaceLabel: ws => (ws && view?.workspace && ws === view.workspace ? (lastProjectLabel || '当前工作区') : ''),
+          canStop: item => item.id === view?.objectId,
+          onStopTask: async item => {
+            if (!view || item.id !== view.objectId) throw failure('STALE')
+            const result = await stopListedTask(item, input => serviceCall('service', 'stop', input))
+            changes.postMessage('sessions')
+            if (view.objectKind === 'tools' || view.objectKind === 'review') await renderInspector(true)
+            return result
+          }
+        })
+        return
+      }
+    } catch {
+      // A failed read cannot block closing, but must not lose a view being handed back.
+      if (reattach) {
+        showBanner('未能确认主窗口是否打开，当前视图已保留。')
+        return
+      }
+    } finally { checkingClose = false }
+    await closeAndExit('window_closed', false)
+  }
+
   el('reattachView').onclick = () => {
     if (isTerminal()) return
     // Until it is attached, this window does not know which view to hand back. The click waits for that.
     if (phase === 'attaching') returning = true
-    else if (isAttachedLive()) closeAndExit('reattached', true)
+    else if (isAttachedLive()) requestCloseView(true)
   }
-  el('closeView').onclick = () => closeAndExit('window_closed', false)
+  el('closeView').onclick = () => { requestCloseView() }
   window.addEventListener('pagehide', () => {
     const shouldClose = isLive()
     if (!isTerminal()) phase = 'closed'
+    window.removeEventListener('resize', ensureVisibleBounds)
     cleanup()
+    sendPresenceCloseKeepalive()
     if (shouldClose) sendCloseKeepalive('window_closed')
   }, { once: true })
 
@@ -293,6 +420,8 @@ export async function startDetachedWindow({
     return api(path, { key: view.appKey, generation: view.generation, token: payload.token, operation, input })
   }
 
+  const readInspector = inspectorReader(after => serviceCall('service', 'snapshot', { session: view.objectId, after }))
+
   function renderInspector(force = false) {
     if (phase !== 'active' || !view || !payload) return Promise.resolve()
     if (inspectorFlight) {
@@ -302,9 +431,9 @@ export async function startDetachedWindow({
     const run = async () => {
       const epoch = ++inspectorEpoch
       const container = el('detachedInspector')
-      let s
+      let s, events
       try {
-        s = await serviceCall('service', 'snapshot', { session: view.objectId, after: 0 })
+        ({ state: s, events } = await readInspector())
       } catch (error) {
         if (phase !== 'active' || epoch !== inspectorEpoch) return
         if (error.code === 'DENIED' || error.code === 'STALE') {
@@ -318,81 +447,239 @@ export async function startDetachedWindow({
       const projectLabel = s.tutorial ? '练习项目' : (s.project || null)
       updateIdentity(view, projectLabel, s.title || '会话')
 
-      const events = (s.history || []).filter(entry => eventLabels[entry.item?.kind])
+      const unresolved = Array.isArray(s.unresolved) ? s.unresolved : []
+      // S-31: dismiss a stale trusted approval sheet immediately when write capability is revoked or the wait ends.
+      if (activeReview) {
+        if (activeReview.kind === 'document' && s.editor !== 'enabled') {
+          dismissAuthority(ownerToken)
+          showBanner('文档编辑能力已撤下，旧批准已不可用；读取与对话仍可继续。')
+        } else if (!s.busy || activeReview.kind !== s.pending || activeReview.task !== s.task) {
+          dismissAuthority(ownerToken)
+          showBanner('当前待审操作已不再等待决定，请核对下方最新状态与回执。')
+        }
+      }
+      const usageTotals = events.reduce((acc, entry) => {
+        if (entry.item?.kind === 'settled' && entry.item.usage) {
+          acc.count++
+          acc.input += entry.item.usage.input || 0
+          acc.output += entry.item.usage.output || 0
+        }
+        return acc
+      }, { count: 0, input: 0, output: 0 })
+      const planLabel = s.pending === 'projectPlan' ? '待确认计划契约'
+        : s.pending === 'projectPlanAmend' ? '待确认计划修订'
+        : s.pending === 'plan' ? '待确认计划'
+        : s.activePlan ? '已锁定计划 #' + s.activePlan.planSeq
+        : events.some(e => e.item.task === s.task && e.item.kind === 'approvedPlan') ? '已接受计划'
+        : '未生成计划'
+      const currentAction = s.pending === 'action'
+        ? s.action || events.findLast(e => e.item.task === s.task && e.item.kind === 'actionReview')?.item.text
+        : null
+      const targetLabel = currentAction || s.pendingProjectPlan?.draft?.goal || s.document?.target ||
+        s.target || unresolved[0]?.target || s.activePlan?.goal || '无目标文件'
+      const opLabel = unresolved.length ? '待核对操作号 ' + unresolved.map(u => u.id).join('、')
+        : s.document?.id ? s.document.id + '（' + s.document.state + '）'
+        : s.pending === 'action' ? '待批准工具操作'
+        : s.pending ? '等待 ' + s.pending + ' 决定'
+        : '无活跃操作'
+      const editorLabel = s.editor === 'enabled' ? '已启用'
+        : s.editor === 'disabled' ? '已撤下（保留读取与对话）'
+        : s.editor === 'absent' ? '未安装（保留读取与对话）'
+        : '不可用'
+      const toolStateLabel = unresolved.length ? '结果未知，待按原操作号核对'
+        : s.orphan ? '上次执行已中断'
+        : s.pending === 'action' ? '等待批准工具调用'
+        : s.pending === 'document' ? '等待批准文档写入'
+        : s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend' ? '等待确认计划'
+        : s.phase === 'stopping' ? '停止中（等待执行者确认）'
+        : s.phase === 'stopped' ? '已终止'
+        : s.busy ? '执行中'
+        : '空闲'
+      const usageLabel = usageTotals.count > 0
+        ? `已结算 ${usageTotals.count} 次 · 输入 ${usageTotals.input} / 输出 ${usageTotals.output}`
+        : '暂无用量记录'
+
+      const reviewable = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend' || s.pending === 'document' || s.pending === 'action'
       const sig = JSON.stringify([
-        projectLabel, s.title, s.orphan, s.phase, s.label, s.task, s.pending, s.busy, s.seq,
-        events.length, events.at(-1)?.seq
+        projectLabel, s.title, s.orphan, s.phase, s.label, s.destination, s.task, s.pending, s.busy, s.seq,
+        s.editor, s.target, s.action, s.document?.id, s.document?.state, unresolved.map(u => [u.id, u.state]),
+        events.length, events.at(-1)?.seq, usageTotals.count, usageTotals.input, usageTotals.output
       ])
       if (force || sig !== lastInspectorSig) {
         lastInspectorSig = sig
         const header = node('section', null, 'inspectorSummary')
-        const meta = node('div', null, 'inspectorMeta')
+        header.setAttribute('aria-label', '受信审阅信息')
+        const headRow = node('div', null, 'inspectorHead')
+        const titleGroup = node('div', null, 'inspectorTitleGroup')
         const phaseName = s.orphan ? '上次执行已中断' : (taskPhases[s.phase] || '空闲')
+        const statusTone = s.pending || unresolved.length ? 'waiting'
+          : (s.orphan || s.phase === 'stopped' || s.phase === 'stopping') ? 'stopped'
+          : s.busy ? 'running' : 'idle'
         const facts = node('div', null, 'inspectorFacts')
+        const statusFact = node('span', null, 'inspectorFact')
+        const dot = node('span', null, 'inspectorStatusDot')
+        dot.dataset.tone = statusTone
+        dot.setAttribute('aria-hidden', 'true')
+        statusFact.append(dot, document.createTextNode('状态：' + phaseName))
+        facts.append(statusFact)
         for (const part of [
-          projectLabel || (s.workspace ? '工作区 ' + s.workspace.slice(0, 6) : '未关联项目'),
-          '状态：' + phaseName,
-          s.label ? '模型：' + s.label : '',
-          s.task ? '任务 ' + s.task.slice(0, 8) : ''
+          projectLabel || (s.workspace ? '当前工作区' : '未关联项目'),
+          s.label ? '模型：' + s.label : ''
         ].filter(Boolean)) {
-          facts.append(node('span', part, 'inspectorFact'))
+          facts.append(node('span', '·', 'inspectorSep'), node('span', part, 'inspectorFact'))
         }
-        meta.append(
-          node('h2', s.title || '新会话'),
-          facts,
-          node('p', '关闭此独立窗口只解除订阅，不会停止任务或停用应用。', 'inspectorHint')
-        )
+        titleGroup.append(node('h2', s.title || '新会话'), facts)
+
         const controls = node('div', null, 'inspectorControls')
-        const refreshBtn = node('button', '刷新状态', 'secondary')
+        const refreshBtn = node('button', '刷新状态', 'ghost')
         refreshBtn.type = 'button'
         refreshBtn.onclick = () => renderInspector(true)
         controls.append(refreshBtn)
 
-        if ((s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
-          const reviewBtn = node('button', s.pending === 'plan' ? '审阅计划' : s.pending === 'action' ? '审阅操作' : '审阅文档修改', 'primary')
-          reviewBtn.type = 'button'
-          reviewBtn.onclick = () => openTrustedReview(s)
-          controls.append(reviewBtn)
-        } else if (s.pending === 'question' && s.task) {
-          meta.append(node('p', '当前任务正在等待回答，请在会话窗口中回复。', 'inspectorHint'))
+        const footHints = []
+        if (s.busy && s.task) {
+          if (s.phase === 'stopping') {
+            const stoppingBtn = node('button', '停止中…', 'secondary')
+            stoppingBtn.type = 'button'
+            stoppingBtn.disabled = true
+            controls.append(stoppingBtn)
+          } else {
+            const stopBtn = node('button', '请求停止任务', 'remove')
+            stopBtn.type = 'button'
+            stopBtn.onclick = async () => {
+              if (phase !== 'active') return
+              stopBtn.disabled = true
+              try {
+                await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+                if (phase !== 'active') return
+                changes.postMessage('sessions')
+                await renderInspector(true)
+              } catch (error) {
+                if (phase === 'active') {
+                  stopBtn.disabled = false
+                  showBanner(message(error.code))
+                }
+              }
+            }
+            controls.append(stopBtn)
+          }
         }
-        if (s.busy && s.task && s.phase !== 'stopping') {
-          const stopBtn = node('button', '请求停止任务', 'secondary remove')
-          stopBtn.type = 'button'
-          stopBtn.onclick = async () => {
+        if (reviewable && s.task) {
+          const canReviewDoc = s.pending !== 'document' || s.editor === 'enabled'
+          if (canReviewDoc) {
+            const label = s.pending === 'plan' || s.pending === 'projectPlan' || s.pending === 'projectPlanAmend'
+              ? '审阅计划'
+              : s.pending === 'action' ? '审阅操作' : '审阅文档修改'
+            const reviewBtn = node('button', label, 'primary')
+            reviewBtn.type = 'button'
+            reviewBtn.onclick = () => openTrustedReview(s)
+            controls.append(reviewBtn)
+          } else {
+            footHints.push('文档编辑能力已撤下，旧写入批准不可用；读取和对话仍可继续。')
+          }
+        } else if (s.pending === 'question' && s.task) {
+          footHints.push('当前任务正在等待回答，请在会话窗口中回复。')
+        }
+        headRow.append(titleGroup, controls)
+
+        const sourceParts = []
+        for (const raw of [view.appName, s.label, s.destination]) {
+          for (const seg of String(raw || '').split(' · ').map(x => x.trim()).filter(Boolean)) {
+            if (sourceParts.at(-1) !== seg) sourceParts.push(seg)
+          }
+        }
+        const trustedGrid = node('dl', null, 'inspectorGrid')
+        for (const [k, v, wide] of [
+          ['来源', sourceParts.join(' · ') || view.appName, true],
+          ['工作区', projectLabel || (s.workspace ? '当前工作区' : '未关联项目'), false],
+          ['目标', targetLabel, false],
+          ['计划', planLabel, false],
+          ['操作', opLabel, false],
+          ['工具状态', toolStateLabel, false],
+          ['编辑能力', editorLabel, false],
+          ['用量提示', usageLabel, true]
+        ]) {
+          const field = node('div', null, wide ? 'inspectorField wide' : 'inspectorField')
+          field.append(node('dt', k), node('dd', v, k === '操作' ? 'mono' : ''))
+          trustedGrid.append(field)
+        }
+
+        const foot = node('div', null, 'inspectorFoot')
+        foot.append(node('p', '关闭此独立窗口只解除订阅，不停止任务、不批准、不重试。应用内容不能替代本受信区域的确认。', 'inspectorHint'))
+        for (const extra of footHints) foot.append(node('p', extra, 'inspectorHint'))
+        header.append(headRow, trustedGrid, foot)
+
+        const nodes = [header]
+        // S-31 / D-25: lost replies remain explicitly unknown until checked by original operation ID only.
+        if (unresolved.length) {
+          const card = node('section', null, 'inspectorUnknown')
+          card.setAttribute('role', 'alert')
+          card.append(
+            node('h3', '写入结果待核对（' + unresolved.length + ' 项）'),
+            node('p', '批准后可能已写入但回信丢失。刷新、重开、迟到拒绝或其他请求的成功回执都不能消除未知状态；请仅按原操作号查证，切勿换号或重试写入。')
+          )
+          const ul = node('ul', null, 'inspectorUnknownList')
+          for (const op of unresolved) {
+            ul.append(node('li', `操作号 ${op.id} · 目标 ${op.target} · 状态 ${op.state}`, 'mono'))
+          }
+          const reconcileBtn = node('button', '按原操作号核对', 'primary')
+          reconcileBtn.type = 'button'
+          reconcileBtn.disabled = !!s.busy
+          reconcileBtn.onclick = async () => {
             if (phase !== 'active') return
-            stopBtn.disabled = true
+            reconcileBtn.disabled = true
             try {
-              await serviceCall('service', 'stop', { session: view.objectId, task: s.task })
+              await serviceCall('service', 'reconcile', { session: view.objectId, expected: s.seq })
               if (phase !== 'active') return
               changes.postMessage('sessions')
               await renderInspector(true)
             } catch (error) {
               if (phase === 'active') {
-                stopBtn.disabled = false
+                reconcileBtn.disabled = false
                 showBanner(message(error.code))
               }
             }
           }
-          controls.append(stopBtn)
+          card.append(ul, reconcileBtn)
+          nodes.push(card)
         }
-        header.append(meta, controls)
 
         const ledger = node('section', null, 'inspectorLedger')
-        ledger.append(node('h3', '任务、工具与审批记录（共 ' + events.length + ' 条）'))
+        const ledgerHead = node('div', null, 'inspectorLedgerHead')
+        const visibleEvents = events.slice(-visibleHistory)
+        ledgerHead.append(
+          node('h3', '任务、工具与审批记录'),
+          node('span', (events.length > visibleEvents.length ? '最近 ' + visibleEvents.length + ' 条 · ' : '') + '共 ' + events.length + ' 条', 'inspectorLedgerCount')
+        )
+        ledger.append(ledgerHead)
         if (!events.length) {
           ledger.append(node('p', '当前会话暂无工具调用或待审操作。', 'inspectorEmpty'))
         } else {
+          if (events.length > visibleEvents.length) {
+            const earlier = node('button', '查看更早记录', 'ghost')
+            earlier.type = 'button'
+            earlier.onclick = () => {
+              visibleHistory += 240
+              renderInspector(true)
+            }
+            ledgerHead.append(earlier)
+          }
           const list = node('ol', null, 'inspectorList')
-          for (const entry of events) {
+          for (const entry of visibleEvents) {
             const item = entry.item
             const li = node('li', null, 'inspectorRow')
             const head = node('div', null, 'inspectorRowHead')
+            let stepEl = null
+            if (item.step) {
+              const shortStep = String(item.step).replace(/\/[a-f0-9]{16,}$/i, '')
+              stepEl = node('span', shortStep, 'inspectorRowStep')
+              stepEl.title = item.step
+            }
             head.append(...[
-              node('span', '#' + entry.seq, 'mono'),
+              node('span', '#' + entry.seq, 'inspectorRowSeq'),
               node('strong', eventLabels[item.kind]),
-              item.step ? node('span', item.step, 'mono muted') : null,
-              item.code ? node('span', item.code, 'viewChip') : null
+              stepEl,
+              item.code ? node('span', item.code, 'inspectorRowCode') : null
             ].filter(Boolean))
             li.append(head)
             if (item.text) li.append(node('p', item.text))
@@ -406,13 +693,14 @@ export async function startDetachedWindow({
           }
           ledger.append(list)
         }
-        container.replaceChildren(header, ledger)
+        nodes.push(ledger)
+        container.replaceChildren(...nodes)
       }
 
       if (s.busy && !pollTimer) pollTimer = setInterval(() => { renderInspector() }, 450)
       else if (!s.busy && pollTimer) { clearInterval(pollTimer); pollTimer = null }
 
-      if (view.objectKind === 'review' && !autoReviewOpened && (s.pending === 'plan' || s.pending === 'document' || s.pending === 'action') && s.task) {
+      if (view.objectKind === 'review' && !autoReviewOpened && reviewable && s.task) {
         autoReviewOpened = true
         openTrustedReview(s)
       }
@@ -429,18 +717,23 @@ export async function startDetachedWindow({
 
   async function openTrustedReview(s) {
     if (phase !== 'active' || !s?.pending || !s?.task) return
-    const ok = await present({
-      owner: ownerToken,
-      view: 'review',
-      session: view.objectId,
-      task: s.task,
-      pageName: view.appName + ' · 独立窗口',
-      snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
-      call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
-    })
-    if (phase === 'active') {
-      if (ok) changes.postMessage('sessions')
-      await renderInspector()
+    activeReview = { kind: s.pending, task: s.task }
+    try {
+      const ok = await present({
+        owner: ownerToken,
+        view: 'review',
+        session: view.objectId,
+        task: s.task,
+        pageName: view.appName + ' · 独立窗口',
+        snapshot: (after = 0) => serviceCall('service', 'snapshot', { session: view.objectId, after }),
+        call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : method === 'externalAgUiList' ? 'service' : 'authority', method, args)
+      })
+      if (phase === 'active') {
+        if (ok) changes.postMessage('sessions')
+        await renderInspector()
+      }
+    } finally {
+      activeReview = null
     }
   }
 
@@ -458,7 +751,6 @@ export async function startDetachedWindow({
   changes.onmessage = event => {
     if (isTerminal()) return
     if (event.data?.type === 'storage') { storage.accept(event.data.snapshot); return }
-    if (event.data === 'developer') return readDeveloper()
     if (phase !== 'active') return
     if (event.data === 'sessions') {
       if (view?.objectKind === 'session' && port) port.postMessage({ selection: { action: 'refresh' } })
@@ -496,9 +788,13 @@ export async function startDetachedWindow({
 
   if (phase !== 'attaching') return // Closed or revoked meanwhile.
   updateIdentity(view)
-  if (returning) return closeAndExit('reattached', true)
-
+  ensureVisibleBounds()
   phase = 'loadingPrefs'
+  if (returning) {
+    returning = false
+    await requestCloseView(true)
+    if (phase !== 'loadingPrefs') return
+  }
   let prefs = { revision: 0, showTutorial: false }
   try { prefs = await api('preferences') } catch { /* defaults */ }
   if (phase !== 'loadingPrefs') return
@@ -508,7 +804,6 @@ export async function startDetachedWindow({
   // Step 2: Mount the detached view surface according to its verified objectKind.
   if (view.objectKind === 'tutorial') {
     phase = 'active'
-    if (returning) return closeAndExit('reattached', true)
     el('surface').hidden = true
     el('detachedInspector').hidden = true
     window.dispatchEvent(new CustomEvent('longe:open-help', {
@@ -531,7 +826,6 @@ export async function startDetachedWindow({
   }
 
   phase = 'active'
-  if (returning) return closeAndExit('reattached', true)
 
   if (view.objectKind === 'tools' || view.objectKind === 'review') {
     el('surface').hidden = true
@@ -581,6 +875,13 @@ export async function startDetachedWindow({
       // R-87. Applications open in the main window; a window on its own has no place to show one.
       if (operation === 'openReference')
         return reply({ value: { ok: false, code: 'DETACHED_WINDOW', message: '请回到主窗口点击这个指针。' } })
+      if (operation === 'surfaceCopy') {
+        const current=()=>view.objectKind==='session' && phase==='active' && data.text?.session===view.objectId
+        if (!current() || !copyGeneratedUi || !navigator.userActivation?.isActive) return reply({error:'DENIED'})
+        try { reply({value:await copyGeneratedUi(data.text,current)}) }
+        catch (error) { reply({error:error.code||'UNAVAILABLE'}) }
+        return
+      }
       if (operation === 'noteCapture') {
         if (view.objectKind !== 'session' || phase !== 'active' || !captureNote) return reply({ error: 'DENIED' })
         const sId = data.text?.session, seq = data.text?.answerSeq
@@ -597,7 +898,7 @@ export async function startDetachedWindow({
         const valid = typeof sessionId === 'string' && /^[a-f0-9]{32}$/.test(sessionId)
         if (operation === 'authority') {
           if ((!valid && op !== 'taskBoardAuth') || document.querySelector('dialog[open]') ||
-              !['taskBoardAuth', 'materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
+              !['externalAgUi', 'taskBoardAuth', 'materials', 'model', 'models', 'editor', 'review', 'publication', 'project', 'access', 'material', 'file', 'export', 'agent', 'resourceGrant', 'resourceRevoke', 'resourceWriteGrant', 'resourceWriteRevoke', 'resourceWriteReview'].includes(op))
             return reply({ error: 'DENIED' })
           const r = frame.getBoundingClientRect()
           const at = input.anchor
@@ -621,7 +922,7 @@ export async function startDetachedWindow({
               snapshot: op === 'taskBoardAuth'
                 ? () => serviceCall('service', 'taskBoard', { action: 'snapshot' })
                 : (after = 0) => serviceCall('service', 'snapshot', { session: sessionId, after }),
-              call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : 'authority', method, args)
+              call: (method, args = {}) => serviceCall(method === 'picker' ? 'picker' : method === 'externalAgUiList' ? 'service' : 'authority', method, args)
             })
             if (phase === 'active' && !['export', 'material', 'file'].includes(op)) changes.postMessage('sessions')
             reply({ value })
@@ -650,15 +951,18 @@ export async function startDetachedWindow({
       if (operation === 'network') {
         const destination = data.text
         const opts = data.revision ?? {}
-        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account'])
+        const allowedKeys = new Set(['path', 'query', 'method', 'body', 'contentType', 'account', 'ifNoneMatch', 'queryId', 'variables'])
         if (typeof destination !== 'string' || !destination || !opts || typeof opts !== 'object' || Array.isArray(opts) ||
             Object.keys(opts).some(k => !allowedKeys.has(k)))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
-        const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+        const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
         if (typeof path !== 'string' || !path || typeof method !== 'string' ||
             (body !== null && typeof body !== 'string') ||
             (contentType !== null && typeof contentType !== 'string') ||
             (account !== null && (typeof account !== 'string' || !account)) ||
+            (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+            (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+            (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
             (query !== null && (typeof query !== 'object' || Array.isArray(query))))
           return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
         const reqBody = { key: view.appKey, generation: view.generation, token: payload.token, destination, path, method }
@@ -666,6 +970,9 @@ export async function startDetachedWindow({
         if (body !== null) reqBody.body = body
         if (contentType !== null) reqBody.contentType = contentType
         if (account !== null) reqBody.account = account
+        if (ifNoneMatch !== null) reqBody.ifNoneMatch = ifNoneMatch
+        if (queryId !== null) reqBody.queryId = queryId
+        if (variables !== null) reqBody.variables = variables
         const timer = AbortSignal.timeout(35000)
         const combined = AbortSignal.any([networkAbort.signal, timer])
         try {
@@ -707,6 +1014,52 @@ export async function startDetachedWindow({
           const code = error.code || 'DENIED'
           if (code === 'NETWORK_CANCELLED' || code === 'DENIED') verifyLiveGeneration()
           reply({ error: code, detail: message(code) })
+        }
+        return
+      }
+      if (['githubAction', 'githubReconcile', 'githubPending', 'githubMergeCheck'].includes(operation)) {
+        // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+        let owner = null
+        try {
+          const state = await api('state')
+          owner = state.bundled?.some(item => item.key === view.appKey) && state.applications.find(a => a.key === view.appKey)
+        } catch {}
+        if (phase !== 'active') return
+        if (owner?.id !== 'ai.longe.github') return reply({ error: 'DENIED', detail: message('DENIED') })
+      }
+      if (operation === 'githubAction') {
+        try {
+          const value = await runGitHubActionBridge(view.appKey, view.generation, payload.token, data.text, data.revision, networkAbort.signal)
+          if (phase === 'active') reply({ value })
+        } catch (error) {
+          if (phase !== 'active') return
+          const code = error.code || 'BAD_INPUT'
+          reply({ error: code, detail: error.detail || message(code), info: error.info })
+        }
+        return
+      }
+      if (operation === 'githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('github/action/reconcile', { recordId })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'BAD_INPUT', detail: message(error.code || 'BAD_INPUT') })
+        }
+        return
+      }
+      if (operation === 'githubMergeCheck') {
+        try { reply({ value: await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') }) }
+        return
+      }
+      if (operation === 'githubPending') {
+        try {
+          const val = await api('github/action/pending')
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') })
         }
         return
       }

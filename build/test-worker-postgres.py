@@ -14,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ["PostgresWorkflowTests", "M10RobustnessTests", "ProfileAndAccountAuthorityTests",
            "PersonalMemoryClientIsolationTests", "PersonalMemoryProvenanceTests", "AccountLifecycleTests",
            "CrossClientSessionReadSwitchTests", "MemoryInjectionAndColdReviewTests",
-           "MemoryLifetimeTests", "MemoryEmbeddingQueueTests", "MemorySelectionTests"]
+           "MemoryLifetimeTests", "MemoryEmbeddingQueueTests", "MemorySelectionTests",
+           # R-15..18. Exercise the same admission, completion and interview transactions on PostgreSQL.
+           "AgUiTransactionTests", "AgUiEntryAdmissionTests", "AgUiInterviewResumeTests",
+           "AgUiDualClientInteropTests", "AgUiBaiciDeliveryTests"]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--quick", action="store_true", help="Run the database and A-21 probes only")
 args = parser.parse_args()

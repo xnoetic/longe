@@ -133,6 +133,7 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
                 await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var reader = new StreamReader(stream, Encoding.UTF8);
                 var fullText = new StringBuilder();
+                string? finalSurface = null;
                 var toolCalls = new List<CoreToolCall>();
                 var inputTokens = 0;
                 var outputTokens = 0;
@@ -147,6 +148,7 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
 
                     using var doc = JsonDocument.Parse(line);
                     var root = doc.RootElement;
+                    finalSurface = ReadSurface(root);
                     if (root.TryGetProperty("delta", out var deltaEl) && deltaEl.ValueKind == JsonValueKind.String)
                     {
                         var piece = deltaEl.GetString() ?? string.Empty;
@@ -162,7 +164,7 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
                     }
                 }
 
-                return new CoreModelResponse(fullText.ToString(), toolCalls, new CoreModelUsage(inputTokens, outputTokens));
+                return new CoreModelResponse(fullText.ToString(), toolCalls, new CoreModelUsage(inputTokens, outputTokens)) { Baici = finalSurface };
             }
 
             var raw = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -200,7 +202,7 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
                 if (usageEl.TryGetProperty("outputTokens", out var oEl) && oEl.TryGetInt32(out var ov)) outTok = ov;
             }
 
-            return new CoreModelResponse(sb.ToString(), calls, new CoreModelUsage(inTok, outTok));
+            return new CoreModelResponse(sb.ToString(), calls, new CoreModelUsage(inTok, outTok)) { Baici = ReadSurface(r) };
         }
 
         throw new AgentCoreException("MODEL_HTTP_400", "模型服务拒绝了请求（HTTP 400）。");
@@ -235,6 +237,12 @@ public sealed class HttpRoutedModelClient : IRoutedModelClient, IDisposable
             return RefusedFieldProbeResult.None;
         }
     }
+
+    // R-18: Only a separate JSON object on the final response can propose a card.
+    // A text delta, a tool result or any earlier partial frame has no such meaning.
+    private static string? ReadSurface(JsonElement response) =>
+        response.TryGetProperty("baici", out var surface) && surface.ValueKind == JsonValueKind.Object
+            ? surface.GetRawText() : null;
 
     private static void ParseToolCalls(JsonElement arr, List<CoreToolCall> target)
     {

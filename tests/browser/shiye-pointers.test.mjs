@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M6 #229 + M15 #332, D-92 §4, D-105, D-116. Real-browser E2E for longe://note/<bookId>/<noteId>:
@@ -33,15 +34,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 test('M6 #229 + M15 #332 / Shiye longe://note pointers: legacy PROVIDER_STOPPED + worker closed-window & live collapse' + variant, { timeout: 240000 }, async t => {
   assert.ok(chrome, 'The local machine needs a system Chrome or Chromium binary')
@@ -87,7 +79,7 @@ test('M6 #229 + M15 #332 / Shiye longe://note pointers: legacy PROVIDER_STOPPED 
 
   const page = await ctx.newPage()
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
-  await page.locator('#developerBadge').waitFor()
+  await page.locator('#pack:not([hidden])').waitFor({state:'attached'})
 
   async function installBundle(bundle) {
     const preview = await trusted(page, '/api/preview', bundle)

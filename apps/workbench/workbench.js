@@ -84,9 +84,9 @@ const noteLabels={accepted:'你',steerAccepted:'补充消息',answer:'Longe Agen
   projectPlanReview:'计划契约草案',projectPlanAccepted:'已接受计划契约',reviseProjectPlan:'修改计划的意见',
   projectPlanAmendReview:'计划契约修订草案',projectPlanAmended:'已批准契约修订',reviseProjectPlanAmend:'修改契约修订的意见',
   memorySaved:'个人记忆',memoryProposed:'建议记住',memoryNotice:'记忆提示',
-  calendarReminderProposed:'日历提醒提议',
+  calendarReminderProposed:'日历提醒提议',workOrder:'宿主打回一次',
   resourceWriteGrant:'外部写入授权',resourceWriteRevoked:'已撤回外部写入授权',resourceWriteProposed:'外部写入差异卡'}
-const stepLabels={accepted:'任务与来源',steerAccepted:'插话已排队',steerDelivered:'插话已送达',steerNotDelivered:'插话未送达',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
+const stepLabels={accepted:'任务与来源',workOrder:'宿主打回一次',steerAccepted:'插话已排队',steerDelivered:'插话已送达',steerNotDelivered:'插话未送达',answer:'答复',plan:'拟定计划',approvedPlan:'接受计划',revisePlan:'继续修改计划',question:'提问',answered:'回答',access:'访问模式',erased:'删除附件内容',actionReview:'等待批准',actionApproved:'已批准操作',actionDenied:'已拒绝操作',declined:'未采纳',published:'已发布',
   route:'切换模型',revoke:'已撤回授权',running:'开始任务',modelIntent:'准备模型请求',dispatch:'发出请求',settled:'用量',
   tool:'工具请求',toolStarted:'开始读取',modelInterrupted:'请求已中断',review:'文档提案',confirmed:'已记录文档决定',toolResult:'材料来源',toolInterrupted:'读取已中断',approved:'已批准',intent:'准备写入',
   issuing:'提交文档',receipt:'发布回执',unknown:'结果待核对',expired:'授权到期',notExecuted:'未执行',grant:'授权范围',
@@ -189,7 +189,7 @@ function resize(){
 }
 const nearBottom=()=>reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 function syncScrollPin(){
-  if(view!=='chat'||pinForced||!reading.clientHeight)return
+  if(pinForced||!reading.clientHeight)return
   // #147: scroll events fire asynchronously after scrollTop changes; sync before mutating or auto-scrolling.
   if(pinned&&!nearBottom()){
     pinned=false
@@ -199,13 +199,11 @@ function syncScrollPin(){
 function pinToBottom(){pinned=true;pinForced=true}
 function latest(){
   pinForced=false
-  if(view!=='chat'){pinned=true;return}
   reading.scrollTop=reading.scrollHeight
   pinned=true
   $('latest').hidden=true
 }
 reading.addEventListener('scroll',()=>{
-  if(view!=='chat')return
   if(!posRaf)posRaf=requestAnimationFrame(()=>{posRaf=0;updatePosition()})
   pinned=nearBottom()
   if(!pinned)pinForced=false
@@ -214,7 +212,7 @@ reading.addEventListener('scroll',()=>{
 // S-91..94. The group bar and composer can shrink the reading area without
 // appending a new message. Preserve a reader's position unless already at the end.
 new ResizeObserver(()=>{
-  if(view!=='chat'||!reading.clientHeight)return
+  if(!reading.clientHeight)return
   if(pinned)latest()
   else $('latest').hidden=reading.scrollHeight-reading.clientHeight-reading.scrollTop<36
 }).observe(reading)
@@ -302,7 +300,7 @@ function actions(){
   $('send').hidden=!!state.busy&&!steering
   $('stop').hidden=!state.busy
   $('stop').disabled=!stoppable()
-  $('send').disabled=locked||materialCards.some(c=>c.invalid||c.changed)||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly||steerQueueFull()||steering&&materialCards.length>0
+  $('send').disabled=locked||selectingAgent||materialCards.some(c=>c.invalid||c.changed)||spacePaused()||!!pending||conflict||(!input.value.trim()&&!draftFiles().length)||!!adding.length||imageRefused()||oversizeImages().length>0||state.orphan||state.readOnly||steerQueueFull()||steering&&materialCards.length>0
   syncSendHint()
   $('model').disabled=locked||spacePaused()||state.readOnly||state.busy||!!pending
   $('clearSkill').disabled=locked||state.readOnly||state.busy||!!pending
@@ -335,7 +333,7 @@ function updatePlaceholder(){
       :'任务进行中，可补发一句话，下一步生效'
   }
   else if(skill)input.placeholder=skillHints[skill.id]||'使用「'+skill.label+'」描述你的需求，/ 切换技能，@ 文件或对话'
-  else if(activeAgentId()==='liupei')input.placeholder='用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
+  else if(activeAgentId()==='liupei')input.placeholder=state?.bound?'用白话交代一件事，做完会先自己量、再换人挑错':'用白话交代一件事，六辔 Agent 先请你确认约定卡，再只读取证'
   else if(isLocalAgent(activeAgentId()))input.placeholder='交代一件事，'+activeAgent().label+' 只看不写，改法会写给你'
   else input.placeholder=first?'描述你想要完成的任务，/ 调用技能或指令，@ 文件或对话':'发消息，/ 调用技能或指令，@ 文件或对话'
 }
@@ -375,7 +373,6 @@ function render(){
   renderResourceWriteChip()
   if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
   $('intro').hidden=$('scope').hidden=has||!!pending
-  $('tabs').hidden=first
   $('thread').hidden=first&&!pending
   document.body.classList.toggle('newSession',first&&!pending)
   updatePlaceholder()
@@ -450,7 +447,7 @@ function render(){
   renderMode()
   syncMemoryHeader()
   if(typeof syncCollabHeader==='function')syncCollabHeader()
-  if(pinned&&view==='chat')latest()
+  if(pinned)latest()
 }
 // The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
 function nameModel(s){
@@ -653,8 +650,11 @@ function queueSave(){
   dirty=true
   edits++
   resize();actions()
+  scheduleSave()
+}
+function scheduleSave(){
   clearTimeout(saveTimer)
-  if(!sending&&!pending&&!composing)saveTimer=setTimeout(guard(flush),280)
+  if(!sending&&!pending&&!composing&&!selectingAgent)saveTimer=setTimeout(guard(flush),280)
 }
 input.addEventListener('input',queueSave)
 input.addEventListener('compositionstart',()=>{composing=true})
@@ -700,6 +700,9 @@ async function settled(result){
   const matched=pending
   pending=null
   // R-13. A direct receipt and a lookup of this exact request consume the same choice.
+  if(result.state==='accepted'){
+    clearGeneratedUiStatus()
+  }
   if(result.state==='accepted'&&matched.cards){
     materialCards.length=0
     drawMaterials()
@@ -877,7 +880,7 @@ async function continueAnnounced(){
 }
 async function send(){
   const steeringMode=canSteerNow()
-  if(sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||(state.busy&&!steeringMode)||steerQueueFull()||steeringMode&&materialCards.length||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
+  if(selectingAgent||sending||presenting||opening||starting||pending||conflict||spacePaused()||!state||(state.busy&&!steeringMode)||steerQueueFull()||steeringMode&&materialCards.length||adding.length||!input.value.trim()&&!draftFiles().length||imageRefused()||oversizeImages().length>0||aborted||composing)return
   sending=true
   hide();actions()
   let delegatedToModelPicker=false
@@ -1102,6 +1105,7 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     closeTransientOverlays()
     sideVersion=''
     ledger.applySnapshot([],{reason:'reset'})
+    clearGeneratedUi()
     $('record').replaceChildren()
     $('jump').replaceChildren()
     clearTrace()
@@ -1129,8 +1133,13 @@ async function choose(next,{tutorial=false,exercise=false,projectSession,empty=f
     }
   }
 }
-async function resumeWork() {
-  const sessions=await list()
+// D-27. The rail shows what was archived as soon as the list is read, and the next click may already be on its way.
+// Whoever has just read the list passes it on. Reading it once more would leave a moment in which that click is taken
+// and then overruled by the conversation chosen here.
+async function resumeWork(rows) {
+  const sessions=rows||await list()
+  // A new conversation was asked for meanwhile and is about to open.
+  if(starting)return
   const recent=sessions.find(s=>!s.broken&&!s.tutorial&&!s.archived)
   await choose(recent?.session,{empty:!recent})
 }
@@ -1144,7 +1153,7 @@ async function fill(){
   await flush()
   await fresh()
 }
-click('backToWork',resumeWork)
+click('backToWork',()=>resumeWork())
 let cancelPendingFocus=null
 function cancelFocusWait(){cancelPendingFocus?.();cancelPendingFocus=null}
 window.addEventListener('pointerdown',cancelFocusWait,true)
@@ -1172,6 +1181,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.sidebar!=null)setHostSidebar(preferences.sidebar)
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
     if(preferences.steward&&preferences.steward!==steward)await list()
@@ -1220,6 +1230,7 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(saveTimer)
   if(typeof tbPollTimer!=='undefined')clearInterval(tbPollTimer)
   if(posRaf){cancelAnimationFrame(posRaf);posRaf=0}
+  if(linkedPulseTimer){clearTimeout(linkedPulseTimer);linkedPulseTimer=0}
   hideToast()
   cancelFocusWait()
   closeTransientOverlays(true)
