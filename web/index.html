@@ -324,8 +324,18 @@
     <dialog id="seasonDial" aria-label="二十四节气">
       <div id="termWheel" role="slider" tabindex="0" aria-label="二十四节气" aria-valuemin="1" aria-valuemax="24">
         <svg class="drawing" id="termRing" viewBox="-300 -300 600 600" aria-hidden="true"></svg>
-        <div id="termNeedle" aria-hidden="true"></div>
-        <div id="termFan"><canvas width="1120" height="560" aria-hidden="true"></canvas><b id="dialName"></b><span id="dialDates"></span></div>
+        <svg class="drawing" id="termNeedle" viewBox="0 0 14 34" aria-hidden="true">
+          <polygon points="7,1.5 9.8,6 7,10.2 4.2,6"/>
+          <rect x="6.35" y="9" width="1.3" height="21" rx=".65"/>
+        </svg>
+        <div id="termFan">
+          <canvas width="1120" height="560" aria-hidden="true"></canvas>
+          <b id="dialName"></b>
+          <div id="dialPentad" aria-hidden="true"><span id="dialPentadRank"></span><span id="dialPentadName"></span></div>
+          <span id="dialDates"></span>
+          <svg class="drawing" id="dialArc" viewBox="0 0 340 340" aria-hidden="true"></svg>
+          <div id="dialArcMeta"><span id="dialProgress"></span><button type="button" id="dialBackToday" hidden></button></div>
+        </div>
       </div>
     </dialog>
     <div id="navGrip" class="divider" role="separator" aria-controls="rail" aria-label="项目与会话宽度" tabindex="0" hidden></div>
