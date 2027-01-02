@@ -200,6 +200,11 @@
    - **密级由宿主定**：页面传来的 `sensitivity` 只能往上调。宿主按材料指针的仓库，用当前账户现查可见性，一张卡只对应一个仓库；查不到、字段缺失或没见过的取值按 `Secret`。`repository.private == false` 的公开仓材料标 `Public`；`repository.private == true`或 `visibility` 为 `internal` 的标 **`Confidential`**（用户也可在设置中将指定私有仓上调为 `Secret` 仅本机模型可读）。提交给模型前自动走 `DesktopEgressTrustMapper` 出域水位核查，未获准接收 `Confidential` 材料的公网模型一律硬拒 `WATERMARK_EXCEEDED`。宿主核对的是指针指向的仓库，无法证明那段文字真来自该仓库，应用测试须覆盖不串仓；
 3. **工作台按需只读检索与写提议**：
    - 经用户为当前会话显式授权特定已安装仓库（如 `xnoetic/longe`）后，Agent 可分页读取该仓 PR 讨论与变更文件块（单次输入、答复各 ≤ 64 KiB；GitHub 窗口关着时只有缓存，缺的内容提示打开应用；装入 `<referenced_objects authoritative="false">` 防注入围栏），并在起草完评审意见或回复后发起宿主受信写确认卡。
+4. **合并交给 Agent 的低调提示（Q3 裁定）**：
+   - 应用不提供合并动作。未合并的 PR 在审阅面底部用一行次要文字写「合并前建议先让 Agent 审一遍」，后接两个文字链接「交给 Agent」和「在 GitHub 打开」。不弹窗、不用横幅或警示色、不占主按钮位置；用户可以收起，收起后不再出现；
+   - 点「交给 Agent」经 `ai.longe.workbench.ask@1` 把提示词放进工作台输入区，**不自动发送**。提示词要求 Agent 先审这个 PR，把结论告诉用户，用户同意后再用 `gh pr merge <编号> -R <仓库> --match-head-commit <审阅时的 headSha>` 合并；合并方式由用户定，不加 `--admin`，不替用户跳过检查；
+   - 点击时宿主才检查本机有没有 `gh`、有没有登录，不在后台轮询。没有时，同一位置换成一段可复制的提示词，告诉用户可以新开一个会话，让 Agent 帮忙装好；登录这一步由用户自己在浏览器里完成，不把令牌贴进对话；
+   - 这条路用的是本机 `gh` 的账号和权限，不是 GitHub App 的令牌，所以不经过第 4 节的动作通道，按工作台当前会话的命令权限决定问不问。`gh` 账号与应用当前账号不同时，提示词里写明两个 `@login`，让用户先核对。
 
 ---
 
@@ -217,15 +222,17 @@
 
 ---
 
-## 7. 待负责人裁定的八项取舍
+## 7. 八项取舍（Q1 至 Q3 已裁定，Q4 至 Q8 待定）
+
+**负责人 2027-01-02 裁定**：Q1 选 A，Q2 选 A，Q3 选 A 并补充了合并提示（见 5.2 第 4 点）。这三项由 [#435](https://github.com/xnoetic/longe/issues/435) 记入 `decisions.md`，不再重问。
 
 实施首票将下表列入 `open-questions.md` 请负责人裁定，记入 [`semantics/decisions.md`](../semantics/decisions.md)（`D-xx`）后再动语义包、模型与代码（回应 [#432](https://github.com/xnoetic/longe/issues/432) 末尾全部开放问题）：
 
 | 编号 | 待裁定问题 | 推荐方案与代价 | 备选方案与反例 |
 | --- | --- | --- | --- |
-| **Q1** | **一期功能边界与写操作确认门槛**（#432 问题 1） | **A（推荐）**：一期交付「跨仓收件箱 + 专注审阅 + Vibe 活动流 + **高频轻量写操作**」闭环。确认分两层：① **Agent 跨应用发起的任何写操作** 100% 走宿主受信确认卡（绑摘要、单次消费、`unknownOutcome` 禁自动重发）；② **用户在白瓷应用内亲手点击**时，发评论、行评、建/关自己的 Issue、改标签显式点提交即发，提交正式评审（`Approve` / `Request Changes`）走宿主受信二次确认。<br/>*代价*：要新做宿主动作通道、草稿防丢和结果不明处理；轻量写没有宿主确认框，页面若被攻破可能替用户发评论。 | **B**：一期纯只读，写评论和批 PR 全部跳回系统浏览器 `github.com`。<br/>*反例*：用户在白瓷界面读完整个 Diff 后写一句 `LGTM` 仍要跳回繁杂网页重新定位，核心减噪闭环在最后一步断裂。<br/>**C**：应用内一切写操作不弹确认，且 Agent 获会话授权后可直接代发评论。<br/>*反例*：外部恶意 Issue 正文里的提示词注入可诱导 Agent 静默在公私仓刷出评论或错误批准 PR。 |
-| **Q2** | **桌面授权流选型**（#432 问题 2） | **A（推荐）**：纯本机 **GitHub App + Device Flow（RFC 8628）** 配合 `User-to-server token expiration`（8h `ghu_` + 6 个月单次轮换 `ghr_`），**零 `client_secret`、零云端换票中转服务**。<br/>*代价*：首次登录需在宿主受信弹窗一键复制 8 位验证码并粘贴到自动打开的 `github.com/login/device`（此后自动续期；连续 6 个月没用、在 GitHub 撤销或轮换响应丢失时要重新登录）。 | **B**：额外部署云端无状态 OAuth 换票中转服务代持 `client_secret`，走浏览器回环一键回调。<br/>*反例*：引入中心化云服务单点依赖与长期运维负担；中转服务故障即全员无法登录与刷新，且云端一旦泄露 `client_secret` 波及所有用户。 |
-| **Q3** | **官方 GitHub App 注册权限集与合并 PR 取舍**（#432 问题 3，结合 1.1 第 4 点官方权限表核实） | **A（推荐，远端令牌零代码写权限）**：官方 Longe GitHub App 一次性注册最小推荐集：`Metadata: Read`、`Pull requests: Read & write`、`Issues: Read & write`、`Contents: Read-only`、`Checks: Read-only`、`Commit statuses: Read-only`（**不勾 `Contents: write`、不勾 `Workflows`、不勾 `Administration`**）。白瓷应用内原生支持发评论、行评、`Approve` / `Request Changes`、建/关 Issue、改标签；**合并 PR 提供「在 GitHub 打开合并」一键跳系统浏览器完成最后一下**。具体开放哪些仓库由用户在 GitHub 安装页按仓勾选。<br/>*代价*：合并 PR 的最后一下点击需跳系统浏览器（因为 GitHub 官方对 `PUT /pulls/{n}/merge` 强制要求 `Contents: write`）。 | **B（应用内直接合并 PR，靠宿主路径白名单封住改文件）**：在 A 基础上为 GitHub App 额外勾选 `Contents: Read & write`，动作表增加 `mergePullRequest`，必经宿主确认框并绑定 `head_sha`；表里没有任何改文件的动作。<br/>*反例/代价*：虽然 Longe 宿主发不出改文件请求，但钥匙串里的 `ghu_` 在 GitHub 服务端具备对已安装仓的 `Contents: write` 权限，组织管理员审批门槛更高。<br/>**C**：拆成「只读」和「读写」两个官方 GitHub App。<br/>*反例*：用户与组织管理员需对两个 App 重复勾选两遍仓库，本机维护两套主凭据。 |
+| **Q1** | **一期功能边界与写操作确认门槛**（#432 问题 1） | **A（已裁定）**：一期交付「跨仓收件箱 + 专注审阅 + Vibe 活动流 + **高频轻量写操作**」闭环。确认分两层：① **Agent 跨应用发起的任何写操作** 100% 走宿主受信确认卡（绑摘要、单次消费、`unknownOutcome` 禁自动重发）；② **用户在白瓷应用内亲手点击**时，发评论、行评、建/关自己的 Issue、改标签显式点提交即发，提交正式评审（`Approve` / `Request Changes`）走宿主受信二次确认。<br/>*代价*：要新做宿主动作通道、草稿防丢和结果不明处理；轻量写没有宿主确认框，页面若被攻破可能替用户发评论。 | **B**：一期纯只读，写评论和批 PR 全部跳回系统浏览器 `github.com`。<br/>*反例*：用户在白瓷界面读完整个 Diff 后写一句 `LGTM` 仍要跳回繁杂网页重新定位，核心减噪闭环在最后一步断裂。<br/>**C**：应用内一切写操作不弹确认，且 Agent 获会话授权后可直接代发评论。<br/>*反例*：外部恶意 Issue 正文里的提示词注入可诱导 Agent 静默在公私仓刷出评论或错误批准 PR。 |
+| **Q2** | **桌面授权流选型**（#432 问题 2） | **A（已裁定）**：纯本机 **GitHub App + Device Flow（RFC 8628）** 配合 `User-to-server token expiration`（8h `ghu_` + 6 个月单次轮换 `ghr_`），**零 `client_secret`、零云端换票中转服务**。<br/>*代价*：首次登录需在宿主受信弹窗一键复制 8 位验证码并粘贴到自动打开的 `github.com/login/device`（此后自动续期；连续 6 个月没用、在 GitHub 撤销或轮换响应丢失时要重新登录）。 | **B**：额外部署云端无状态 OAuth 换票中转服务代持 `client_secret`，走浏览器回环一键回调。<br/>*反例*：引入中心化云服务单点依赖与长期运维负担；中转服务故障即全员无法登录与刷新，且云端一旦泄露 `client_secret` 波及所有用户。 |
+| **Q3** | **官方 GitHub App 注册权限集与合并 PR 取舍**（#432 问题 3，结合 1.1 第 4 点官方权限表核实） | **A（已裁定，远端令牌零代码写权限）**：官方 Longe GitHub App 一次性注册最小推荐集：`Metadata: Read`、`Pull requests: Read & write`、`Issues: Read & write`、`Contents: Read-only`、`Checks: Read-only`、`Commit statuses: Read-only`（**不勾 `Contents: write`、不勾 `Workflows`、不勾 `Administration`**）。白瓷应用内原生支持发评论、行评、`Approve` / `Request Changes`、建/关 Issue、改标签；**合并 PR 不在应用里做：可以在 GitHub 网页合并，也可以让 Agent 用本机 `gh` 合并**。具体开放哪些仓库由用户在 GitHub 安装页按仓勾选。<br/>*代价*：合并要去网页点，或交给工作台里的 Agent（因为 GitHub 官方对 `PUT /pulls/{n}/merge` 强制要求 `Contents: write`）。 | **B（应用内直接合并 PR，靠宿主路径白名单封住改文件）**：在 A 基础上为 GitHub App 额外勾选 `Contents: Read & write`，动作表增加 `mergePullRequest`，必经宿主确认框并绑定 `head_sha`；表里没有任何改文件的动作。<br/>*反例/代价*：虽然 Longe 宿主发不出改文件请求，但钥匙串里的 `ghu_` 在 GitHub 服务端具备对已安装仓的 `Contents: write` 权限，组织管理员审批门槛更高。<br/>**C**：拆成「只读」和「读写」两个官方 GitHub App。<br/>*反例*：用户与组织管理员需对两个 App 重复勾选两遍仓库，本机维护两套主凭据。 |
 | **Q4** | **与日历现有本机 `gh` CLI 方案的关系**（#432 问题 4） | **A（推荐）**：两个来源都留。账号在本机 `gh` 可用时用 `gh`（看到的仓库更全），没有 `gh` 时用 GitHub 应用，同时出现就去重。以 PR #446 合入为前提。<br/>*代价*：日历要维护来源选择与去重规则；只用 GitHub 应用时，没装过 App 的仓库不计入。 | **B**：接入 GitHub App 后移除日历的 `gh` CLI 数据源。<br/>*反例*：已在终端配好 `gh`（含企业自建 GHES 或未安装该 GitHub App 的外部仓库）的开发者升级后日历足迹断流。<br/>**C**：日历只认 `gh` CLI，不接 `ai.longe.github`。<br/>*反例*：未安装命令行工具的用户即便在 Longe 登录了 GitHub，日历中依旧无法查看 Vibe Coding 痕迹。 |
 | **Q5** | **企业/自建实例（GitHub Enterprise Server）范围**（#432 问题 5） | **A（推荐）**：**一期仅支持官方 `github.com`**（对应单一官方 `clientId`）；代码层将内置提供方描述做成结构化表驱动（分离 `webOrigin` 与 `apiOrigin`），但一期**不开放用户手填自定义 GHES 域名与自定义 `clientId`**。<br/>*代价*：私有化 GHES 实例一期不能登入白瓷 GitHub 应用（#446 也没有验证过 GHES）。 | **B**：一期直接开放任意自填 GHES 域名与自建 GitHub App `clientId`。<br/>*反例*：每家 GHES 均需企业管理员自行注册 GitHub App，且放开任意跨域双域名输入会显著扩大 R-83 发现与钓鱼攻击面。 |
 | **Q6** | **本地缓存与多账号**（#432 问题 6） | **A（推荐）**：① 跨仓收件箱走单次 GraphQL 聚合查询（避开宿主 `60 rpm` 限速）；② 变更文件走 REST `If-None-Match`，同一令牌内命中 `304` 不扣配额；③ 随带零网络权限的 `Longe.GitHub.Worker` 按账户分区存缓存，断网或关窗能看旧快照并标明同步时刻，退登或撤权由宿主擦除（私有仓存到哪一步见 Q8）；④ 多账号仅允许合并本地只读 Vibe 活动流，**收件箱与一切写操作严格锁定当前唯一激活账户**。<br/>*代价*：需实现按账户分区的缓存容量上限（LRU 淘汰）与退登擦除测试；退登会连同未发草稿一起删，退出前要提示份数。 | **B**：纯前端内存态、无本地分区缓存，每次切换与打开均现拉 REST。<br/>*反例*：多仓刷新瞬间触发宿主 `60 rpm` 限流，离线白屏，且关闭 GitHub 应用窗口后日历无法读取活动快照。<br/>**C**：允许应用页面同时向多个已保存账号并行注入令牌发请求。<br/>*反例*：打破宿主 R-84「每组同时最多一个当前账户」的形式化隔离边界，极易引发个人号与公司号写操作串号事故。 |
@@ -246,7 +253,7 @@
 | **04** | [宿主只读 GraphQL、受控条件请求（`If-None-Match` / `304`）与分页限流响应头白名单 #438](https://github.com/xnoetic/longe/issues/438) | [#435](https://github.com/xnoetic/longe/issues/435)、[#436](https://github.com/xnoetic/longe/issues/436)（可与 [#437](https://github.com/xnoetic/longe/issues/437) 并行） | GraphQL 自带文本、mutation 与 subscription 零出站；任意自定义 `headers` 仍拒 `BAD_INPUT`；非法 `ETag` 语法/换行注入拒 `BAD_INPUT`；`304` 空体正常交付且回显令牌仍被 R-85 拦截；`link` 与 `x-ratelimit-*` 可读、`set-cookie` 永不透出 |
 | **05** | [白瓷 GitHub 应用只读核心与零网络工作进程缓存：跨仓收件箱、专注审阅与清洗 #439](https://github.com/xnoetic/longe/issues/439) | [#437](https://github.com/xnoetic/longe/issues/437)、[#438](https://github.com/xnoetic/longe/issues/438) | `ai.longe.github` 柔雕白瓷三视图（收件箱、审阅面、活动流）双主题双视口零溢出；GraphQL 单次聚合收件箱不触碰 `60 rpm`；同一令牌内 REST `304` 生效；12 类恶意片段零执行零外联，代码块与列表能正常显示；退登（含窗口关闭、擦除中途崩溃）后该账户缓存不可读 |
 | **06** | [白瓷应用受控轻量写操作、草稿防丢与幂等结果不明恢复 #440](https://github.com/xnoetic/longe/issues/440) | [#439](https://github.com/xnoetic/longe/issues/439) | 写按钮显式标出当前 `@login`；刷新/切帖不丢草稿；写请求只能走宿主动作通道，高影响动作须宿主确认；断网或超时不自动重发，没查到时不说成没发出 |
-| **07** | [生态接线：日历 Vibe Coding 双源共存与工作台审 PR 交材料及受控提议 #441](https://github.com/xnoetic/longe/issues/441) | [#439](https://github.com/xnoetic/longe/issues/439)、[#440](https://github.com/xnoetic/longe/issues/440) | GitHub 窗口关闭时日历仍能经 `Longe.GitHub.Worker` 读到缓存足迹，#446 合入后与 `gh` CLI 按 Q4 选源并去重；`longe://github/...` 指针防冒名应用劫持；密级由宿主现查，私有仓材料受 D-107 水位拦截；Agent 写提议必经宿主受信确认卡单次发出 |
+| **07** | [生态接线：日历 Vibe Coding 双源共存与工作台审 PR 交材料及受控提议 #441](https://github.com/xnoetic/longe/issues/441) | [#439](https://github.com/xnoetic/longe/issues/439)、[#440](https://github.com/xnoetic/longe/issues/440) | GitHub 窗口关闭时日历仍能经 `Longe.GitHub.Worker` 读到缓存足迹，#446 合入后与 `gh` CLI 按 Q4 选源并去重；`longe://github/...` 指针防冒名应用劫持；密级由宿主现查，私有仓材料受 D-107 水位拦截；合并提示只填入不发送，没装 `gh` 时给安装提示词；Agent 写提议必经宿主受信确认卡单次发出 |
 | **08** | [本机回环假 GitHub 端到端验收、恶意载荷注入、流转页与门禁收口 #443](https://github.com/xnoetic/longe/issues/443) | [#440](https://github.com/xnoetic/longe/issues/440)、[#441](https://github.com/xnoetic/longe/issues/441) | 本机确定性假 GitHub 服务覆盖设备流、轮换、限流、`304`、恶意载荷、断网恢复与日历/工作台全链路 Chromium 验收；补 `./lg data seed` 与 `docs-site/` 流转页；`bash build/verify.sh` 全绿并诚实单列线上真账号 `outsideScope` |
 
 ### 里程碑总体验收红线（零容忍计数）
@@ -257,6 +264,6 @@
 2. 通用 OIDC 提供方（非内置白名单）借发现文档跳离 `issuer` 同源成功的请求数 `= 0`；
 3. 应用通过 `window.Longe.request` 注入自定义请求头、CRLF 畸形 `If-None-Match`、GraphQL mutation 或从 `Longe.GitHub.Worker` 直接发起出站网络请求放行数 `= 0`；
 4. 恶意 Issue/PR Markdown、SVG、内联事件或样式载荷在隔离页内执行的脚本数、页面桥调用数与自动外链图片请求数 `= 0`；
-5. 非当前激活账号发出的写请求数、绕过宿主动作通道的写请求数，以及 Agent 未经宿主受信确认卡单次批准即发出的 GitHub 写请求数 `= 0`；
+5. 非当前激活账号发出的写请求数、GitHub 应用绕过宿主动作通道的写请求数，以及 Agent 经 GitHub 应用发出、却未获宿主确认卡单次批准的写请求数（Agent 用本机 `gh` 的操作按工作台命令权限管，不计在内） `= 0`；
 6. 写请求断网/超时处于 `unknownOutcome` 期间，自动重发的写请求数 `= 0`；
 7. 私有、`internal` 或可见性未知仓库PR/Issue/Diff 材料在低信任模型（不允许 `Confidential` 出域）会话中越过 D-107 水位门发出的模型请求数 `= 0`。
