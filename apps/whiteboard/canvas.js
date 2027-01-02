@@ -81,6 +81,7 @@ function keepView() { if (app.id && !app.closed) views.set(app.id, [Math.round(v
 function showBoard({ quiet }) {
   finishEditing()
   letGo(stage)
+  clearSurfaceViews()
   nodes.clear()
   heights.clear()
   for (const layer of [framesLayer, cardsLayer, linesLayer]) layer.replaceChildren()
@@ -102,6 +103,7 @@ function showBoard({ quiet }) {
     const last = views.get(app.id) || app.prefs.views?.[app.id]
     Array.isArray(last) && last.every(Number.isFinite) && app.board.cards.length ? look({ x: last[0], y: last[1], scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, last[2])) }) : fit(everything(), { smooth: false })
   }
+  showArrivedSurface()
   paintPanels(true)
 }
 
@@ -125,20 +127,22 @@ function drawNow() {
     const sign = signOf(item)
     if (!node || node.sign !== sign && editing?.id !== item.id) {
       const el = make(item), place = placeIn(node?.el)
+      if (node) releaseSurfaceView(node.el)
       node?.el.replaceWith(el)
       nodes.set(item.id, node = { el, sign })
       focusAt(el, place)
     }
     if (layer.children[place] !== node.el) layer.insertBefore(node.el, layer.children[place] || null)
-    Object.assign(node.el.style, { left: `${item.x}px`, top: `${item.y}px`, width: `${item.w}px`, ...item.kind ? {} : { height: `${item.h}px` } })
+    Object.assign(node.el.style, { left: `${item.x}px`, top: `${item.y}px`, width: `${item.w}px`, ...item.kind && item.kind !== 'surface' ? {} : { height: `${item.h}px` } })
     node.el.classList.toggle('picked', picked.has(item.id))
   })
   put(framesLayer, board.frames, renderFrame, frame => JSON.stringify([frame.title, frame.note, frame.color, frame.locked]))
   const day = today()
   put(cardsLayer, board.cards.filter(card => !hidden.has(card.id)), renderCard, card =>
-    JSON.stringify({ ...card, x: 0, y: 0, h: 0, w: card.kind === 'gantt' ? card.w : 0 }) + (kids.get(card.id) || '') + (card.collapsed ? below(board, card.id).length : '') + day)
+    JSON.stringify({ ...card, ui: undefined, x: 0, y: 0, h: 0, w: card.kind === 'gantt' ? card.w : 0 }) + (kids.get(card.id) || '') + (card.collapsed ? below(board, card.id).length : '') + day)
   for (const [id, { el }] of nodes) if (!seen.has(id)) {
     letGo(el)
+    releaseSurfaceView(el)
     el.remove()
     nodes.delete(id)
   }
@@ -216,8 +220,8 @@ function showSelection() {
   const box = toStage(boxAround(items))
   if (items.length > 1) overlay.append(h('div', { class: 'around', style: { left: `${box.x - 8}px`, top: `${box.y - 8}px`, width: `${box.w + 16}px`, height: `${box.h + 16}px` } }))
   if (only && !only.locked && !busy) {
-    // 卡片只能改宽度。把手放在右下角，右边正中留给收起下级的按钮。
-    const spots = only.kind ? [['e', box.x + box.w, box.y + box.h]] : [['nw', box.x, box.y], ['ne', box.x + box.w, box.y], ['sw', box.x, box.y + box.h], ['se', box.x + box.w, box.y + box.h]]
+    // 交互卡片能调宽高，其他卡片随内容长高。
+    const spots = only.kind ? [[only.kind === 'surface' ? 'se' : 'e', box.x + box.w, box.y + box.h]] : [['nw', box.x, box.y], ['ne', box.x + box.w, box.y], ['sw', box.x, box.y + box.h], ['se', box.x + box.w, box.y + box.h]]
     for (const [side, x, y] of spots) overlay.append(h('span', { class: `size ${side}`, 'data-size': side, style: { left: `${x}px`, top: `${y}px` } }))
     if (only.kind && !editing) for (const [side, x, y] of [['top', box.x + box.w / 2, box.y - 20], ['right', box.x + box.w + (childrenOf(app.board, only.id).length ? 34 : 24), box.y + box.h / 2], ['bottom', box.x + box.w / 2, box.y + box.h + 20], ['left', box.x - 24, box.y + box.h / 2]])
       overlay.append(h('button', { type: 'button', class: 'grow', tabindex: '-1', 'data-grow': side, 'data-tip': '点一下接出一个，拖过去连线', 'aria-label': `从${{ top: '上', right: '右', bottom: '下', left: '左' }[side]}边接出一个`, style: { left: `${x}px`, top: `${y}px` } }, icon('plus')))
@@ -309,9 +313,9 @@ function sizing(item, side, start) {
     moving: true,
     move(point) {
       const dx = Math.round(point.x - start.x), dy = Math.round(point.y - start.y)
-      if (side.includes('e')) item.w = Math.max(MIN_W, Math.min(MAX_W * (item.kind ? 1 : 8), was.w + dx))
+      if (side.includes('e')) item.w = Math.max(item.kind === 'surface' ? 280 : MIN_W, Math.min(MAX_W * (item.kind ? 1 : 8), was.w + dx))
       if (side.includes('w')) { item.w = Math.max(MIN_W, was.w - dx); item.x = was.x + was.w - item.w }
-      if (side.includes('s')) item.h = Math.max(80, was.h + dy)
+      if (side.includes('s')) item.h = Math.max(item.kind === 'surface' ? 140 : 80, Math.min(2e4, was.h + dy))
       if (side.includes('n')) { item.h = Math.max(80, was.h - dy); item.y = was.y + was.h - item.h }
       redraw()
     },

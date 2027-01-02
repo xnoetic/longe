@@ -29,6 +29,7 @@ internal static class HostRoutes
         Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
+        WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
         UsageRoutes.Map(app, center);
         WiringRoutes.Map(app, access, center);
         AppWorkerRoutes.Map(app, center);
@@ -37,6 +38,7 @@ internal static class HostRoutes
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);
+        SurfaceRoutes.Map(app,center,cleaner.Home,health,borrowDesk);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>

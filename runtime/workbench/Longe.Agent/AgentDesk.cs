@@ -98,6 +98,8 @@ internal sealed class Access(string workspace,string model,long from)
 
 // W04, W05, W08. All transitions occur under this scope's lock. The lifecycle gate is only
 // reacquired in generation -> scope order. Long I/O and waiting for a decision never hold it.
+public sealed record LeaveTaskSummary(string Session, string Title, string Workspace, bool Busy,
+    string? Pending, string[] Unresolved, string? Task = null, bool Stopping = false);
 public sealed record ActiveTaskSummary(string SessionId,string TaskId,string Title,string? PendingKind);
 
 public sealed partial class AgentDesk : IAsyncDisposable
@@ -603,6 +605,33 @@ public sealed partial class AgentDesk : IAsyncDisposable
         return facts;
     }
 
+    // D-77. Reading a leave summary must not consume list notices or change session state.
+    public IReadOnlyList<LeaveTaskSummary> LeaveTasks()
+    {
+        var rows = new List<LeaveTaskSummary>();
+        lock (sync)
+        {
+            foreach (var id in log.List())
+            {
+                try
+                {
+                    var s = log.Read(id);
+                    var busy = active.TryGetValue(id, out var job);
+                    var unresolved = s.UnresolvedFor(null);
+                    if (busy || unresolved.Length != 0)
+                        rows.Add(new(id, s.ListTitle, s.Workspace, busy, job?.Pending?.Kind,
+                            unresolved.Select(d => d.Id).ToArray(), job?.Id, s.Phase == JobState.Stopping));
+                }
+                catch (Exception ex) when (ex is IOException or JsonException or DeskError or UnauthorizedAccessException)
+                {
+                    // As in ListSessions, a damaged record must not hide other sessions.
+                    rows.Add(new(id, "会话记录损坏", "", false, "damaged", []));
+                }
+            }
+        }
+        return rows;
+    }
+
     private object ListSessions()
     {
         var entries=new List<(string Id,DateTimeOffset Updated,Conversation? Conv,Note? Naming,DateTimeOffset? NamingTime,
@@ -693,8 +722,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var history=s.Events.Skip((int)input.After).Take(240).ToArray();
         var grant=view.Grant;
         var editor=ReadEditor();
-        var unresolved=s.OwnEvents.Where(e=>e.Item.Document!=null).GroupBy(e=>e.Item.Document!.Id)
-            .Select(g=>g.Last().Item.Document!).Where(d=>d.State is OperationState.Unknown or OperationState.Issuing).ToArray();
+        var unresolved=s.UnresolvedFor(null);
         var chosen=Resolve(s);
         var model=chosen?.Profile;
         var live=!s.Archived;

@@ -720,7 +720,12 @@ dialog textarea{min-height:130px}
 
 /* R-68. This caption stays outside the model's data and the renderer's style scope. */
 .generatedUi{margin:16px 0 6px;max-width:640px;isolation:isolate;min-width:0}
-.generatedUiCaption{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-tight);margin:0 0 9px 2px}
-.generatedUiCaption svg{width:15px;height:15px}
+.generatedUiCaption{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;color:var(--muted);font-size:var(--text-xs);line-height:var(--leading-tight);margin:0 0 9px 2px}
+.generatedUiSource,.generatedUiActions{display:inline-flex;align-items:center;gap:6px}
+.generatedUiSource{white-space:nowrap}
+.generatedUiSource svg{width:15px;height:15px}
+.generatedUiActions{margin-inline-start:auto;flex-wrap:wrap;justify-content:flex-end;gap:4px}
+.generatedUiActions button{border-color:var(--line);font-size:var(--text-xs);font-weight:var(--weight-medium);color:var(--ink)}
+@media(pointer:coarse){.generatedUiActions button{min-height:44px}}
 .generatedUiSurface{display:block;min-width:0;color-scheme:inherit}
 .generatedUiStatus{font-size:var(--text-sm);line-height:var(--leading-ui);color:var(--muted);margin:8px 3px 0}

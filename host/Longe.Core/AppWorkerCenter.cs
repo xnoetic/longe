@@ -61,6 +61,8 @@ public sealed partial class ApplicationCenter
         lock (crossApp)
         {
             var user = Caller(page);
+            // R-104. Only the verified Host proxy may ask for desk-to-board operations.
+            if (operation is "surfaceBoards" or "receiveSurface") throw new HostError("DENIED",403);
             var structure = page.Lease.Worker?.Operations.FirstOrDefault(o => o.Name == operation) ??
                 throw new HostError("INTERFACE_NOT_DECLARED");
             if (Worker(page.Key,page.Generation) is not { } own || !Answers(own.Worker.Current(page.Generation),false))

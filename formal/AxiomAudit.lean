@@ -113,6 +113,16 @@ import Formal
 #print axioms Formal.Views.view_events_preserve_job
 #print axioms Formal.Views.job_driven_by_executor_only
 #print axioms Formal.Views.legacy_close_stops_job_violates_r15
+#print axioms Formal.Views.forbidden_layout_always_dropped
+#print axioms Formal.Views.unknown_layout_skipped
+#print axioms Formal.Views.restore_requires_active_valid_focus
+#print axioms Formal.Views.non_active_app_drops_to_management
+#print axioms Formal.Views.missing_ws_or_focus_falls_back
+#print axioms Formal.Views.unauthorized_terminal_always_hidden
+#print axioms Formal.Views.exited_terminal_never_reconnects_or_spawns
+#print axioms Formal.Views.last_window_allows_direct_leave
+#print axioms Formal.Views.leave_never_stops_approves_or_retries
+#print axioms Formal.Views.clampSpan_within_display
 #print axioms Formal.HarnessProtocol.stale_generation_never_allows
 #print axioms Formal.HarnessProtocol.terminal_turn_never_allows
 #print axioms Formal.HarnessProtocol.no_execution_without_acceptance
@@ -1077,3 +1087,7 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+#print axioms Formal.SurfaceCopy.needs_owner
+#print axioms Formal.SurfaceCopy.board_requires_choice
+#print axioms Formal.SurfaceCopy.invalid_rejected
+#print axioms Formal.SurfaceCopy.read_only
