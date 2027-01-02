@@ -108,6 +108,13 @@ internal static class HostRoutes
                 new FolderPayload(await ProjectPicker.RunAsync(ProjectPicker.InstructionsPrompt, token)),
                 HostJsonContext.Strict.FolderPayload);
         });
+        var appUiStyles = new AppUiStyleSettings(cleaner.Home);
+        app.MapGet("/api/preferences/ui-styles", () => Results.Json(appUiStyles.Read(), HostJsonContext.Strict.AppUiStyleView));
+        app.MapPost("/api/preferences/ui-styles", (AppUiStylePatch input, HttpRequest request) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(health.Save(() => appUiStyles.Set(input)), HostJsonContext.Strict.AppUiStyleView);
+        });
         app.MapGet("/api/rail", () => Results.Json(rail.Read(), HostJsonContext.Strict.RailView));
         app.MapPost("/api/rail", (RailView input, HttpRequest request) =>
         {

@@ -889,12 +889,27 @@ process.exit(1)
   assert.match(draftText, /xnoetic\/longe#42/)
   assert.equal(await stored('2027-05-05'), '', '填入当日日志 must not auto-save')
 
-  // Reload page and confirm `vibe-config.json` tracked people persisted across restart/reload
+  // D-151: Default Qingliu style + in-app toggle to Baici persists across reload.
+  assert.equal(await frame.locator('html').getAttribute('data-style'), 'qingliu')
+  assert.equal(await frame.locator('#uiStyleSwitch [data-ui-style="qingliu"]').getAttribute('aria-checked'), 'true')
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: join(report, 'calendar-qingliu-light.png') })
+  await press(page, frame.locator('#uiStyleSwitch [data-ui-style="baici"]'))
+  await frame.locator('html[data-style="baici"]').waitFor()
+  assert.equal(await frame.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'), 'true')
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: join(report, 'calendar-baici-light.png') })
+
+  // Reload page and confirm both `vibe-config.json` tracked people and per-app Baici style persisted across reload
   await page.reload()
   await page.locator('#deskband').waitFor({ timeout: 30000 })
   await page.locator('#deskband .deskTile .deskOpen').filter({ hasText: '日历' }).click()
   const frameAfter = appFrame(page)
   await frameAfter.locator('#tabVibe').waitFor({ timeout: 20000 })
+  assert.equal(await frameAfter.locator('html').getAttribute('data-style'), 'baici', 'Calendar Baici style must persist across reload')
+  assert.equal(await frameAfter.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'), 'true')
+  await press(page, frameAfter.locator('#uiStyleSwitch [data-ui-style="qingliu"]'))
+  await frameAfter.locator('html[data-style="qingliu"]').waitFor()
   await press(page, frameAfter.locator('#tabVibe'))
   await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: 'yiqi' }).filter({ hasText: 'EanCuznaivy · Yiqi' }).waitFor()
   await frameAfter.locator('#vibePersonList .vibePersonBtn').filter({ hasText: '同事A' }).filter({ hasText: 'peer-dev' }).waitFor()

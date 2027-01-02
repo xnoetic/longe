@@ -1292,6 +1292,38 @@ async function exportIcsFile() {
 // ---- Wire Events ----
 
 const placeTabs = Controls.glide($('viewTabs'), () => $('viewTabs').querySelector('[aria-selected="true"]'))
+const placeStyleSwitch = Controls.glide($('uiStyleSwitch'), () => $('uiStyleSwitch').querySelector('[aria-checked="true"]'))
+const UI_STYLES = ['qingliu', 'baici']
+let uiStyle = 'qingliu'
+
+function applyUiStyle(next, persist = false) {
+  const style = next === 'baici' ? 'baici' : 'qingliu'
+  uiStyle = style
+  document.documentElement.dataset.style = style
+  for (const btn of $('uiStyleSwitch').querySelectorAll('[data-ui-style]')) {
+    const active = btn.dataset.uiStyle === style
+    btn.setAttribute('aria-checked', String(active))
+    btn.tabIndex = active ? 0 : -1
+  }
+  placeStyleSwitch()
+  placeTabs(true)
+  if (persist && !window.Longe.checking && typeof window.Longe.setUiStyle === 'function') {
+    void window.Longe.setUiStyle(style).catch(err => setStatus(explainError(err), 'error'))
+  }
+}
+
+for (const btn of $('uiStyleSwitch').querySelectorAll('[data-ui-style]')) {
+  btn.onclick = () => applyUiStyle(btn.dataset.uiStyle, true)
+}
+$('uiStyleSwitch').addEventListener('keydown', e => {
+  const i = UI_STYLES.indexOf(uiStyle), n = UI_STYLES.length
+  const to = { ArrowRight: (i + 1) % n, ArrowDown: (i + 1) % n, ArrowLeft: (i + n - 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key]
+  if (to == null) return
+  e.preventDefault()
+  applyUiStyle(UI_STYLES[to], true)
+  $('uiStyleSwitch').querySelector(`[data-ui-style="${UI_STYLES[to]}"]`)?.focus()
+})
+
 for (const [name, tabId] of TABS) $(tabId).onclick = () => switchTab(name)
 $('viewTabs').addEventListener('keydown', e => {
   const i = TABS.findIndex(([name]) => name === activeTab), n = TABS.length
@@ -1511,6 +1543,9 @@ window.addEventListener('longe:workspace', ({ detail }) => {
     document.documentElement.dataset.theme = detail.preferences.theme
     repaint()
   }
+  if (detail?.preferences?.uiStyle) {
+    applyUiStyle(detail.preferences.uiStyle, false)
+  }
   if (!detail?.calendarUpdated || window.Longe.checking || window.Longe.signal.aborted) return
   if (detail.calendarUpdated.openToday) {
     switchTab('calendar')
@@ -1705,7 +1740,9 @@ Vibe?.init({
     setStatus('已将 Vibe Coding 痕迹填入当日日志草稿，确认后点击保存。', 'ok')
   }
 })
+applyUiStyle(window.Longe?.uiStyle || document.documentElement.dataset.style || 'qingliu', false)
 placeTabs()
+placeStyleSwitch(true)
 window.Longe.draft?.onFlush(flushCalScratchNow)
 window.Longe.ready()
 // Keep input locked until the previous date and its draft have both been read (A-188).

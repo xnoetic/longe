@@ -95,6 +95,7 @@ try
         empty.MapGet("/api/state", () => Results.Json(new CenterView("management", [],
             new RuntimeView(true, 0, 0, 0, 0, [], []), false, "READ_ONLY", new LaunchPlan(null, "management"), [], []), HostJsonContext.Strict.CenterView));
         empty.MapGet("/api/preferences", () => Results.Json(new ShellPreferences(false, 0), HostJsonContext.Strict.ShellPreferences));
+        empty.MapGet("/api/preferences/ui-styles", () => Results.Json(new AppUiStyleView(new Dictionary<string, string>(StringComparer.Ordinal), 0), HostJsonContext.Strict.AppUiStyleView));
         empty.MapGet("/api/rail", () => Results.Json(new RailView("project", "updated", "hide", [], [], 0), HostJsonContext.Strict.RailView));
         empty.MapGet("/api/rail/groups", () => Results.Json(new RailGroupView([], 0), HostJsonContext.Strict.RailGroupView));
         empty.MapGet("/api/remote", () => Results.Json(RemoteAccessState.Default, HostJsonContext.Strict.RemoteAccessState));

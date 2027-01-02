@@ -37,9 +37,9 @@
 
 [从桌面开始](../docs/agent.md) · [服务边界](../delivery/README.md) · [选择与批准](../semantics/workbench/03-rules.md) · [技能库](../semantics/skills/02-scenarios.md) · [拾页笔记](../semantics/shiye/02-scenarios.md) · [日历](../semantics/calendar/02-scenarios.md) · [账本](../semantics/ledger/02-scenarios.md) · [GitHub](../semantics/github/02-scenarios.md)
 
-## 工作台内的白瓷组件（R-68）
+## 工作台内的 Longe UI 组件（R-68、D-151）
 
-[白瓷](https://github.com/xnoetic/longe-ui)的目录、十份样例、说明、绘制器和许可按固定版本随源码提交。`node tools/package/baici.mjs --check` 只核对本地文件。维护者更新时，先在受信的组件库检出里完成依赖安装，再调整脚本中的提交号，运行 `node tools/package/baici.mjs --sync ../longe-ui`，同步核对校验器和样例，按上文更新工作台开发样例。日常使用不下载代码。
+[Longe UI](https://github.com/xnoetic/longe-ui)（默认清琉风格，保留白瓷切换）的目录、十份样例、说明、绘制器和许可按固定版本随源码提交。`node tools/package/baici.mjs --check` 只核对本地文件。维护者更新时，先在受信的组件库检出里完成依赖安装，再调整脚本中的提交号，运行 `node tools/package/baici.mjs --sync ../longe-ui`，同步核对校验器和样例，按上文更新工作台开发样例。日常使用不下载代码。
 
 ## 白板里的交互卡片
 

@@ -105,20 +105,30 @@ internal static class SurfaceAppPacker
         var title = WebUtility.HtmlEncode(name);
         return $$"""
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-style="qingliu">
 <head>
 <meta charset="utf-8">
 <title>{{title}}</title>
 <style>
-:root{color-scheme:light;--bg:light-dark(oklch(.936 .0085 226),oklch(.17 .017 243));--soft:light-dark(oklch(.452 .019 232),oklch(.768 .015 235));--warn:light-dark(oklch(.47 .16 26),oklch(.755 .125 28))}
+:root{color-scheme:light;--bg:light-dark(oklch(.98 .004 85),oklch(.165 .011 240));--well:light-dark(oklch(.946 .006 85),oklch(.178 .012 240));--card:light-dark(oklch(1 0 0),oklch(.215 .013 240));--line:light-dark(oklch(.896 .008 85),oklch(.3 .014 240));--ink:light-dark(oklch(.21 .01 85),oklch(.935 .007 240));--soft:light-dark(oklch(.46 .01 85),oklch(.77 .012 240));--warn:light-dark(oklch(.47 .16 26),oklch(.75 .125 26))}
+:root[data-style=baici]{--bg:light-dark(oklch(.936 .0085 226),oklch(.17 .017 243));--well:light-dark(oklch(.9 .0115 226),oklch(.15 .017 243));--card:light-dark(oklch(.995 .0015 226),oklch(.276 .026 243));--line:light-dark(oklch(.3 .03 232/.16),oklch(1 0 0/.12));--ink:light-dark(oklch(.232 .019 232),oklch(.94 .007 235));--soft:light-dark(oklch(.452 .019 232),oklch(.768 .015 235));--warn:light-dark(oklch(.47 .16 26),oklch(.755 .125 28))}
 *{box-sizing:border-box}
-body{margin:0;min-height:100dvh;background:var(--bg);padding:20px 22px 28px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);padding:16px 22px 28px;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+.bar{max-width:720px;margin:0 auto 12px;display:flex;align-items:center;justify-content:flex-end}
+.sw{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line)}
+:root[data-style=baici] .sw{border-radius:99px}
+.sw button{appearance:none;border:0;background:none;color:var(--soft);font:inherit;font-size:12px;font-weight:500;line-height:1.35;min-height:26px;padding:0 10px;border-radius:7px;cursor:pointer}
+:root[data-style=baici] .sw button{border-radius:99px}
+.sw button:hover{color:var(--ink)}
+.sw button[aria-checked=true]{background:var(--card);color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--line),0 1px 2px rgb(0 0 0/.06)}
+.sw button:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
 main{max-width:720px;margin:0 auto}
 #s{max-width:720px;margin:12px auto 0;padding:0 4px;min-height:20px;font-size:12px;color:var(--soft)}
 #s.err{color:var(--warn)}
 </style>
 </head>
 <body>
+<div class="bar"><div class="sw" id="uiStyleSwitch" role="radiogroup" aria-label="界面风格"><button type="button" role="radio" data-ui-style="qingliu" aria-checked="true">清琉</button><button type="button" role="radio" data-ui-style="baici" aria-checked="false" tabindex="-1">白瓷</button></div></div>
 <main id="v"></main>
 <p id="s" role="status"></p>
 <script type="application/json" id="d">{{safeSurfaceJson}}</script>
@@ -131,7 +141,45 @@ const L=window.Longe,say=document.getElementById('s'),host=document.getElementBy
 const spec=JSON.parse(document.getElementById('d').textContent);
 const setTheme=t=>{const dark=t==='dark';document.documentElement.dataset.theme=dark?'dark':'light';document.documentElement.style.colorScheme=dark?'dark':'light'};
 setTheme(L.theme);
-addEventListener('longe:workspace',e=>{if(e.detail?.preferences?.theme)setTheme(e.detail.preferences.theme)});
+const tree=host.attachShadow({mode:'open'});
+const style=document.createElement('style');
+style.textContent=baiciRenderer.style;
+const panel=document.createElement('div');
+panel.className='slab';
+tree.append(style,panel);
+const styleBox=document.getElementById('uiStyleSwitch');
+const styleBtns=[...styleBox.querySelectorAll('[data-ui-style]')];
+const styleOrder=['qingliu','baici'];
+let curStyle='qingliu';
+const applyStyle=s=>{
+  const next=s==='baici'?'baici':'qingliu';
+  curStyle=next;
+  document.documentElement.dataset.style=next;
+  if(next==='baici')panel.dataset.style='baici';
+  else delete panel.dataset.style;
+  for(const b of styleBtns){const on=b.dataset.uiStyle===next;b.setAttribute('aria-checked',String(on));b.tabIndex=on?0:-1;}
+};
+const pickStyle=async s=>{
+  const next=s==='baici'?'baici':'qingliu';
+  applyStyle(next);
+  if(typeof L.setUiStyle==='function'&&!L.checking){
+    try{await L.setUiStyle(next)}catch{}
+  }
+};
+applyStyle(L.uiStyle||document.documentElement.dataset.style);
+for(const b of styleBtns){b.addEventListener('click',()=>pickStyle(b.dataset.uiStyle));}
+styleBox.addEventListener('keydown',e=>{
+  const i=styleOrder.indexOf(curStyle),n=styleOrder.length;
+  const to={ArrowRight:(i+1)%n,ArrowDown:(i+1)%n,ArrowLeft:(i+n-1)%n,ArrowUp:(i+n-1)%n,Home:0,End:n-1}[e.key];
+  if(to==null)return;
+  e.preventDefault();
+  void pickStyle(styleOrder[to]);
+  styleBtns[to]?.focus();
+});
+addEventListener('longe:workspace',e=>{
+  if(e.detail?.preferences?.theme)setTheme(e.detail.preferences.theme);
+  if(e.detail?.preferences?.uiStyle)applyStyle(e.detail.preferences.uiStyle);
+});
 const tell=(text,err=false)=>{say.textContent=text;say.classList.toggle('err',err)};
 const initial=spec.dataModel;
 let rev=0,timer=null,busy=false,again=false,last=null,frozen=false;
@@ -164,12 +212,6 @@ const save=async()=>{
     if(again){again=false;save()}
   }
 };
-const tree=host.attachShadow({mode:'open'});
-const style=document.createElement('style');
-style.textContent=baiciRenderer.style;
-const panel=document.createElement('div');
-panel.className='slab';
-tree.append(style,panel);
 const mount=()=>baiciRenderer.mount(panel,spec,{
   onChange:next=>{
     last=next;

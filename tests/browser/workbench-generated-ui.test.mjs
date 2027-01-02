@@ -214,7 +214,14 @@ test('S-100 S-101 S-102 / generated answers, one correction, draft-only buttons 
   const section=generated(desk,loanText)
   await section.getByText('Agent 画的',{exact:true}).waitFor()
   assert.equal(await section.count(),1)
-  assert.ok(await section.locator('div.generatedUiSurface').evaluate(el=>el.shadowRoot?.mode==='open'))
+  assert.equal(await section.locator('#uiStyleSwitch').count(),0,'in-chat A2UI must stay fixed to Qingliu without a style switcher')
+  const surfaceSkin=await section.locator('div.generatedUiSurface').evaluate(el=>{
+    const slab=el.shadowRoot?.querySelector('.slab')
+    return { open: el.shadowRoot?.mode==='open', styleAttr: slab?.getAttribute('data-style')||null, radius: slab ? getComputedStyle(slab).borderRadius : '' }
+  })
+  assert.equal(surfaceSkin.open,true)
+  assert.equal(surfaceSkin.styleAttr,null,'in-chat A2UI must render Qingliu by default')
+  assert.equal(surfaceSkin.radius,'14px','in-chat A2UI slab must use Qingliu 14px radius')
   await waitText(payment(section),'3,547.85')
   assert.equal(await amount(section).inputValue(),'80')
   const beforeEdit=model.bodies.length

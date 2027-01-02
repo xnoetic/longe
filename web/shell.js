@@ -485,6 +485,25 @@ let preferences={revision:-1,showTutorial:false,themeMode:null,showLandscape:tru
   repeatedCallThreshold:20,reasoningLoopMinSpan:4000,runawayArgsWindow:16384,streamIdleTimeoutSeconds:60,streamAbsoluteTimeoutMinutes:60}
 // R-63. Paint immediately, but only a Host acknowledgement can replace this fallback.
 let confirmedPreferences = preferences
+// D-151. Per-app UI style overrides ("qingliu" default, optional "baici"), synced via Host profile.
+let appUiStyles = {}
+const uiStyleFor = appId => (appId && appUiStyles[appId] === 'baici' ? 'baici' : 'qingliu')
+function syncAppUiStyles() {
+  for (const page of pages.values()) {
+    if (!page.port || page.expired || !page.appId) continue
+    const next = uiStyleFor(page.appId)
+    if (page.uiStyle === next) continue
+    page.uiStyle = next
+    page.port.postMessage({ preferences: { uiStyle: next } })
+  }
+}
+async function readAppUiStyles() {
+  try {
+    const view = await api('preferences/ui-styles')
+    appUiStyles = view?.styles && typeof view.styles === 'object' ? { ...view.styles } : {}
+    syncAppUiStyles()
+  } catch { /* Keep the last known per-app UI styles when read fails. */ }
+}
 // The host path of the user instructions folder stays in the trusted shell; sandboxed pages never get it (D-83).
 // Neither do the marks of reminders the owner turned down (R-50), host window geometry (R-63),
 // nor host runtime guard thresholds (D-108).
@@ -2476,10 +2495,12 @@ function moduleDocument(html) {
     `<script>document.documentElement.dataset.theme='${dark ? 'dark' : 'light'}'</script>` + html.replace(/<!doctype html>/i,'')
 }
 
-function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='',hasRightPanel=false) {
+function applicationDocument(html,nonce,checking,startNew=false,workbench=false,identity='',hasRightPanel=false,uiStyle='qingliu') {
+  const safeStyle = uiStyle === 'baici' ? 'baici' : 'qingliu'
   const bridge = `${applicationPolicy}
     <script>(() => {
       document.documentElement.dataset.theme = '${dark ? 'dark' : 'light'}'
+      document.documentElement.dataset.style = '${safeStyle}'
       const pending = new Map()
       // S-5, A-33. Cooperative cleanup belongs to this document. Host access still
       // goes through R-7 on every call, independently of whether the page cooperates.
@@ -2785,11 +2806,12 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
       window.addEventListener('pointerdown',e=>{ if (e.isTrusted) notifyPointer(true,true) },{capture:true,passive:true})
       document.addEventListener('pointerleave',()=>{ lastPointer = 0 },true)
       Object.defineProperty(window,'Longe',{value:Object.freeze({
-        signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
+        signal:lifetime.signal, checking, theme:'${dark?'dark':'light'}', uiStyle:'${safeStyle}', startNew:${startNew}, showTutorial:${!checking && preferences.showTutorial},
         hasRightPanel:${!!hasRightPanel},
         identity:${JSON.stringify(checking ? '' : (identity || ''))},
         sendShortcut:'${preferences.sendShortcut==='mod-enter'?'mod-enter':'enter'}',
         chatWidth:'${preferences.chatWidth==='wide'?'wide':'standard'}',
+        setUiStyle:style=>call('setUiStyle',{style}),
         service:(operation,input={})=>call('service',operation,input),
         present:(view,session,task,material,anchor)=>call('authority',view,{session,task,material,anchor}),
         clear:()=>{ available.then(port => { if (!lifetime.signal.aborted) port.postMessage({ blank:true }) }) },
@@ -3895,6 +3917,22 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         } catch { reply({value:false}) }
         return
       }
+      if (operation==='setUiStyle') {
+        if (target.expired || (target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        const style = data.text?.style
+        if (style !== 'qingliu' && style !== 'baici') return reply({error:'BAD_INPUT'})
+        if (typeof app.id !== 'string' || !app.id) return reply({error:'BAD_INPUT'})
+        try {
+          const saved = await api('preferences/ui-styles', { appId: app.id, style })
+          appUiStyles = saved?.styles && typeof saved.styles === 'object' ? { ...saved.styles } : {}
+          syncAppUiStyles()
+          changes.postMessage('appUiStyles')
+          reply({ value: { style: uiStyleFor(app.id) } })
+        } catch (e) {
+          reply({ error: e.code || 'UNAVAILABLE' })
+        }
+        return
+      }
       if (operation==='surfaceCopy') {
         const current=()=>target===homePage() && !target.expired && (target===active || target===companion) &&
           target.selected===data.text?.session
@@ -4224,7 +4262,9 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
     target.port = null
   })
   const selfIdentity = app.id && app.installation?.fingerprint ? app.id + '@' + app.installation.fingerprint : ''
-  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity,app.key===snapshot.home?.key)
+  target.appId = app.id || ''
+  target.uiStyle = uiStyleFor(target.appId)
+  frame.srcdoc = applicationDocument(payload.html,nonce,false,startNew,app.key===snapshot.home?.key,selfIdentity,app.key===snapshot.home?.key,target.uiStyle)
   pane.append(banner,conflictBanner,frame)
   el('surface').append(pane)
   activate(target,side,keepRailFocus && railKeys.held)
@@ -5685,7 +5725,7 @@ async function openWindow(home) {
   if (!retry.hidden) el('hint').textContent = '正在连接…'
   windowPhase = home ? 'launching' : 'booting'
   try {
-    const [state] = await Promise.all([api('state'),readPreferences(),readRail(),readRailGroups(),readPacking(),readLoopback(),readAccounts(),remote.refresh()])
+    const [state] = await Promise.all([api('state'),readPreferences(),readAppUiStyles(),readRail(),readRailGroups(),readPacking(),readLoopback(),readAccounts(),remote.refresh()])
     if (connection.ended) return
     // R-61. This isolated Host has never held a profile lease. A damaged
     // existing profile has view=diagnostics and retains the recovery UI.
@@ -5830,6 +5870,7 @@ if (!isDetachedWindow) {
     if (event.data?.type === 'saved') { deskband.saved(event.data.key);return }
     if (event.data?.type === 'desk' && event.data.name === 'agents') { window.focus();deskband.addAgent().catch(report);return }
     if (event.data==='preferences') { readPreferences();return }
+    if (event.data==='appUiStyles') { readAppUiStyles();return }
     if (event.data==='packing') { readPacking().catch(report);return }
     if (event.data==='loopback') { readLoopback().then(() => settingsPage.sync({reason:'state'})).catch(report);return }
     if (event.data==='rail') { readRail();return }

@@ -337,7 +337,9 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   await saved(frame)
   assert.ok(readDiskLedger()?.ledger?.entries?.some(e => e.name === '断写重试测试'))
 
-  // A-8: Dark and light theme follow Longe Host settings; capture screenshots for human/agent review.
+  // A-8 & D-151: Default Qingliu style + dark/light themes + per-app Baici toggle & reload persistence.
+  assert.equal(await frame.locator('html').getAttribute('data-style'), 'qingliu')
+  assert.equal(await frame.locator('#uiStyleSwitch [data-ui-style="qingliu"]').getAttribute('aria-checked'), 'true')
   const setTheme = async (id, theme, file) => {
     await page.locator('#openSettings').click()
     await page.locator('#settingsTab-appearance').click()
@@ -350,6 +352,31 @@ test('D-143 / Ledger S-1 to S-6 in Longe: empty start, Glaze Vessel, quick entry
   }
   await setTheme('#themeDark', 'dark', 'ledger-dark.png')
   await setTheme('#themeLight', 'light', 'ledger-light.png')
+
+  // Switch Ledger to Baici and verify persistence across reload AND independence from Calendar.
+  await frame.locator('#uiStyleSwitch [data-ui-style="baici"]').click()
+  await frame.locator('html[data-style="baici"]').waitFor()
+  assert.equal(await frame.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'), 'true')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: join(report, 'ledger-baici-light.png') })
+  await page.reload()
+  await page.locator('#layout:not([hidden])').waitFor({ timeout: 30000 })
+  await page.locator('#deskband').waitFor({ timeout: 30000 })
+  frame = await enterLedger(page)
+  assert.equal(await frame.locator('html').getAttribute('data-style'), 'baici', 'Ledger Baici style must persist across reload')
+  assert.equal(await frame.locator('#uiStyleSwitch [data-ui-style="baici"]').getAttribute('aria-checked'), 'true')
+
+  // Opening Calendar confirms Ledger's Baici choice did not leak to Calendar.
+  const calTile = page.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '日历' })
+  if (await calTile.count()) {
+    await calTile.click()
+    const calFrame = appFrame(page)
+    await calFrame.locator('#uiStyleSwitch').waitFor({ timeout: 20000 })
+    assert.equal(await calFrame.locator('html').getAttribute('data-style'), 'qingliu', 'Calendar must stay on Qingliu independently')
+    frame = await enterLedger(page)
+  }
+  await frame.locator('#uiStyleSwitch [data-ui-style="qingliu"]').click()
+  await frame.locator('html[data-style="qingliu"]').waitFor()
 
   // R-5: a used ledger is only replaced after a second click, and can go back to an empty one.
   await frame.locator('#sampleBtn', { hasText: '重置与恢复' }).click()

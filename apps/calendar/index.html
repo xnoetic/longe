@@ -19,6 +19,10 @@
     </div>
     <p id="statusLine" class="statusLine" role="status" aria-live="polite"></p>
     <div class="tools">
+      <div class="seg styleSwitch" id="uiStyleSwitch" role="radiogroup" aria-label="界面风格">
+        <button type="button" role="radio" data-ui-style="qingliu" aria-checked="true">清琉</button>
+        <button type="button" role="radio" data-ui-style="baici" aria-checked="false" tabindex="-1">白瓷</button>
+      </div>
       <button type="button" id="exportIcsBtn" class="tool" aria-label="导出 .ics 日历文件" data-tip="导出 .ics 日历文件" hidden><svg class="i" data-i="export"></svg></button>
       <div class="search" id="searchBar" role="search" data-tip="搜索">
         <svg class="i" data-i="search"></svg>

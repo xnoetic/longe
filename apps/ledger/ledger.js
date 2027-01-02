@@ -23,6 +23,7 @@ const ui = {
   activeAcct: 0,
   flipped: false,
   dark: false,
+  style: 'qingliu',
   privateMode: false,
   entrySeal: null,
   entryAmount: 50,
@@ -310,7 +311,7 @@ function updatePlate(tray, instant = false) {
   if (!tray) return
   allTrays.add(tray)
   const plate = tray.querySelector('.plate')
-  const active = tray.querySelector('[aria-selected="true"], [aria-pressed="true"]')
+  const active = tray.querySelector('[aria-selected="true"], [aria-pressed="true"], [aria-checked="true"]')
   if (!plate || !active || !active.offsetWidth) return
   if (instant) plate.style.transition = 'none'
   plate.style.opacity = '1'
@@ -1193,6 +1194,27 @@ function useTheme(theme) {
   vessel.setDark(ui.dark)
 }
 
+const UI_STYLES = ['qingliu', 'baici']
+function useUiStyle(style, persist = false) {
+  const next = style === 'baici' ? 'baici' : 'qingliu'
+  ui.style = next
+  document.documentElement.dataset.style = next
+  const box = byId('uiStyleSwitch')
+  if (box) {
+    box.querySelectorAll('[data-ui-style]').forEach(btn => {
+      const active = btn.dataset.uiStyle === next
+      btn.setAttribute('aria-checked', String(active))
+      btn.tabIndex = active ? 0 : -1
+    })
+    updatePlate(box)
+  }
+  allTrays.forEach(tr => { if (tr !== box) updatePlate(tr, true) })
+  vessel.setStyle(next)
+  if (persist && typeof Longe !== 'undefined' && !Longe.checking && typeof Longe.setUiStyle === 'function') {
+    void Longe.setUiStyle(next).catch(() => {})
+  }
+}
+
 function togglePrivacy() {
   ui.privateMode = !ui.privateMode
   document.body.classList.toggle('is-private', ui.privateMode)
@@ -1426,6 +1448,17 @@ function loadSampleNow() {
 // ---- 事件绑定 ----
 
 byId('brandBtn').addEventListener('click', () => switchTab(0))
+document.querySelectorAll('#uiStyleSwitch [data-ui-style]').forEach(btn => {
+  btn.addEventListener('click', () => useUiStyle(btn.dataset.uiStyle, true))
+})
+byId('uiStyleSwitch')?.addEventListener('keydown', e => {
+  const i = UI_STYLES.indexOf(ui.style), n = UI_STYLES.length
+  const to = { ArrowRight: (i + 1) % n, ArrowDown: (i + 1) % n, ArrowLeft: (i + n - 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[e.key]
+  if (to == null) return
+  e.preventDefault()
+  useUiStyle(UI_STYLES[to], true)
+  byId('uiStyleSwitch').querySelector(`[data-ui-style="${UI_STYLES[to]}"]`)?.focus()
+})
 document.querySelectorAll('#mainNav [data-tab]').forEach(b => b.addEventListener('click', () => switchTab(Number(b.dataset.tab))))
 document.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => switchTab(Number(b.dataset.goto))))
 
@@ -1625,18 +1658,22 @@ document.addEventListener('visibilitychange', () => {
 })
 addEventListener('pagehide', () => { if (storeState.dirty && !storeState.problem) saveNow() })
 addEventListener('focus', refreshOnFocus)
-addEventListener('longe:workspace', event => useTheme(event.detail?.preferences?.theme))
+addEventListener('longe:workspace', event => {
+  useTheme(event.detail?.preferences?.theme)
+  if (event.detail?.preferences?.uiStyle) useUiStyle(event.detail.preferences.uiStyle, false)
+})
 
 renderQuickSeals()
 mountCardsForTab(false)
 renderDeckDots()
 refreshAllStats()
 requestAnimationFrame(() => {
-  ;['mainNav', 'modeTray', 'earnTray', 'periodTray'].forEach(id => updatePlate(byId(id), true))
+  ;['uiStyleSwitch', 'mainNav', 'modeTray', 'earnTray', 'periodTray'].forEach(id => updatePlate(byId(id), true))
 })
 
 if (typeof Longe !== 'undefined') {
   useTheme(Longe.theme)
+  useUiStyle(Longe.uiStyle || document.documentElement.dataset.style || 'qingliu', false)
   if (Longe.checking) {
     renderSavedStatus()
     Longe.ready()
@@ -1645,5 +1682,6 @@ if (typeof Longe !== 'undefined') {
     bootFromWorker()
   }
 } else {
+  useUiStyle(document.documentElement.dataset.style || 'qingliu', false)
   renderSavedStatus()
 }

@@ -108,6 +108,8 @@ namespace Longe.Host.Tests;
 // route: GET /api/preferences
 // route: POST /api/preferences
 // route: POST /api/preferences/instructions-folder
+// route: GET /api/preferences/ui-styles
+// route: POST /api/preferences/ui-styles
 // route: GET /api/rail
 // route: GET /api/rail/groups
 // route: POST /api/rail/groups

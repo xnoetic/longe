@@ -1,18 +1,11 @@
-// S-9, S-10, R-14. Each mounted copy has its own model. Nothing here calls an Agent or the source conversation.
-// Visual overrides are scoped to a single card. Reuse the component geometry and the board's existing tokens.
+// S-9, S-10, R-14, D-151. Each mounted copy has its own model. Nothing here calls an Agent or the source conversation.
+// Visual overrides scope the Qingliu surface cleanly inside a whiteboard card without double chrome.
 const boardSurfaceStyle = [
-  ':host { font:inherit; color:var(--text); --ink:var(--text); --soft:var(--muted); --face:var(--surface); --well:var(--sunken); --edge:var(--control); --block:var(--surface); --lift:var(--surface); --top:var(--surface); --red:var(--accent); --seal:var(--accent); --over:var(--warn); --g1:var(--ok); --g2:var(--ok); --sh-slab:none; --sh-up:none; --sh-well:inset 0 0 0 1px var(--line); --sh-deep:var(--sh-well); --sh-key:inset 0 0 0 1px var(--control); --sh-press:var(--sh-well); --glow:transparent; --rim:transparent }',
+  ':host { font:inherit; color:var(--text); --ink:var(--text); --soft:var(--muted); --face:var(--surface); --well:var(--sunken); --edge:var(--control); --block:var(--surface); --lift:var(--surface); --top:var(--surface); --red:var(--accent); --seal:var(--accent); --over:var(--warn); --g1:var(--ok); --g2:var(--ok); --cut:var(--line) }',
   '.slab { padding:0; background:none; border-radius:0; box-shadow:none }',
   '.stat.main .drums,.stat.main .read>em { display:none }',
   '.stat.main .read>.vh { position:static; width:auto; height:auto; clip-path:none; white-space:normal; font-size:var(--text-xl); font-weight:var(--weight-semibold); font-variant-numeric:tabular-nums; overflow-wrap:anywhere }',
-  '.tray,.in,.pull,.cells>label,.btn,.sld input { border-radius:var(--r) }',
   '.slab .col:not(.g-sm):not(.g-lg) { gap:14px }',
-  '.sld input { height:30px; --fill:calc(10px + (100% - 20px)*var(--p,0)) }',
-  '.sld input::-webkit-slider-runnable-track { height:8px; border-radius:4px }',
-  '.sld input::-webkit-slider-thumb { width:20px; height:20px; margin-top:-6px; border-radius:50%; background:var(--surface); border:2px solid var(--ok); box-shadow:none }',
-  '.sld input::-moz-range-track { height:8px; border-radius:4px }',
-  '.sld input::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:var(--surface); border:2px solid var(--ok); box-shadow:none }',
-  '.rule { margin-inline:10px }',
   '.btn:disabled { cursor:default }',
   '.unsaved { margin:10px 0 0; color:var(--warn); font-size:var(--text-sm) }',
 ].join('\n')
