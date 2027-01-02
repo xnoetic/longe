@@ -106,7 +106,9 @@ async function api(path, body, raw = false, started = null) {
     redirect:'error', headers, cache:'no-store',
     signal:started ? null : AbortSignal.timeout(['picker','developer/folder','preferences/instructions-folder'].includes(path) ? 120000 :
       // R-38. Trying a version may wait for the program in use to go and then for the new one to come up.
-      ['usage','actions','worker/retry'].includes(path) ? 50000 : 15000) }
+      ['usage','actions','worker/retry'].includes(path) ? 50000 :
+      // Calendar R-8. One busy account takes dozens of paged GitHub searches; 15 seconds would cut it off mid-way.
+      path === 'calendar/vibe/query' ? 180000 : path === 'calendar/vibe/status' ? 20000 : 15000) }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     opts.body = raw ? body : JSON.stringify(body)
@@ -2631,8 +2633,11 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         replayMaterial:(session,uri,acceptedSeq,open)=>call('replayMaterial',{session,uri,acceptedSeq,open}),
         captureNote:(session,answerSeq)=>call('noteCapture',{session,answerSeq}),
         copyGeneratedUi:(action,session,answerSeq,state)=>call('surfaceCopy',{action,session,answerSeq,state}),
-        // D-121. Host-trusted Calendar <-> Memory, Footprint, Session & Reminder confirmation bridges.
+        // D-121, D-138. Host-trusted Calendar <-> Memory, Footprint, Vibe Coding Traces, Session & Reminder confirmation bridges.
         calendarFootprint:date=>call('calendarFootprint',{date}),
+        calendarVibeStatus:()=>call('calendarVibeStatus',{}),
+        calendarVibeQuery:payload=>call('calendarVibeQuery',payload),
+        calendarOpenGithubUrl:url=>call('calendarOpenGithubUrl',{url}),
         calendarSaveToMemory:payload=>call('calendarSaveToMemory',payload),
         calendarDistillWithAgent:payload=>call('calendarDistillWithAgent',payload),
         calendarOpenSession:sessionId=>call('calendarOpenSession',{sessionId}),
@@ -3427,7 +3432,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
         return
       }
-      if (operation==='calendarFootprint' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
+      if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
         const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
@@ -3437,7 +3442,29 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
           catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
           return
         }
+        if (operation === 'calendarVibeStatus') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          try { reply({value:await api('calendar/vibe/status')}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
+        if (operation === 'calendarVibeQuery') {
+          if (target !== active && target !== companion) return reply({error:'DENIED'})
+          const payload = data.text && typeof data.text === 'object' ? data.text : null
+          const date = typeof payload?.date === 'string' ? payload.date.trim() : ''
+          if (!/^20\d{2}-\d{2}-\d{2}$/.test(date)) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/query', payload)}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE', ...(typeof e.detail === 'string' && e.detail ? {detail:e.detail} : {})}) }
+          return
+        }
         if ((target !== active && target !== companion) || !userActed()) return reply({error:'DENIED'})
+        if (operation === 'calendarOpenGithubUrl') {
+          const url = typeof data.text?.url === 'string' ? data.text.url.trim() : ''
+          if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048) return reply({error:'BAD_INPUT'})
+          try { reply({value:await api('calendar/vibe/open', { url })}) }
+          catch (e) { reply({error:e.code || 'UNAVAILABLE'}) }
+          return
+        }
         if (operation === 'calendarExportIcs') {
           const text = typeof data.text?.text === 'string' ? data.text.text : ''
           if (!text || text.length > 2 * 1024 * 1024 || !text.startsWith('BEGIN:VCALENDAR')) return reply({error:'BAD_INPUT'})

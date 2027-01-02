@@ -844,6 +844,15 @@ import Formal
 #print axioms Formal.LeadLegion.objective_pass_implies_clean_and_host_zero
 #print axioms Formal.LeadLegion.auto_exec_blocks_every_remote_push
 #print axioms Formal.LeadLegion.rev_strips_history_and_differs_from_blind_tester
+#print axioms Formal.LeadLegion.dependency_cycle_always_denied
+#print axioms Formal.LeadLegion.speculative_dispatch_before_upstream_done_denied
+#print axioms Formal.LeadLegion.dependency_dispatch_allow_iff
+#print axioms Formal.LeadLegion.rework_invalidates_dependent_done_child
+#print axioms Formal.LeadLegion.rework_preserves_independent_done_branch
+#print axioms Formal.LeadLegion.stale_upstream_is_not_done_and_not_inflight
+#print axioms Formal.LeadLegion.stale_candidate_or_upstream_never_passes
+#print axioms Formal.LeadLegion.version_bound_tamper_always_manual_review
+#print axioms Formal.LeadLegion.version_bound_pass_requires_fresh_and_clean_host_zero
 #print axioms Formal.TurnSteering.countId_nil
 #print axioms Formal.TurnSteering.countId_append
 #print axioms Formal.TurnSteering.countId_singleton
@@ -1092,6 +1101,19 @@ import Formal
 #print axioms Formal.ExternalPublish.unknown_outcome_blocks_all_sends
 #print axioms Formal.ExternalPublish.query_remote_is_readonly_and_settles
 #print axioms Formal.ExternalPublish.edit_after_confirm_preserves_ticket_and_marks_not_current
+
+-- M9 06 (#70) Capability Ledger, Zero-Real-Spend Heterogeneous Admission, Emergence Sandbox & Shadow Economy (CR-21..CR-23)
+#print axioms Formal.CapabilityEconomy.graph_edge_never_grants_authority
+#print axioms Formal.CapabilityEconomy.revoked_capability_never_visible_on_rebuild
+#print axioms Formal.CapabilityEconomy.capability_visible_iff_authorized_and_unrevoked
+#print axioms Formal.CapabilityEconomy.smart_routing_enabled_always_denied
+#print axioms Formal.CapabilityEconomy.nonzero_real_money_always_denied
+#print axioms Formal.CapabilityEconomy.silent_model_switch_always_denied
+#print axioms Formal.CapabilityEconomy.emergence_forbids_self_appointment_and_escalation
+#print axioms Formal.CapabilityEconomy.emergence_forbids_budget_overflow
+#print axioms Formal.CapabilityEconomy.emergence_no_gain_discards
+#print axioms Formal.CapabilityEconomy.shadow_economy_forbids_real_wallet_spend_or_revenue
+#print axioms Formal.CapabilityEconomy.shadow_economy_halts_on_mismatch_or_budget_overflow
 #print axioms Formal.SurfaceCopy.needs_owner
 #print axioms Formal.SurfaceCopy.board_requires_choice
 #print axioms Formal.SurfaceCopy.invalid_rejected
