@@ -436,6 +436,20 @@ internal sealed class Journal(string root, string identity, TimeProvider clock,
         return session;
     }
 
+    internal bool Occupied(string id)=>LocalPathProbe.InspectKind(FileAt(id))!=null || LocalPathProbe.InspectKind(HeadAt(id))!=null;
+
+    // CR-33. A Lead's child is always new. It never adopts a conversation that is already there.
+    internal Conversation CreateChild(string id,string? workspace,string? project,bool incognito)
+    {
+        Own();
+        Wire.RequireId(id);
+        RequireWritableFor(id,SessionDeletionConcurrentOp.Create);
+        if (Occupied(id)) throw new DeskError("CONFLICT");
+        var session=new Conversation(id);
+        Append(session,new Note("created",Model:"",Workspace:workspace,Project:project,Incognito:incognito ? true : null));
+        return session;
+    }
+
     // D-28. Seal one verified, inclusive turn boundary. Publish once, so no partial
     // prefix can become a sendable conversation, even if the projection write is lost.
     internal Conversation Fork(Conversation source,string id,long through)
