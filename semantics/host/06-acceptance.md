@@ -405,3 +405,18 @@
 | A-193 | S-109、R-104 | 在月供中把 80 万调成 85 万再留着，重启 | 案头仍是 85 万，原回答从 80 万开始。未安装应用，未调用模型。 |
 | A-194 | S-110、R-104 | 两窗先后保存，按旧修订移除 | 后一次被拒。按新修订确认移除，白板和对话不受影响。 |
 | A-195 | S-111、R-104 | 取消选板、伪造字段、停用白板、原修订过期或未确认无痕副本 | 不新增卡片。合法选择只写入目标一次。 |
+
+## 个人远程守护进程与直连工作台验收（M18，#422、#423）
+
+依据 [D-141](../decisions.md) 与[规则](03-rules.md#个人远程守护进程与直连工作台m18422423) R-105 至 R-110，跳过 PR #421 在用的 A-187 至 A-195。
+
+| 样例 | 场景与规则 | 期望 |
+| --- | --- | --- |
+| A-196 | S-112，R-73、R-105、R-110 | 开启 `RemoteDaemonServer`（`:17311`）前后，`LocalServer`（`127.0.0.1:17310`）对非 `127.0.0.1` 的 `Host`、`RemoteIpAddress` 与非法 `Origin` 仍 100% 返 `403 INVALID_TARGET`；远程端口访问 `/api/ticket`、`/api/terminal`、`/api/developer`、`/api/accounts` 一律 `404`（物理未挂载）。非回环地址启 `--behind-tls-proxy` 启动即拒；`0.0.0.0` 不出现在配对链接里。 |
+| A-197 | S-113，R-106 | 256-bit 配对码单次核销后重放、超时（10 分钟）与持码后连续 3 次确认/签名失败均转终态并清零内存配对码；任意带 `?pair=` Query 请求返 `400 PAIR_QUERY_FORBIDDEN`。反例：不知道配对码的客户端连发大量 `hello` 后，持码真设备仍可用原槽位配对；`finish` 响应丢失后原样重发返回同一 `deviceId` 且账本只有一条记录、响应无会话令牌；异字节重发被拒。 |
+| A-198 | S-114，R-107 | `pinned`、`public` 直连、`public` 反代、`untrusted` 四种模式的 `tlsBinding` 校验正例通过、不符拒收；挑战号并发二次提交仅一次成功；全程零 `Set-Cookie`。改角色或上限递增 `generation`，旧会话立即返 `401 REMOTE_SESSION_STALE`，设备免重配按新代次重登；`disable` 关端口后重开设备免重配，`disconnect-all` 后全部须重配；单设备吊销服务端 `<100ms` 切断活跃连接返 `403 REMOTE_DEVICE_REVOKED`，另一台已配对设备不受影响。 |
+| A-199 | S-114，R-107 | 配对与连入各产生不阻塞本机提示并可直接吊销；新配对与放宽上限另通知其他在线 `operator`。失窃反例：上限为 `full` 的设备 A 连入后再配出设备 B，吊销 A 时列出 B 供一并吊销；执行「按失窃处理」后 A、B、旧管理凭据与旧主机身份全部失效，界面明示不能清除已植入程序。 |
+| A-200 | S-112、S-114，R-108 | `viewer` 与上限为 `full` 的 `operator` 调用 `TerminalHub`、改模型密钥、新增目录授权、安装/卸载/打包应用与设备管理一律返 `403 REMOTE_CAPABILITY_FORBIDDEN`，成功数为 `0`。本机管理接口拒绝应用页、工作进程、Agent 与普通 `lg`。 |
+| A-201 | S-115，R-108、工作台 R-76 | 屏蔽 `DISPLAY`/`WAYLAND_DISPLAY`/`DBUS_SESSION_BUS_ADDRESS` 且无 `zenity`/`secret-tool` 的无头环境完成信封金库初始化、`stdin` 录密钥、`longe project add`、开守护、配对与重启恢复；反例：沙箱内项目命令读主密钥、`vault-v1/`、`owner.key`、`$CREDENTIALS_DIRECTORY` 及运行 `longe daemon pair/enable` 全部失败；非交互执行高危动词被拒。 |
+| A-202 | S-116，R-105、R-109 | 路径 A 客户端桥直连自签 `127.0.0.1:<port>` 零自签警告；应用页/Agent/`lg` 调桥接或传未配对地址、`/api/*` 均被拒且远端收到请求数为 `0`。防掉包反例：旋转远程主机身份密钥后，客户端与 `longe connect` 立即阻断报 `HOST_IDENTITY_MISMATCH`，零 `auth/verify` 设备签名与零业务请求发出；`public` 模式下公信证书续期换钥不误报。 |
+| A-203 | S-116，R-105、R-109 | 路径 B 浏览器以 `extractable: false` WebCrypto 密钥完成 `#pair=` 配对并立即清除地址栏片段；路径 C 浏览器接受自签警告后配对并默认 `maxMode=ask`，WebSocket 不通自动换用 `/remote/v1/events` HTTPS 事件流；反例：从未公布源接入、票据模式不符或 `--browser-untrusted off` 时一律拒绝；只读接口 `ping`/`host`/`projects`/`query` 前后日志行数、回执数与模型调用数增量均为 `0`。 |

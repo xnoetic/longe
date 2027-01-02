@@ -53,6 +53,8 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly Func<string?>? userInstructionsDir;
     // D-101, workbench R-50 and R-53. Program fills these in once the centre exists; only the bundled workbench gets them.
     internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
+    /// <summary>M18 (#427). True when a paired remote device is gone. Every workbench asks it, also before any device connects.</summary>
+    internal Func<string,bool>? IsRemoteDeviceRevoked { get; set; }
     internal Func<string?>? Steward { get; set; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers. Only bundled workbench gets it.
     internal Func<string,long,ILibrarySource>? LibrarySource { get; set; }
@@ -494,6 +496,8 @@ internal sealed class BuiltinServices : IApplicationServices
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+        // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
+        if (bundled) desk.IsRemoteDeviceRevoked=id=>IsRemoteDeviceRevoked?.Invoke(id) ?? true;
         var bound=new BoundDesk(desk);
         lock (storeGate)
         {
