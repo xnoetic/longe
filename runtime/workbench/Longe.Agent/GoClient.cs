@@ -59,7 +59,7 @@ internal sealed class GoClient : IConnectionSettings,IAsyncDisposable
         clock=time ?? TimeProvider.System;
         folder=Path.Combine(Wire.Absolute(app.Store),"connection");
         var partition=Wire.Digest(new GoPartitionPayload(app.Identity,folder,Api));
-        secret=vault ?? (OperatingSystem.IsLinux() ? new LinuxSecretService(partition) : new DeviceKeychain(partition));
+        secret=vault ?? DeviceSecretFactory.Create(partition,profileHome:app.Store);
         ledger=new GoLedger(folder,partition,clock);
         if (LocalPathProbe.InspectKind(Marker)!=null) phase=GoClientPhase.Unverified;
         http=new HttpClient(new SocketsHttpHandler

@@ -14,8 +14,25 @@
 
 ## 按模块索引
 
+### 远程守护
+
+- [458-remote-daemon-review.md](458-remote-daemon-review.md) — Linux 沙箱未拒读凭据、远端越权缺口与远程页面不可用，专项测试却全绿（PR #444 至 #458）
+
+### 日历
+
+- [446-calendar-vibe-half-day-history.md](446-calendar-vibe-half-day-history.md) — 当天的半天数据次日被当成完整历史，次日再更新的 PR 丢失历史提交，部分失败被缓存（PR #446）
+
+### Workbench / Web
+
+- [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
+
+### Host / Windows
+
+- [316-window-layout.md](316-window-layout.md) — 主窗正常关闭后缺少会话布局引用（PR #316）
+
 ### 拾页笔记
 
+- [462-shiye-suban-rules-not-delivered.md](462-shiye-suban-rules-not-delivered.md) — 本机 Agent 收不到排版规则，界面却标「正文一字不改」（PR #462）
 - [354-shiye-mixed-note.md](354-shiye-mixed-note.md) — 两个窗口同时读写时，长笔记混入旧版开头（PR #354）
 - [355-shiye-twin-editor.md](355-shiye-twin-editor.md) — 双窗口验收切换同名笔记时重复读到同一份正文（#320 集成验收）
 
@@ -32,6 +49,8 @@
 
 ### 案头
 
+- [451-surface-app-saving.md](451-surface-app-saving.md) — 做成应用后最后一次修改会丢，太大的界面装得上却存不了（PR #451）
+- [421-surface-copy-edits.md](421-surface-copy-edits.md) — 留着的界面丢掉没保存的改动，白板卡片存进校验不认的值（PR #421）
 - [008-desk-style-popover-dismiss.md](008-desk-style-popover-dismiss.md) — 切换案头样式后点击应用页面或调色盘按钮无法关闭样式弹窗
 - [384-desk-agent-status.md](384-desk-agent-status.md) — 案头把会话的状态写成了 Agent 的状态（PR #384）
 
@@ -44,6 +63,7 @@
 
 ### Host / Browser
 
+- [385-split-layout.md](385-split-layout.md) — 缩窄窗口后项目栏遮住主区，超宽屏调到尽头又回跳（PR #385）
 - [034-note-save-pointer.md](034-note-save-pointer.md) — 多页面验收在随记收到首次点击前就开始等待保存回执（A-34 至 A-36）
 
 ### Host / Lifecycle
@@ -67,8 +87,9 @@
 
 ### Workbench / Agent
 
+- [010-answer-during-command-drain.md](010-answer-during-command-drain.md) — 后台命令收尾时，已经显示的回答从会话中短暂消失
+- [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
-
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
@@ -82,6 +103,9 @@
 
 ### Workbench / UI
 
+- [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
+- [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
+- [011-workbench-redraw.md](011-workbench-redraw.md) — 任务进度刷新时，设置输入被清空，会话组按钮漏掉点击
 - [390-settings-tag-draft.md](390-settings-tag-draft.md) — 刷新设置时丢失正在输入的会话标签名，连续填写高级设置时提前提交下一项（PR #390）
 
 - [313-lead-legion-json.md](313-lead-legion-json.md) — 主干切换 JSON 源生成后，协作请求无法读写（PR #313）

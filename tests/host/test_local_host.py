@@ -49,9 +49,9 @@ class LocalHost(unittest.TestCase):
         if self.online:
             self.stop()
 
-    def command(self, *args, expected=0):
+    def command(self, *args, expected=0, timeout=55):
         p = subprocess.run(args, cwd=self.root, env=self.env, text=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=55)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
         self.assertEqual(p.returncode, expected, f"{args} returned {p.returncode}: {p.stderr[-600:]}")
         self.assertEqual(len(p.stdout.splitlines()), 1, p.stderr[-500:])
         value = json.loads(p.stdout)
@@ -62,8 +62,8 @@ class LocalHost(unittest.TestCase):
             self.assertNotEqual(value["status"], "error")
         return value
 
-    def start(self):
-        up = self.command("bash", "build/local.sh", "up")["result"]
+    def start(self, *, timeout=55):
+        up = self.command("bash", "build/local.sh", "up", timeout=timeout)["result"]
         self.online = True
         self.assertFalse(up["reused"])
         self.assertEqual(up["environment"], "development")
@@ -203,7 +203,8 @@ class LocalHost(unittest.TestCase):
         self.env.pop("LONGE_DEV_PREBUILT", None)
         self.assertFalse((self.root / "host/Longe.Host/bin").exists())
         self.assertTrue(self.command("./lg", "doctor")["result"]["ready"])
-        state = self.start()
+        # S-1. This launch builds the entire solution first. The launcher's 30 s readiness limit still applies.
+        state = self.start(timeout=180)
         self.assertEqual((state["view"],state["applications"]), ("management",[]))
         output = self.root / "host/Longe.Host/bin/Debug/net10.0"
         self.assertTrue((output/"Longe.Host.dll").is_file())

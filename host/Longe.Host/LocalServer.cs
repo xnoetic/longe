@@ -145,7 +145,9 @@ internal static class LocalServer
                 Version: typeof(LocalServer).Assembly.GetName().Version?.ToString(3),
                 Revision: access.IsProduction ? typeof(LocalServer).Assembly.GetName().Version?.ToString(3) ?? "unversioned"
                     : Environment.GetEnvironmentVariable("LONGE_REVISION") ?? "unversioned",
-                Proof: !access.IsProduction && phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
+                Proof: phase == "live" && request.Headers["X-Longe-Client"] == "cli-admin"
+                    ? access.CliAdminProof(request.Headers["X-Longe-Challenge"].ToString())
+                    : !access.IsProduction && phase == "live" ? access.Proof(request.Headers["X-Longe-Challenge"].ToString()) : null),
                 HostJsonContext.Strict.HealthPayload));
         }
         app.MapGet("/api/whoami", (HttpRequest request) => Results.Json(new WhoAmIPayload(
@@ -234,17 +236,25 @@ internal static class LocalServer
             ("/references.js", "references.js", "text/javascript; charset=utf-8"),
             ("/fragment-sanitizer.js", "fragment-sanitizer.js", "text/javascript; charset=utf-8"),
             ("/detached.js", "detached.js", "text/javascript; charset=utf-8"),
+            ("/layout-recovery.js", "layout-recovery.js", "text/javascript; charset=utf-8"),
             ("/storage.js", "storage.js", "text/javascript; charset=utf-8"),
             ("/shell.js", "shell.js", "text/javascript; charset=utf-8"),
             ("/settings.js", "settings.js", "text/javascript; charset=utf-8"),
             ("/settings.css", "settings.css", "text/css; charset=utf-8"),
             ("/workspace.js", "workspace.js", "text/javascript; charset=utf-8"),
             ("/season.js", "season.js", "text/javascript; charset=utf-8"),
+            ("/kept-ui.js", "kept-ui.js", "text/javascript; charset=utf-8"),
+            ("/baici.generated.js", "baici.generated.js", "text/javascript; charset=utf-8"),
             ("/deskband.js", "deskband.js", "text/javascript; charset=utf-8"),
             ("/deskband.css", "deskband.css", "text/css; charset=utf-8"),
             ("/deskart.js", "deskart.js", "text/javascript; charset=utf-8"),
             ("/relay-e2e.js", "relay-e2e.js", "text/javascript; charset=utf-8"),
             ("/remote.js", "remote.js", "text/javascript; charset=utf-8"),
+            ("/remote-daemon-panel.js", "remote-daemon-panel.js", "text/javascript; charset=utf-8"),
+            // M18 (#429). Path A: the same workbench page, with this Host forwarding its calls.
+            ("/remote-workbench", "remote-workbench.html", "text/html; charset=utf-8"),
+            ("/remote-workbench.css", "remote-workbench.css", "text/css; charset=utf-8"),
+            ("/remote-client.js", "remote-client.js", "text/javascript; charset=utf-8"),
             ("/landscape.js", "landscape.js", "text/javascript; charset=utf-8"),
             ("/navigation.js", "navigation.js", "text/javascript; charset=utf-8"),
             ("/projects.js", "projects.js", "text/javascript; charset=utf-8"),

@@ -281,12 +281,13 @@ def formal():
     views_bytes = (ROOT / "formal/vectors/views-vectors.json").read_bytes()
     views_inputs = json.loads(views_bytes)["vectors"]
     views_replays = [r.attrib["testName"] for r in cases if "ViewsFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(views_inputs) != 32 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
+    if len(views_inputs) != 132 or len(views_replays) != len(views_inputs) or len(set(views_replays)) != len(views_inputs):
         raise ValueError("Incomplete or duplicate views replay")
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(protocol_inputs) != 604 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
+    # #447 adds 68 deterministic contract and open-ledger cases to the 604 prior ones.
+    if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
     liupei_cases = json.loads(liupei)["vectors"]
@@ -320,6 +321,9 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
+                                ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
+                                ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
+                                ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 208)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
@@ -416,7 +420,7 @@ def formal():
     collab_vectors = {}
     for file, cls, expected in (("work-ownership-vectors.json", "WorkOwnershipFormalVectorTests", 112),
                                 ("charter-gate-vectors.json", "CharterGateFormalVectorTests", 243),
-                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 221)):
+                                ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
         runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
@@ -574,7 +578,9 @@ def browser():
              "--test-reporter-destination=" + str(OUT / "browser.xml"),"tests/browser/entry.test.mjs",
              "tests/browser/connection.test.mjs",*workbench_files],
             # D-59. Parallel profiles must not inherit one fixed port from the developer shell.
-            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=1800)
+            # Most tests have their own deadlines. The suite-wide hang guard also has to accommodate
+            # 77 tests taking over 30 minutes when other local verifications are running.
+            env=dict(os.environ, LONGE_DEV_PORT="0"), timeout=3600)
     except subprocess.CalledProcessError:
         # Tests use synthetic data and never include credentials. Do not print opaque session URLs.
         log = output("browser.xml").read_text()
@@ -613,8 +619,12 @@ def browser():
          "--test-reporter-destination=" + str(OUT / "windows.xml"),"tests/browser/windows.test.mjs"],
         env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
     run(["python3","-B","build/check-results.py","windows.xml","windows.json"])
-    if len(list(ET.parse(output("windows.xml")).iter("testcase"))) < 4:
+    window_cases = [case.get("name", "") for case in ET.parse(output("windows.xml")).iter("testcase")]
+    if sum(name.startswith("S-10 /") for name in window_cases) < 4:
         raise ValueError("Missing S-10 detached window checks")
+    for prefix in ("S-31 / #50", "S-31 / lost write", "S-11 S-32 / #51", "S-11 / normal window close"):
+        if not any(name.startswith(prefix) for name in window_cases):
+            raise ValueError(f"Missing window acceptance: {prefix}")
     # S-28 to S-39 / R-29 to R-36. Two applications calling each other in real pages, and every decision the
     # owner takes about it, on the prebuilt Host. S-38 runs the same Host with a plan supplied from outside.
     run(["node","--test","--test-reporter=junit",
@@ -658,6 +668,14 @@ def browser():
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
         output(image + ".png")
+    # semantics/host F-28 (D-140, R-111, S-117..S-118). 3-open prompt, read-only exclusion,
+    # mechanical packaging with stripped buttons, install confirmation and restart persistence.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "surface-to-app.xml"),"tests/browser/surface-to-app.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","surface-to-app.xml"])
+    if len(list(ET.parse(output("surface-to-app.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing surface-to-app checks in real pages")
     # Host S-49 to S-53 / R-46 to R-50 and workbench S-85 to S-88 / R-50 to R-53 (D-101). The desk on the prebuilt
     # Host. The local Agent programs are stand-ins, so no account is used and nothing leaves this computer.
     run(["node","--test","--test-reporter=junit",
@@ -675,6 +693,16 @@ def browser():
     if len(list(ET.parse(output("calendar.xml")).iter("testcase"))) < 9:
         raise ValueError("Missing calendar checks")
     for image in ("calendar-2027-newyear-light", "calendar-2027-spring-dark"):
+        output(image + ".png")
+    # Ledger A-1 to A-8 (D-143). Pure model invariants, then the signed bundled Ledger app in the prebuilt Host.
+    run(["node","--test","--test-concurrency=1","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "ledger.xml"),
+         "tests/ledger-model.test.mjs","tests/browser/ledger.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","ledger.xml"])
+    if len(list(ET.parse(output("ledger.xml")).iter("testcase"))) < 6:
+        raise ValueError("Missing ledger checks")
+    for image in ("ledger-light", "ledger-dark"):
         output(image + ".png")
     # A-15 / D-104. Distinct ledgers and two real loopback hosts, including the no-model path.
     for result, script, minimum in (("team-ledger.xml","tests/team-ledger.test.mjs",6),
@@ -771,6 +799,13 @@ def browser():
     run(["python3","-B","build/check-results.py","remote-access.xml"])
     if len(list(ET.parse(output("remote-access.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing remote access UI checks")
+    # Host F-29 / R-105..R-110, Workbench R-73..R-76 (M18, #429, #430). Direct remote workbench against a real Host.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "remote-daemon.xml"),"tests/browser/remote-daemon-browser.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","remote-daemon.xml"])
+    if len(list(ET.parse(output("remote-daemon.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing direct remote workbench checks")
     # Host F-18 / S-73..S-75 / R-77..R-81 (M15 #330). App network allowlist, window.Longe.request, preview/detail/reconfirm.
     run(["node","--test","--test-reporter=junit",
          "--test-reporter-destination=" + str(OUT / "app-network.xml"),"tests/browser/app-network.test.mjs"],
@@ -825,6 +860,7 @@ def browser():
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
                  "taskboard-1024-light","taskboard-1024-dark","taskboard-702-light","taskboard-702-dark","taskboard-390-light",
                  "lead-legion-lead-light-1024","lead-legion-lead-dark-1024","lead-legion-legion-light-1024","lead-legion-legion-dark-390",
+                 "agent-surface-target","agent-surface-board","agent-surface-kept","agent-surface-keep",
                  "agent-generated-loan-1024","agent-generated-loan-390","agent-generated-choice","agent-generated-text-only",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",

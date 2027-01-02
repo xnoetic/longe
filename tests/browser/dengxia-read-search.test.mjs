@@ -11,6 +11,7 @@ import { root } from '../../tools/lg/client.mjs'
 import { choose as chooseModel, models as modelsDialog } from './workbench-harness.mjs'
 import { LONG_VOLUME_HIT_COUNT, LONG_VOLUME_NEEDLE, sha256Hex } from '../applications/dengxia-mock/corpus.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
+import { press } from './apps-harness.mjs'
 
 // M15 #336 Part 2 (S-22, host/S-54, workbench/S-89, A-47).
 // Full real-Chromium E2E covering Dengxia minimal reader + local mock service on longe.resource.read@1:
@@ -57,15 +58,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 function assertValidSurrogates(str, label) {
   for (let i = 0; i < str.length; i++) {
@@ -388,7 +380,9 @@ async function runReader(t, ask) {
     await tab.locator(`#list article[data-key="${mainKey || readerKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
     if (mainKey) {
       await tab.locator('#toggleSide').click()
-      await tab.locator('#sideChoices').getByRole('button',{name:'选择灯下并排打开'}).click()
+      if (await tab.locator('.uiMenu:popover-open').isVisible().catch(() => false)) {
+        await tab.locator('.uiMenu:popover-open').getByRole('menuitem',{name:'灯下',exact:true}).click()
+      }
     }
     const rf = tab.frameLocator('#surface .appPane[aria-label="灯下"] iframe')
     await rf.locator('#fragment', { hasText: 'SHANLIN-JIA-V1' }).waitFor()
@@ -1031,7 +1025,7 @@ async function runReader(t, ask) {
 
   const stBeforeDisable = await trusted(page, '/api/state')
   const rBefore = stBeforeDisable.applications.find(a => a.key === readerKey)
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.getByRole('button', { name: '管理灯下', exact: true }).click()
   await modal.waitFor()
   await modal.getByRole('button', { name: '停用', exact: true }).click()

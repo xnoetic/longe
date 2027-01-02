@@ -361,7 +361,7 @@ test('M15 #330 / browser E2E: loopback allowlist, preview, window.Longe.request,
   assert.equal(badUrlRes.code, 'BAD_INPUT')
 
   // 5. Upgrade widening shows prominent reconfirm prompt; cancelling leaves v1.0.0 running!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await page.locator('#file').setInputFiles(pkgV2)
   await modal.waitFor()

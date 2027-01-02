@@ -49,7 +49,7 @@ const SEARCH_CATALOG = [
   { id: 'desk-hints', tab: 'appearance', title: '常做的事，提醒我留下来', section: '案头', keywords: '案头 提醒 常做 重复 留下 应用' },
   { id: 'chat-width', tab: 'appearance', title: '对话内容宽度', section: '工作区布局', keywords: '宽屏 标准 栏宽 居中 阅读 宽度 chat width' },
   { id: 'nav-position', tab: 'appearance', title: '项目与会话栏位置', section: '工作区布局', keywords: '侧栏 左侧 右侧 停靠 导航' },
-  { id: 'side-position', tab: 'appearance', title: '辅助栏位置', section: '工作区布局', keywords: '辅助栏 并排 左侧 右侧 停靠' },
+  { id: 'side-position', tab: 'appearance', title: '并排栏位置', section: '工作区布局', keywords: '并排 并排栏 辅助栏 左侧 右侧 停靠' },
   { id: 'toggle-pages', tab: 'appearance', title: '显示顶栏页面标签', section: '工作区布局', keywords: '标签 页签 顶栏 tabs' },
   { id: 'focus-mode', tab: 'appearance', title: '专注模式（只看主区）', section: '工作区布局', keywords: '专注 只看主区 隐藏侧栏 focus' },
   { id: 'reset-layout', tab: 'appearance', title: '重置布局', section: '工作区布局', keywords: '重置 恢复默认 布局 宽度 reset' },
@@ -1307,9 +1307,9 @@ export function createSettingsPage(ctx) {
       { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将项目与会话放在右侧' }
     ], layout.nav, v => ctx.setDock('nav', v), 'navPosition')
 
-    const sidePosCtrl = segmented('辅助栏位置', [
-      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将辅助栏放在左侧' },
-      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将辅助栏放在右侧' }
+    const sidePosCtrl = segmented('并排栏位置', [
+      { value: 'left', label: '左侧', icon: 'left', dataDock: 'left', ariaLabel: '将并排栏放在左侧' },
+      { value: 'right', label: '右侧', icon: 'right', dataDock: 'right', ariaLabel: '将并排栏放在右侧' }
     ], layout.side, v => ctx.setDock('side', v), 'sidePosition')
 
     const tabsSwitch = switcher('显示顶栏页面标签', !!layout.tabs, next => ctx.setTabs(next))
@@ -1353,8 +1353,8 @@ export function createSettingsPage(ctx) {
     if (layout.sideAvailable || !layout.stack) {
       layoutRows.push(row({
         id: 'side-position',
-        title: '辅助栏位置',
-        hint: layout.stack ? '窄屏时，辅助栏在主区下方。' : '并排打开另一应用时，辅助栏停靠的位置。',
+        title: '并排栏位置',
+        hint: layout.stack ? '窄屏时，并排栏在主区下方。' : '并排打开另一应用时，并排栏停靠的位置。',
         control: sidePosCtrl,
         wrap: true
       }))
@@ -1943,7 +1943,7 @@ export function createSettingsPage(ctx) {
       }, 'primary', 'plus', 'settingsAddApp'))
     }
 
-    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用，与顶栏「应用管理」实时同步。', headerActions)
+    const head = pageHeader('应用管理', '查看、打开、安装、恢复或导出本机已签名应用。', headerActions)
 
     paintAppsNotice()
     const blocks = [head, appsNoticeEl]
@@ -1971,7 +1971,7 @@ export function createSettingsPage(ctx) {
         acts
       )
       if (s?.admissionPaused) for (const b of acts.children) b.disabled = true
-      blocks.push(empty, addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+      blocks.push(empty, addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
       arrange(contentEl, blocks)
       return
     }
@@ -2069,7 +2069,7 @@ export function createSettingsPage(ctx) {
       listBlock = card(...rows)
       listBlock.dataset.settingId = 'tab-apps'
     }
-    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })] : []))
+    blocks.push(needFilter ? listBlock : section('已安装', listBlock, { count: apps.length - removed }), ...wiringSection(), addresses, ...(ctx.remoteSection ? [ctx.remoteSection({ section, card, row })].flat().filter(Boolean) : []))
 
     const activeSearch = document.activeElement?.id === 'settingsAppsSearch'
       ? { from: document.activeElement.selectionStart, to: document.activeElement.selectionEnd }

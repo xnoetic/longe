@@ -61,10 +61,11 @@ public sealed record ActiveWorkSnapshot(
     ActiveWorkFact[] PromisedNotDelivered,
     ActiveWorkFact[] WaitingOn,
     ActiveWorkFact? FirstNextAction,
-    ActiveWorkFact[] HardFacts)
+    ActiveWorkFact[] HardFacts,
+    ContractLedgerSnapshot? ContractLedger = null)
 {
     public static ActiveWorkSnapshot Empty(long throughSeq = 0, long redactedThroughSeq = 0) =>
-        new(throughSeq, redactedThroughSeq, null, [], [], [], [], [], null, []);
+        new(throughSeq, redactedThroughSeq, null, [], [], [], [], [], null, [], null);
 }
 
 public sealed record ActiveWorkOptions(
@@ -80,7 +81,8 @@ public sealed record ActiveWorkOptions(
     ActiveWorkSnapshot? PreviousSidecar = null,
     ActiveWorkSnapshot? PreviousSummarySnapshot = null,
     IReadOnlyList<ActiveWorkTodoItem>? Todos = null,
-    int? RawInputBytes = null);
+    int? RawInputBytes = null,
+    ContractLedgerSnapshot? ContractLedger = null);
 
 public sealed record ActiveWorkResult(
     string HeaderText,
@@ -384,7 +386,13 @@ public static partial class ActiveWorkCompactor
         if (hardFacts.Length > maxHardFacts)
             hardFacts = hardFacts[^maxHardFacts..];
 
+        // The ledger is projected from the journal on every run. A cached one may predate a later check.
         // 10. Render ## Active work block with empty-section folding and compact budget.
+        var contractLedger = ContractLedgerRenderer.FilterForBoundary(
+            options.ContractLedger, redacted, through);
+        if (contractLedger is not null)
+            maxSensitivity = SensitivityPolicy.Raise(maxSensitivity, contractLedger.Sensitivity);
+
         var snapshot = new ActiveWorkSnapshot(
             ThroughSeq: through,
             RedactedThroughSeq: redacted,
@@ -395,7 +403,8 @@ public static partial class ActiveWorkCompactor
             PromisedNotDelivered: [.. promised],
             WaitingOn: [.. waitingOn],
             FirstNextAction: firstNext,
-            HardFacts: hardFacts);
+            HardFacts: hardFacts,
+            ContractLedger: contractLedger);
 
         var header = RenderHeader(snapshot, options.CompactEmptySections, maxChars);
 
@@ -491,6 +500,13 @@ public static partial class ActiveWorkCompactor
         ActiveWorkFact[] KeepAll(ActiveWorkFact[]? items) =>
             items is not { Length: > 0 } ? [] : items.Where(Keep).ToArray();
 
+        var filteredContract = ContractLedgerRenderer.FilterForBoundary(
+            snapshot.ContractLedger,
+            Math.Max(snapshot.RedactedThroughSeq, redactedThroughSeq),
+            Math.Min(snapshot.ThroughSeq, throughSeq));
+        if (snapshot.ContractLedger is not null && filteredContract is null)
+            du++;
+
         var filtered = new ActiveWorkSnapshot(
             ThroughSeq: Math.Min(snapshot.ThroughSeq, throughSeq),
             RedactedThroughSeq: Math.Max(snapshot.RedactedThroughSeq, redactedThroughSeq),
@@ -501,7 +517,8 @@ public static partial class ActiveWorkCompactor
             PromisedNotDelivered: KeepAll(snapshot.PromisedNotDelivered),
             WaitingOn: KeepAll(snapshot.WaitingOn),
             FirstNextAction: Keep(snapshot.FirstNextAction) ? snapshot.FirstNextAction : null,
-            HardFacts: KeepAll(snapshot.HardFacts));
+            HardFacts: KeepAll(snapshot.HardFacts),
+            ContractLedger: filteredContract);
         droppedUnauthorized += du;
         droppedErased += de;
         return filtered;
@@ -576,6 +593,13 @@ public static partial class ActiveWorkCompactor
 
     public static string RenderHeader(ActiveWorkSnapshot snapshot, bool compactEmptySections = true, int maxChars = 2400)
     {
+        // The Active work section stays first: readers and the erasure path identify a local summary by it.
+        // The contract block follows, with its own share of the budget that free text cannot use up.
+        var contractBlock = ContractLedgerRenderer.RenderBlock(snapshot.ContractLedger, maxChars:
+            Math.Min(maxChars, Math.Clamp(maxChars / 2, 160, ContractLedgerRenderer.DefaultMaxChars)));
+        var totalChars = maxChars;
+        if (contractBlock.Length > 0) maxChars = Math.Max(0, maxChars - contractBlock.Length - 2);
+
         var sb = new StringBuilder();
         sb.Append(Heading);
 
@@ -633,28 +657,41 @@ public static partial class ActiveWorkCompactor
         AppendList(SecHardFacts, snapshot.HardFacts);
 
         if (!wroteAny && compactEmptySections)
-            return string.Empty;
+            return contractBlock;
 
         var rendered = sb.ToString();
-        if (rendered.Length <= maxChars) return rendered;
-        if (maxChars <= Heading.Length) return string.Empty;
-        var end = maxChars - 1;
-        if (end > 0 && char.IsHighSurrogate(rendered[end - 1])) end--;
-        return rendered[..end] + "…";
+        if (rendered.Length > maxChars)
+        {
+            if (maxChars <= Heading.Length) return contractBlock;
+            var end = maxChars - 1;
+            if (end > 0 && char.IsHighSurrogate(rendered[end - 1])) end--;
+            rendered = rendered[..end] + "…";
+        }
+        if (contractBlock.Length == 0) return rendered;
+        System.Diagnostics.Debug.Assert(rendered.Length + 2 + contractBlock.Length <= totalChars);
+        return rendered + "\n\n" + contractBlock;
     }
+
+    // A local summary opens with Active work, or with the contract block when nothing else is pinned.
+    public static bool StartsWithHeader(string text) =>
+        text.StartsWith(Heading + "\n", StringComparison.Ordinal) ||
+        text.StartsWith(ContractLedgerRenderer.Heading + "\n", StringComparison.Ordinal);
 
     public static string StripExistingHeader(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        if (!normalized.Contains(Heading, StringComparison.OrdinalIgnoreCase)) return text.Trim();
+        if (!normalized.Contains(Heading, StringComparison.OrdinalIgnoreCase) &&
+            !normalized.Contains(ContractLedgerRenderer.Heading, StringComparison.OrdinalIgnoreCase))
+            return text.Trim();
 
         var result = new List<string>();
         bool inHeader = false;
         foreach (var line in normalized.Split('\n'))
         {
             var trimmed = line.Trim();
-            if (trimmed.StartsWith(Heading, StringComparison.OrdinalIgnoreCase))
+            if (trimmed.StartsWith(Heading, StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith(ContractLedgerRenderer.Heading, StringComparison.OrdinalIgnoreCase))
             {
                 inHeader = true;
                 continue;

@@ -70,6 +70,15 @@ public sealed partial class AgentDesk
             if (!TryStepGrant(GrantAction.Reject)) throw new DeskError("STALE");
         }
 
+        internal bool TryComputeReject(out GrantState rejectedState)
+        {
+            rejectedState=State;
+            var next=HarnessDecisions.StepGrant(State,GrantAction.Reject,true);
+            if (next.Kind!=GrantOutcomeKind.Next) return false;
+            rejectedState=next.State!.Value;
+            return true;
+        }
+
         internal void RevokeGrant()=>TryStepGrant(GrantAction.Revoke);
         internal void ExpireGrant()=>TryStepGrant(GrantAction.Expire);
     }
@@ -79,8 +88,8 @@ public sealed partial class AgentDesk
     private sealed record Outcome(Course Course,string Text="",AskReply[]? Replies=null);
 
     private sealed record ToolMessageMeta(string ToolName,string? TargetPath,bool Failed,int Order);
-    // D-109, #278. Accepted in-turn steering input waiting for the next safe boundary.
-    private sealed record QueuedSteer(string Request,string Fingerprint,string Text,AttachmentStamp[] Attachments,long AcceptedSeq);
+    // D-109, #278; M18 #427: track optional remote source device id so revoking that device voids its queued steers.
+    private sealed record QueuedSteer(string Request,string Fingerprint,string Text,AttachmentStamp[] Attachments,long AcceptedSeq,string? SourceDeviceId=null);
 
     private sealed partial class Job(Conversation s,string id,AccessGrant grant,IModel model,
         RuntimeCapabilitySnapshot snapshot,string question,bool write,string editor,
@@ -95,7 +104,26 @@ public sealed partial class AgentDesk
         bool calendarReminderToolEnabled=false,
         bool calendarJournalToolEnabled=false)
     {
-        internal readonly Conversation Session=s;
+        internal Conversation Session { get; private set; }=s;
+
+        // S-31 / R-6. Called under the desk lock. Append marks its failed projection
+        // read-only. Leave it that way and rebind only to the very same verified prefix.
+        internal bool TryReloadWaitingSession(Journal log)
+        {
+            try
+            {
+                var current=log.Read(Session.Id);
+                if (current.ReadOnly || current.Task!=Id || current.Phase!=JobState.Waiting ||
+                    current.Seq!=Session.Seq || current.Head!=Session.Head) return false;
+                Session=current;
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or DeskError)
+            {
+                return false;
+            }
+        }
+
         internal readonly string Id=id;
         internal readonly AccessGrant Grant=grant;
         internal readonly IModel Model=model;
@@ -151,6 +179,10 @@ public sealed partial class AgentDesk
         internal readonly bool MemoryToolsEnabled=memoryToolsEnabled;
         internal readonly bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
         internal readonly bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
+        internal bool LeadMode { get; init; }
+        // CR-31. What the owner's grant leaves this child, over every turn its Lead started.
+        internal (int Requests,long Tokens)? LeadCap { get; init; }
+        internal string[] LeadTasks { get; init; }=[];
         internal int TurnCalendarReminderProposals;
         // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
         internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
@@ -185,11 +217,16 @@ public sealed partial class AgentDesk
         // #224: Set ONLY on intra-turn auto-compaction continuation (never on idle manual compress).
         internal bool AutoCompacted;
         internal readonly CancellationTokenSource Cancel=new();
+        internal readonly CancellationTokenSource CommandCancel=new();
         internal Task Cleanup=Task.CompletedTask;
         // R-51..R-55 (#225). Local Rearview correlation handle; never sent to models or written to Journal.
         internal string? RearviewId;
         internal readonly StringBuilder Visible=new();
         internal int Frame;
+        internal long StreamEpoch;
+        internal long DeltaSeq;
+        internal long FirstBufferedDeltaSeq=1;
+        internal readonly Queue<(long DeltaSeq,string Delta)> DeltaRing=new();
         internal string Step="";
         internal Decision? Pending;
         internal bool ReceivedEvidence;
@@ -200,6 +237,7 @@ public sealed partial class AgentDesk
         internal int SteerOrder;
         internal bool Streaming;
         internal string? StopReason;
+        internal bool PreserveRunningCommandsOnStop;
         internal readonly Dictionary<string,BackgroundCommand> Commands=new(StringComparer.Ordinal);
         // R-34 (D-46). Set when 六辔 Agent loads a plain-language task: the case ledger, the move the
         // program allows this round and the readings it was computed from.
@@ -216,7 +254,7 @@ public sealed partial class AgentDesk
             : Grant.Materials.Select(m=>m.Source).ToArray();
         private string SystemInstruction()
         {
-            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,OffersUi && Correction==null);
+            var baseText=Contracts.Instruction(Stage,Grant,Skill,Method,UsesDialogue,ActiveProject,ExtraGraphStamps,Executor,ActivePlan,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,OffersUi && Correction==null,LeadMode);
             if (Correction!=null) baseText+="\n这一步只允许单独调用 draw_ui 修正上一次的界面，或直接用文字作答。";
             if (PinnedInstructions==null || string.IsNullOrEmpty(PinnedInstructions.PinnedBlock)) return baseText;
             return baseText+"\n\n"+PinnedInstructions.PinnedBlock;
@@ -237,7 +275,7 @@ public sealed partial class AgentDesk
             [new("system",SystemInstruction()),..(overrideMessages ?? Messages.ToArray()),
                 ..AutoCompacted && overrideMessages==null ? new[]{new Line("system",Longe.Agent.Core.ActiveWorkCompactor.AutoContinuationHint)} : Array.Empty<Line>()],
             TurnSources,Stage==Stage.Propose ? Grant.TargetId : null,
-            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,OffersUi),
+            Contracts.Tools(Stage,Grant,Method,UsesDialogue,ActiveProject,ExtraGraphStamps.Length>0,Executor,ActivePlan!=null,MemoryToolsEnabled,OfferedResources,OffersWeb,CalendarReminderToolEnabled,CalendarJournalToolEnabled,OffersUi,LeadMode),
             Skill==null ? null : Contracts.Use(Skill),Method,Executor,BoundResources));
 
         // R-40. Only the tools of the move the program allows this round.
@@ -338,7 +376,7 @@ public sealed partial class AgentDesk
         var redacted=Math.Max(s.Origin?.RedactedThrough ?? 0,s.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
         var sidecar=s.Incognito ? null : ActiveWorkSidecar.ReadFiltered(log.DirectoryPath,s.Id,redacted,s.Seq,erased);
         var result=ContextView.Compact(s,History(s,view),previousSidecar:sidecar,erasedIds:erased,
-            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot));
+            authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(snapshot),projectRoot:PresentRoot(s));
         Summarize(s,result);
         return new CompressView(s.Seq,result.Before,result.After,result.References);
     }
@@ -368,7 +406,7 @@ public sealed partial class AgentDesk
         try
         {
             result=ContextView.Compact(s,rows,ignoreBusy,previousSidecar:sidecar,erasedIds:erased,
-                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
         }
         catch (DeskError) { throw new DeskError("CAPACITY"); }
         SetHistory(job,[new(s.Seq+1,"summary",result.Text),..rows[^result.RetainedCount..]],compacted:true);
@@ -478,7 +516,7 @@ public sealed partial class AgentDesk
     private void Move(Job job,JobSignal signal,string kind,string text="",string? code=null,
         DocumentFact? document=null,AuthorizationProvenance? provenance=null,LiupeiCaseRecord? liupei=null,
         ProjectPlanDraft? projectPlanDraft=null,ProjectPlanRecord? projectPlan=null,string? announcedAction=null,
-        string? detail=null,DateTimeOffset? resetAt=null,string? ui=null)
+        string? detail=null,DateTimeOffset? resetAt=null,string? ui=null,RemoteTurnStamp? remoteTurn=null)
     {
         var s=job.Session;
         if (s.Task!=job.Id || s.Phase==null) throw new DeskError("STALE");
@@ -499,7 +537,7 @@ public sealed partial class AgentDesk
         log.Append(s,new Note(kind,text,job.Id,next,Code:code,Document:document,Step:job.Step,
             Generation:binding.Generation,Provenance:provenance,Liupei:liupei,
             ProjectPlanDraft:projectPlanDraft,ProjectPlan:projectPlan,AnnouncedAction:announcedAction,
-            Detail:detail,ResetAt:resetAt,Ui:ui));
+            Detail:detail,ResetAt:resetAt,Ui:ui,RemoteTurn:remoteTurn));
         // CR-26 (#234). Drive TaskBoard single-writer transitions strictly from authoritative journal phases.
         // A completed job may still append workspaceDiff before releasing its slot.
         if (next != JobState.Completed)
@@ -605,7 +643,8 @@ public sealed partial class AgentDesk
                 if (reply.Calls.Length>0 && reply.Calls.All(c=>c.Name is Contracts.Read or Contracts.Graph or Contracts.Harness or Dialogue.Todo or ResourceWritePolicy.ToolName or ManuscriptTypesetTool.ToolName ||
                     ResourceGrantPolicy.IsReadTool(c.Name) ||
                     Longe.Agent.Memory.DesktopMemoryTools.Known(c.Name) ||
-                    CalendarTools.Known(c.Name)))
+                    CalendarTools.Known(c.Name) ||
+                    LeadTools.Known(c.Name)))
                 {
                     await ReadAsync(job,turn,reply).ConfigureAwait(false);
                     continue;
@@ -619,6 +658,7 @@ public sealed partial class AgentDesk
                 lock (sync)
                 {
                     Check(job);
+                    job.Visible.Clear();
                     var unresolved=reply.NeedsInput || reply.Text.TrimStart().StartsWith("需要确认",StringComparison.Ordinal);
                     if (job.Executor=="liupei")
                     {
@@ -825,6 +865,8 @@ public sealed partial class AgentDesk
             await DrainCommandsAsync(job).ConfigureAwait(false);
             lock (sync)
             {
+                // S-9. A stop or a failed final check can invalidate the words held during command cleanup.
+                job.Visible.Clear();
                 var s=job.Session;
                 try
                 {
@@ -945,6 +987,7 @@ public sealed partial class AgentDesk
         List<List<Line>> units;
         long baseRevision;
         string basePrefixDigest,permRev,defaultSummary;
+        Longe.Agent.Core.ContractLedgerSnapshot? contractLedger;
         int beforeBytes;
         lock (sync)
         {
@@ -960,8 +1003,10 @@ public sealed partial class AgentDesk
             beforeBytes=Meter(job,job.NextTurn()).UncalibratedInput;
             var openOps=job.Session.UnresolvedFor(job.Id).Select(d=>d.Id).ToArray();
             var effectiveMaxInput=EffectiveMaxInputOf(job.Snapshot);
+            contractLedger=ContractLedgerBuilder.BuildFromSession(job.Session,job.Id,job.ActivePlan,openOps,
+                projectRoot:job.Project?.Root);
             defaultSummary=TurnCheckpointer.BuildStructuredSummary(job.Question,job.Grant,job.Session,
-                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode);
+                job.Id,units[..^1],job.Artifacts,openOps,effectiveMaxInput,job.Project?.Mode,contractLedger);
         }
 
         string? extraSummary=null;
@@ -1026,7 +1071,7 @@ public sealed partial class AgentDesk
             var cp=new TurnCheckpointRecord(Wire.Id(),s.Id,job.Id,sourceStart,baseRevision,lastToolSeq,
                 baseRevision,basePrefixDigest,job.Snapshot.Generation,job.Snapshot.SnapshotId,permRev,
                 sourceRefs,openOps,artifactIds,Wire.Hash(Wire.Utf8.GetBytes(sanitizedSummary)),
-                beforeBytes,afterBytes,continuationStep);
+                beforeBytes,afterBytes,continuationStep,ContractLedger:contractLedger);
             log.Append(s,new Note("turnCheckpoint",sanitizedSummary,job.Id,Step:continuationStep,
                 Generation:binding.Generation,Usage:new Usage(beforeBytes,afterBytes),
                 Code:"LOCAL_BYTES",References:sourceRefs,Checkpoint:cp));
@@ -1196,7 +1241,7 @@ public sealed partial class AgentDesk
             try
             {
                 result=ContextView.Compact(s,rows,ignoreBusy:true,previousSidecar:sidecar,erasedIds:erased,
-                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot));
+                    authorizedAfter:view.From,effectiveMaxInputTokens:RetainWindowTokensOf(job.Snapshot),projectRoot:PresentRoot(s));
             }
             catch (DeskError)
             {
@@ -1256,6 +1301,7 @@ public sealed partial class AgentDesk
             lock (sync)
             {
                 Check(job);
+                if (LeadBudgetSpent(job)) throw new DeskError("BUDGET");
                 if (isolatedTurn==null) RefreshClock(job);
                 Turn probe;
                 List<Line>? steerCandidate=null;
@@ -1333,6 +1379,7 @@ public sealed partial class AgentDesk
                     }
                     job.Visible.Append(text);
                     job.Frame++;
+                    RecordStreamDeltaLocked(job,text);
                 }
             }
             try
@@ -1393,6 +1440,7 @@ public sealed partial class AgentDesk
                         job.Step=step;
                         job.Visible.Clear();
                         job.Frame=0;
+                        ResetStreamEpochLocked(job);
                         turn=steerProposedMessages!=null
                             ? job.NextTurn(steerProposedMessages.ToArray())
                             : isolatedTurn?.Invoke() ?? job.NextTurn();
@@ -1523,7 +1571,9 @@ public sealed partial class AgentDesk
                         ProviderRequestId:reqId,ProviderTraceId:traceId));
                     binding.Trace.Mark(job.RearviewId,job.Model is LocalAgent ? "local_agent" : "provider",RearviewMark.Ok);
                     phase=AttemptPhase.Settled;
-                    job.Visible.Clear();
+                    // S-9. Words alone end the turn, and its background commands are stopped first. Until they are on
+                    // record they stay in view: a snapshot in between would show no answer at all.
+                    if (isolatedTurn!=null || reply.Calls.Length>0) job.Visible.Clear();
                     return new GenerateOutcome(turn!,reply,callErrors);
                 }
             }
@@ -1729,8 +1779,9 @@ public sealed partial class AgentDesk
         var typesetCalls=all.Where(c=>c.Call.Name==ManuscriptTypesetTool.ToolName).ToArray();
         var memCalls=all.Where(c=>Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name)).ToArray();
         var calCalls=all.Where(c=>CalendarTools.Known(c.Call.Name)).ToArray();
+        var leadCalls=all.Where(c=>LeadTools.Known(c.Call.Name)).ToArray();
         // Project tools of the same step follow in WorkAsync, under the same assistant message.
-        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
+        var calls=all.Where(c=>c.Call.Name!=Dialogue.Todo && !ResourceGrantPolicy.IsReadTool(c.Call.Name) && c.Call.Name!=ResourceWritePolicy.ToolName && c.Call.Name!=ManuscriptTypesetTool.ToolName && !ProjectTools.Known(c.Call.Name) && !Longe.Agent.Memory.DesktopMemoryTools.Known(c.Call.Name) && !CalendarTools.Known(c.Call.Name) && !LeadTools.Known(c.Call.Name)).Select(c=>(c.Call,Id:Contracts.Parse<Contracts.ReadArgs>(c.Call).MaterialId,
             c.Key,Graph:c.Call.Name==Contracts.Graph,Harness:c.Call.Name==Contracts.Harness)).ToArray();
         Longe.Agent.Core.RepeatedCallHit? repeatedHit=null;
         lock (sync)
@@ -1791,6 +1842,11 @@ public sealed partial class AgentDesk
                 var label = cc.Call.Name == CalendarTools.ProposeReminder ? "提议日历提醒" : "检索日历日志";
                 log.Append(job.Session,new Note("tool",label,job.Id,Step:cc.Key,Code:cc.Call.Name,Generation:binding.Generation));
                 job.PendingTools.Add(cc.Key);
+            }
+            foreach (var lc in leadCalls)
+            {
+                log.Append(job.Session,new Note("tool","Lead 协调 "+lc.Call.Name,job.Id,Step:lc.Key,Code:lc.Call.Name,Generation:binding.Generation));
+                job.PendingTools.Add(lc.Key);
             }
         }
         // D-108. Only an actual dispatch starts a sequential tool. DriveAsync closes
@@ -1905,6 +1961,20 @@ public sealed partial class AgentDesk
                 Check(job);
                 job.Messages.Add(new("tool",calResult,Correlation:cc.Call.Id));
                 repeatedHit??=job.RepeatedCalls.Observe(cc.Key,cc.Call.Name,cc.Call.Arguments,true,null,calResult);
+            }
+        }
+        foreach (var lc in leadCalls)
+        {
+            StartSequential(lc.Key);
+            var (leadResult,leadSummary,leadFailed)=ExecuteLeadTool(job,lc.Call,lc.Key);
+            lock (sync)
+            {
+                job.PendingTools.Remove(lc.Key);
+                Check(job);
+                log.Append(job.Session,new Note("toolResult",leadSummary,job.Id,Step:lc.Key,
+                    Code:leadFailed ? "TOOL_FAILED" : null,Generation:binding.Generation));
+                job.Messages.Add(new("tool",leadResult,Correlation:lc.Call.Id));
+                repeatedHit??=job.RepeatedCalls.Observe(lc.Key,lc.Call.Name,lc.Call.Arguments,!leadFailed,null,leadResult);
             }
         }
         if (repeatedHit!=null) throw RepeatedCallError(repeatedHit);

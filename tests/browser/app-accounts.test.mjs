@@ -516,7 +516,7 @@ test('M15 #331 / browser E2E: trusted 账户 page, Kestrel loopback login, share
   assert.equal(echo1.code, 'ACCOUNT_TOKEN_ECHO_REFUSED')
 
   // App 3 hits Service B with aud === svcBOrigin!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await page.locator('#list .row', { hasText: '账户甲跨服' }).getByRole('button', { name: '打开' }).click()
   const call3 = await clickFrameBtn('callBtn')
@@ -525,7 +525,7 @@ test('M15 #331 / browser E2E: trusted 账户 page, Kestrel loopback login, share
   assert.equal(JSON.parse(call3.res.body).aud, suite.svcBOrigin)
 
   // 7. Install App 4 with SAME issuer + DIFFERENT clientId='client-b' -> Settings 账户 MUST now show clientId on BOTH groups!
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
   await installPkg(pkgApp4)
 

@@ -148,6 +148,9 @@ internal sealed record TrialStampPayload(string Key, Command Change, Draft Copy)
 [JsonSerializable(typeof(NoteCapturePayload))]
 [JsonSerializable(typeof(PersistedManuscriptTypesetConsent))]
 [JsonSerializable(typeof(ManuscriptTypesetConsentLedger))]
+[JsonSerializable(typeof(ShiyeBookReadInput))]
+[JsonSerializable(typeof(ShiyeNoteReadInput))]
+[JsonSerializable(typeof(SaveNoteSubanChunkInput))]
 [JsonSerializable(typeof(ManuscriptTypesetStatusInput))]
 [JsonSerializable(typeof(ManuscriptTypesetConsentInput))]
 [JsonSerializable(typeof(ManuscriptTypesetRunInput))]
@@ -202,6 +205,13 @@ internal sealed record TrialStampPayload(string Key, Command Change, Draft Copy)
 [JsonSerializable(typeof(CalendarWiringStatus))]
 [JsonSerializable(typeof(CalendarSummaryReminderView))]
 [JsonSerializable(typeof(CalendarSummaryView))]
+[JsonSerializable(typeof(RemoteHostIdentityRecord))]
+[JsonSerializable(typeof(RemoteDaemonConfigRecord))]
+[JsonSerializable(typeof(RemoteDaemonDeviceRecord))]
+[JsonSerializable(typeof(RemoteDaemonDeviceRecord[]))]
+[JsonSerializable(typeof(RemoteDaemonLedgerState))]
+[JsonSerializable(typeof(RemoteDaemonNotice))]
+[JsonSerializable(typeof(RemoteDaemonNotice[]))]
 internal sealed partial class CoreJsonContext : JsonSerializerContext
 {
     private static CoreJsonContext? strictInstance;
