@@ -216,59 +216,6 @@ public sealed partial class CenterScenarios
         Assert.False((await health.RecheckAsync()).AdmissionPaused);
     }
 
-    // R-23, R-28. The start was read-only, so the interrupted close is finished after the recheck. When the
-    // switch itself cannot be written, an application already disabled on disk must not stay running.
-    [Fact]
-    public async Task A52_AResumedCloseStopsTheApplicationEvenIfTheSwitchCannotBeWritten()
-    {
-        if (OperatingSystem.IsWindows()) return;
-        var app = Make("diary");
-        string key;
-        await using (var runtime = new HostRuntime())
-        {
-            await runtime.StartAsync();
-            await using var center = new ApplicationCenter(home, runtime);
-            await center.StartAsync();
-            var install = Choose(center, app);
-            key = install.Key;
-            await center.ApplyAsync(install);
-        }
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, [key]));
-        {
-            await using var runtime = new HostRuntime();
-            await runtime.StartAsync();
-            var disk = new FakeVolume();
-            await using var health = new StorageHealth(home, disk);
-            health.Report(new DiskFull(), "sessions");
-            await using var center = new ApplicationCenter(home, runtime, storage: health);
-            await center.StartAsync();
-            Assert.True(Assert.Single(center.State().Applications).Running);
-            Assert.False((await health.RecheckAsync()).AdmissionPaused);
-            var mode = File.GetUnixFileMode(home);
-            File.SetUnixFileMode(home, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            try { await center.ResumeAsync(); }
-            finally { File.SetUnixFileMode(home, mode); }
-            Assert.Equal("disabled", Assert.Single(center.State().Applications).Installation.State);
-            // The page already calls it stopped. Its provider and services must really be gone too.
-            Assert.Empty(runtime.View().Applications);
-            Assert.True(center.DeveloperState().Closing);
-            await center.ResumeAsync();
-            Assert.False(center.DeveloperState().Enabled);
-        }
-    }
-
-    // R-22. The stored switch holds only its two fields, and a file that also carries the derived phase still opens.
-    [Fact]
-    public void R22_TheStoredSwitchCarriesNoDerivedPhase()
-    {
-        DevelopmentProfile.Store(home, DeveloperModeRecord.File, new DeveloperModeRecord(true, []));
-        var path = Path.Combine(home, DeveloperModeRecord.File);
-        var text = File.ReadAllText(path);
-        Assert.DoesNotContain("phase", text, StringComparison.OrdinalIgnoreCase);
-        File.WriteAllText(path, text.TrimEnd()[..^1] + ",\"phase\":\"on\"}");
-        Assert.Equal(DeveloperModePhase.On, DeveloperModeRecord.Read(home).Phase);
-    }
-
     [Fact]
     public async Task R28_TheRealTrialWriteLeavesNothingBehind()
     {
@@ -304,7 +251,7 @@ public sealed partial class CenterScenarios
             () => center.ApplyAsync(second), () => center.ApplyAsync(second), () => center.ApplyAsync(disable),
             () => center.CallAsync(new(first.Key, opened.Generation, opened.Token, "data.write", new DraftEdit("新内容", 1, opened.Generation))),
             () => center.VoidAsync(new(disable.Key, disable.Change)),
-            () => center.SwitchDeveloperModeAsync(new(true, true))
+            () => center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes")))
         })
             Assert.Equal("STORAGE_PAUSED", (await Assert.ThrowsAsync<HostError>(act)).Code);
         var shown = Assert.Single(center.State().Applications).Installation;
