@@ -24,6 +24,7 @@
 
 ### Workbench / Web
 
+- [461-trace-side-by-side.md](461-trace-side-by-side.md) — 轨迹并排后，运行中详情反复重置、点记录跳错消息、并排栏里打不开（PR #461）
 - [317-web-review.md](317-web-review.md) — 连续联网审阅取到上一次决定（PR #316）
 
 ### Host / Windows

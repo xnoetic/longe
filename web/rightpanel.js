@@ -5,6 +5,7 @@
 // iframe can request 'files', 'info', or 'results' panels, never 'terminal'.
 import { commandMenu, closePopup } from './controls.js'
 import { SLOTS, normalizePanelSlot, barePanelKind, isValidSlotId } from './layout-recovery.js'
+import { createTracePanel } from './tracepanel.js'
 
 let rpInstrOpen = true
 const OPEN_KEY = 'longe:right-panel-open'
@@ -31,17 +32,18 @@ const closedRows = {
 }
 const parentOf = path => path.slice(0, Math.max(0, path.lastIndexOf('/')))
 
-// D-72 point 2: prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
+// D-72 point 2, D-142 (#459): prefixed slot registry (longe.panel.* for Host slots, app.<packageId>.* for app slots).
 const DEFAULT_SLOTS = [
   [SLOTS.panelTerminal, { kind: 'terminal', label: '终端', icon: 'terminal', desc: '在当前项目根目录打开交互式终端', shortcut: 'Ctrl+`', singleton: false, requiresTerminalAuth: true }],
   [SLOTS.panelFiles, { kind: 'files', label: '文件', icon: 'folder', desc: '浏览、按名搜索并预览当前项目目录', singleton: true }],
+  [SLOTS.panelTrace, { kind: 'trace', label: '轨迹', icon: 'trace', desc: '按轮次查看模型请求、工具调用与计时明细', singleton: true }],
   [SLOTS.panelInfo, { kind: 'info', label: '会话详情', icon: 'info', desc: '查看模型、权限、运行统计与异常', singleton: true }],
   [SLOTS.panelResults, { kind: 'results', label: '交付物', icon: 'check-circle', desc: '查看计划与已发布文档回执', singleton: true }]
 ]
 
 export function createRightPanel({
   panel, triggers, openBtn, termBtn, layout,
-  callService, openFile, linkProject, addProject, quoteFile, panelAction,
+  callService, openFile, linkProject, addProject, quoteFile, panelAction, notice,
   node, button, icon, namedIcon, context, settling, mainWidth, exitSide, onLayoutChange, onPersistWidth
 }) {
   // Build panel chrome: resize grip + Cindy flush TabBar + Body panes
@@ -87,6 +89,9 @@ export function createRightPanel({
   const filesPane = node('div', null, 'rpPane')
   filesPane.id = 'filesPane'
   filesPane.hidden = true
+  const tracePane = node('div', null, 'rpPane')
+  tracePane.id = 'tracePane'
+  tracePane.hidden = true
   const infoPane = node('div', null, 'rpPane')
   infoPane.id = 'infoPane'
   infoPane.hidden = true
@@ -94,7 +99,7 @@ export function createRightPanel({
   resultsPane.id = 'resultsPane'
   resultsPane.hidden = true
 
-  body.append(emptyPane, terminalPane, filesPane, infoPane, resultsPane)
+  body.append(emptyPane, terminalPane, filesPane, tracePane, infoPane, resultsPane)
   panel.replaceChildren(grip, bar, body)
 
   // Prefixed slot registry (D-72 rule 2). Apps may register app.<packageId>.<slot> without modifying Host enums.
@@ -129,6 +134,23 @@ export function createRightPanel({
   let placing = false
   let opening = false
   let openEpoch = 0
+
+  const tracePanel = createTracePanel({
+    pane: tracePane,
+    callService,
+    panelAction,
+    node,
+    button,
+    icon,
+    namedIcon,
+    notice,
+    isVisible: () => isOpenPanel() && homeActive && !layout.classList.contains('focus') && activeTab()?.kind === 'trace',
+    isOverlay: () => layout.classList.contains('rpOverlay') || isMaxPanel(),
+    unmaximizeOrCollapse: () => {
+      if (isMaxPanel()) { panelMode = 'open'; place() }
+      else if (layout.classList.contains('rpOverlay')) setOpen(false)
+    }
+  })
 
   const scopeKey = () => context()?.workspace || '__chat__'
   function bucketFor(key = scopeKey()) {
@@ -193,7 +215,7 @@ export function createRightPanel({
       maxBtn.setAttribute('aria-label', maxLabel)
       maxBtn.querySelector('use').setAttribute('href', max ? '#i-shrink' : '#i-expand')
       onLayoutChange?.()
-      if (shown) requestAnimationFrame(() => terminals?.refit())
+      if (shown) requestAnimationFrame(() => { terminals?.refit(); tracePanel.refit() })
       return w
     } finally {
       placing = false
@@ -249,6 +271,8 @@ export function createRightPanel({
       terminals?.select(tab.terminalId, focus)
     } else if (tab.kind === 'files') {
       ensureFilesLoaded()
+    } else if (tab.kind === 'trace') {
+      tracePanel.activate()
     }
   }
 
@@ -298,6 +322,10 @@ export function createRightPanel({
     if (slotId === SLOTS.panelFiles) staleFiles()
     render()
     if (slotId === SLOTS.panelFiles) ensureFilesLoaded()
+    else if (slotId === SLOTS.panelTrace) {
+      if (options.key || options.seq != null) tracePanel.locate(options)
+      else tracePanel.activate()
+    }
   }
 
   async function closeTerminalTab(terminalId) {
@@ -925,7 +953,7 @@ export function createRightPanel({
       p.id = 'rpAvailableHistory'
       runExtra.push(p)
     }
-    if (data.hasTurns) run.push(actionRow('查看轨迹', () => panelAction({ kind: 'trace' })))
+    if (data.hasTurns) run.push(actionRow('查看轨迹', () => openKind(SLOTS.panelTrace)))
     sec('运行情况', run, true)
     if (runExtra.length) scroll.lastElementChild.append(...runExtra)
     const dm = data.deliveryMetrics
@@ -957,7 +985,7 @@ export function createRightPanel({
     }
     if (data.failed?.length) {
       sec('最近的异常', data.failed.map(row =>
-        button(row.preview, () => panelAction({ kind: 'locateTrace', key: row.key, seq: row.seq }), 'rpTextLink')))
+        button(row.preview, () => openKind(SLOTS.panelTrace, { key: row.key, seq: row.seq }), 'rpTextLink')))
     }
     if (data.feedback?.length) {
       sec('本机反馈', data.feedback.map(text => node('pre', text, 'rpPre')))
@@ -1091,6 +1119,7 @@ export function createRightPanel({
     emptyPane.hidden = hasTabs
     terminalPane.hidden = !hasTabs || active.kind !== 'terminal'
     filesPane.hidden = !hasTabs || active.kind !== 'files'
+    tracePane.hidden = !hasTabs || active.kind !== 'trace'
     infoPane.hidden = !hasTabs || active.kind !== 'info'
     resultsPane.hidden = !hasTabs || active.kind !== 'results'
 
@@ -1099,6 +1128,7 @@ export function createRightPanel({
       terminals.select(active.terminalId, false)
     }
     else if (active.kind === 'files' && isOpenPanel() && homeActive) ensureFilesLoaded()
+    else if (active.kind === 'trace' && isOpenPanel() && homeActive) tracePanel.activate()
     else if (active.kind === 'info') renderInfo()
     else if (active.kind === 'results') renderResults()
   }
@@ -1260,6 +1290,9 @@ export function createRightPanel({
         else if (cur?.kind === 'results') renderResults()
         else if (cur?.kind === 'files') ensureFilesLoaded()
       }
+    },
+    setTrace(next) {
+      tracePanel.setData(next)
     },
     invalidateFiles() {
       staleFiles()
