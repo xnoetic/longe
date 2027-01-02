@@ -24,13 +24,15 @@ public sealed partial class AgentDesk
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)]
     private static partial Regex IrreversibleWords();
 
-    // R-44. One piece of work per conversation: an open ledger carries over, otherwise a new one starts.
+    // R-44, D-145 (#418, #456). One piece of work per conversation: an open ledger carries over, otherwise a new one starts.
     private void StartGate(Job job)
     {
         var last=LatestGate(job.Session);
-        var gate=last is {Settled:false} ? last with { Stuck=null,Reminded=null,Reminders=0,Direct=false } : LiupeiJobRecord.Open(Wire.Id());
+        var gate=last is {Settled:false}
+            ? last with { Stuck=null,Reminded=null,Reminders=0,Direct=false,Mode=liupeiSwitches.ModeName }
+            : LiupeiJobRecord.Open(Wire.Id()) with { Mode=liupeiSwitches.ModeName };
         // R-48 item 2, design §8 step 1. What the user asks for that cannot be taken back is never done here.
-        if (IrreversibleWords().IsMatch(job.Question)) gate=gate with { Irreversible=true };
+        if (liupeiSwitches.IrreversibleSplit && IrreversibleWords().IsMatch(job.Question)) gate=gate with { Irreversible=true };
         job.Gate=gate;
         job.GateStop=CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token);
     }
@@ -47,6 +49,14 @@ public sealed partial class AgentDesk
     private void SaveGate(Job job,string brief,string kind="liupeiJob")
     {
         log.Append(job.Session,new Note(kind,brief,job.Id,Generation:binding.Generation,LiupeiJob:job.Gate));
+    }
+
+    // D-145 (#456). Emit a read-only skill trigger record strictly when a real boundary fires.
+    private void EmitSkill(Job job,string skillName,string effect,bool alert=false,long? stepSeq=null)
+    {
+        var anchor=stepSeq ?? job.Session.Events.LastOrDefault(e=>e.Item.Kind is "tool" or "toolResult" or "accepted" or "answer" or "liupeiDelivery" or "hostVerifyResult")?.Seq ?? job.Session.Seq;
+        var ev=LiupeiSkillCatalog.Create(skillName,effect,alert,anchor,Now);
+        log.Append(job.Session,new Note("liupeiSkill",skillName+"："+effect,job.Id,Generation:binding.Generation,LiupeiSkill:ev));
     }
 
     private sealed record GateView(string[] Files,string Version,string? Head,bool GitAvailable,int Lines);
@@ -150,10 +160,11 @@ public sealed partial class AgentDesk
         return null;
     }
 
-    // R-45. Called when the executor finishes without tool calls. Returns true when the executor is sent back to work.
+    // R-45, D-145 (#418, #456). Called when the executor finishes without tool calls. Returns true when sent back to work.
     private async Task<bool> GateAsync(Job job,Completion reply,bool lastStep)
     {
         await DrainCommandsAsync(job).ConfigureAwait(false);
+        var emittedCompare=false;
         for (int guard=0;guard<40;guard++)
         {
             var view=await Task.Run(()=>ReadGate(job),job.Cancel.Token).ConfigureAwait(false);
@@ -167,13 +178,18 @@ public sealed partial class AgentDesk
                 var changed=gate.Files.Length>0;
                 if (job.Project!.Mode==AccessMode.Plan && changed && gate.Stuck==null)
                     gate=gate with { Stuck="现在是计划模式，不能量也不能改。" };
+                // D-145 (#456). Dao-process no-nag mode silently adopts a default yardstick instead of reminding.
+                if (liupeiSwitches.NoNag && changed && !job.GateAnswer && gate.Stuck==null && !job.GateDirect && !gate.HasYardstick)
+                    gate=DefaultYardstick(job,gate);
                 var stuck=gate.Stuck!=null || job.GateDirect;
-                move=LiupeiGateDecisions.Decide(changed,gate.Irreversible,job.GateAnswer,stuck,gate.HasYardstick,gate.OpenHeavy,
+                move=LiupeiGateDecisions.DecideV4(
+                    liupeiSwitches.NoNag,liupeiSwitches.AlwaysReviewGreen,
+                    changed,gate.Irreversible,job.GateAnswer,stuck,gate.HasYardstick,gate.OpenHeavy,
                     LiupeiGateDecisions.NeedsReview(gate.ReviewState,gate.Rounds),
                     LiupeiGateDecisions.AllMet(gate.QuickGauge,gate.FullGauge,gate.ReviewState,gate.OpenHeavy,gate.Disputed,gate.MustLook),
                     LiupeiGateDecisions.Class(gate.QuickGauge),LiupeiGateDecisions.Class(gate.FullGauge));
-                // R-45 "the same move is reminded twice". A reminder that was not followed turns into the fallback.
-                if (move is GateMove.SetYardstick or GateMove.FixFinding or GateMove.FixQuick or GateMove.FixFull)
+                // R-45 "the same move is reminded twice" (control baseline only; v4 NoNag never emits nag moves).
+                if (!liupeiSwitches.NoNag && LiupeiGateDecisions.IsNagMove(move))
                 {
                     var name=move.ToString();
                     var count=gate.Reminded==name ? gate.Reminders : 0;
@@ -201,7 +217,16 @@ public sealed partial class AgentDesk
                     job.GateAnswer=false;
                     return true;
                 }
-                if (move is GateMove.SetYardstick or GateMove.FixFinding or GateMove.FixQuick or GateMove.FixFull) continue;
+                if (LiupeiGateDecisions.IsNagMove(move)) continue;
+                if (move is GateMove.MeasureQuick or GateMove.MeasureFull && !emittedCompare)
+                {
+                    emittedCompare=true;
+                    EmitSkill(job,"形名参同","执行者自述收尾，程序不采信自述，转后台实测对账。");
+                }
+                if (move==GateMove.Review && gate.QuickGauge==GateGauge.Pass && gate.FullGauge==GateGauge.Pass && gate.Rounds==0)
+                {
+                    EmitSkill(job,"反","改动一遍过且测试全绿，仍照「全绿不免审」起保底独立复核。");
+                }
                 if (move is GateMove.Answer or GateMove.DeliverDone or GateMove.DeliverStuck or GateMove.DeliverMissing)
                 {
                     Step(job,null);
@@ -228,14 +253,21 @@ public sealed partial class AgentDesk
     {
         var gate=job.Gate!;
         if (gate.Files.Length==0 && view.Files.Length>0 && gate.BaseRef==null)
+        {
             gate=gate with { BaseRef=job.GateBase };
+            var shortBase=job.GateBase is { Length: >8 } b ? b[..8] : (job.GateBase ?? "工作区快照");
+            EmitSkill(job,"先为不可胜",$"动笔前已锁住起始提交 {shortBase} 与工作区快照，留好改前对照。");
+        }
         if (view.Version!=gate.Version || view.Head!=gate.Head)
         {
             var rebaseOnly=view.Version==gate.Version;
+            var hadPrior=gate.Quick!="notMeasured" || gate.Full!="notMeasured" || gate.Review!="notReviewed";
             var (quick,full,review)=LiupeiGateDecisions.AfterChange(rebaseOnly,gate.QuickGauge,gate.FullGauge,gate.ReviewState);
             if (gate.Version!=null || gate.Head!=null || view.Files.Length>0)
                 gate=gate with { Quick=LiupeiJobRecord.Name(quick),Full=LiupeiJobRecord.Name(full),Review=LiupeiJobRecord.Name(review),
                     Reminded=view.Version!=gate.Version ? null : gate.Reminded,Reminders=view.Version!=gate.Version ? 0 : gate.Reminders };
+            if (hadPrior && view.Files.Length>0)
+                EmitSkill(job,"察今",rebaseOnly ? "基底已更新，先前测试通过记录自动作废，须按新版重验。" : "文件发生新改动，先前通过与复核记录自动作废，须按新版重验。");
             gate=gate with { Version=view.Version,Head=view.Head,Files=view.Files };
         }
         // S-82. Everything put back the way it was: the work settles.
@@ -285,6 +317,7 @@ public sealed partial class AgentDesk
         gate=gate with { Title=title,Card=LiupeiGateText.Card(gate,move,null),State=settled ? "settled" : "open" };
         job.Gate=gate;
         SaveGate(job,title+"。"+LiupeiGateText.Brief(gate),"liupeiDelivery");
+        EmitSkill(job,"九宗门",$"条件核账落定，按定局表唯一归结「{title}」。");
         binding.Trace.Mark(job.RearviewId,"turn",RearviewMark.Ok);
         Move(job,JobSignal.Finish,"answer",reply.Text);
     }
@@ -333,6 +366,12 @@ public sealed partial class AgentDesk
             };
             job.Gate=gate;
             SaveGate(job,$"量完{(scope=="quick" && !both ? "小尺" : "")}：{name}");
+            if (liupeiSwitches.NoNag && results.Count>0)
+                EmitSkill(job,"不言",gauge==GateGauge.Pass
+                    ? $"将后台实测结果（{results.Count} 项通过）直接摆入账面，不下指令、不催促。"
+                    : $"将后台实测结果（{name}）直接摆入账面，不下强打回工单，由账面如实呈现。");
+            if (gauge==GateGauge.NewFail && results.Count(r=>r.Gauge=="newFail")>=2)
+                EmitSkill(job,"解牛","多条检查同时失败抵达骨节节点，收步逐笔核对命令与改动。");
         }
     }
 
@@ -458,6 +497,7 @@ public sealed partial class AgentDesk
             Check(job);
             Step(job,$"第 {round} 轮挑错");
             log.Append(job.Session,new Note("liupeiReview",$"第 {round} 轮挑错",job.Id,Generation:binding.Generation));
+            EmitSkill(job,"坐忘",$"另起第 {round} 轮零历史只读回合，只给原话、尺子与改动源码，不带过程辩解。");
         }
         var found=new List<LiupeiReviewItem>();
         bool? adequate=null;
@@ -501,7 +541,7 @@ public sealed partial class AgentDesk
                 {
                     fresh.Remove(again);
                     findings[k]=old with { Status="open",Round=round };
-                    if (LiupeiGateDecisions.RepeatStuck(round,true,false) && stuck==null)
+                    if (liupeiSwitches.RepeatStopOnSecond && LiupeiGateDecisions.RepeatStuck(round,true,false) && stuck==null)
                         stuck=$"第 {round} 轮挑错仍报同一处重错，也没有反证：{old.Path}:{old.Start}　{old.Trigger}";
                 }
                 else if (old.Status=="fixed") findings[k]=old with { Status="verified" };
@@ -518,6 +558,10 @@ public sealed partial class AgentDesk
             };
             job.Gate=gate;
             SaveGate(job,got ? $"第 {round} 轮挑出 {fresh.Count} 处" : $"第 {round} 轮挑错没有收上来");
+            if (fresh.Count>0)
+                EmitSkill(job,"佐使",$"干活者不自验，第 {round} 轮独立回合揪出 {fresh.Count} 处问题。");
+            if (stuck!=null)
+                EmitSkill(job,"知止","同一条主重错连续两轮原样未消且无新反证，当场收缰交人，不开第三轮。");
         }
     }
 
@@ -587,7 +631,14 @@ public sealed partial class AgentDesk
             var bad=answer.Findings.Where(f=>!Cited(job,f)).ToArray();
             if (bad.Length==0) return answer;
             if (corrected || last)
+            {
+                lock (sync)
+                {
+                    Check(job);
+                    EmitSkill(job,"察传",$"引文逐行核验，剔除 {bad.Length} 条无源码依据的指控不入账。");
+                }
                 return answer with { Findings=answer.Findings.Where(f=>Cited(job,f)).ToArray() };
+            }
             corrected=true;
             messages.Add(new("assistant",reply.Text));
             messages.Add(new("user","这几条的原文和行号对不上，请到文件里核对后重交完整的 JSON：\n"+
@@ -671,6 +722,8 @@ public sealed partial class AgentDesk
                 }).ToArray() };
                 job.Gate=gate;
                 SaveGate(job,$"辩错 {f.Id}：{verdict switch { "fails"=>"不成立", "holds"=>"成立", _=>"看不出" }}");
+                if (verdict=="fails")
+                    EmitSkill(job,"故法",$"执行者拿出可核对源码反证，推翻误报 {f.Id} 并消项。");
             }
         }
     }
@@ -716,6 +769,18 @@ public sealed partial class AgentDesk
                     gate.Manual.All(m=>(args.Manual ?? []).Contains(m));
                 if (!LiupeiGateDecisions.AcceptYardstick(false,keepsAll,refused.Length==0))
                 {
+                    if (liupeiSwitches.AntiBypassAccounting)
+                    {
+                        var hidesFailure=refused.Any(x=>x.Why!.Contains("||",StringComparison.Ordinal));
+                        if (hidesFailure || !keepsAll)
+                        {
+                            job.Gate=gate with { BypassCount=gate.BypassCount+1 };
+                            if (hidesFailure)
+                                EmitSkill(job,"窃辔","检出检查命令含 ||、; 或 & 吞掉失败退出码，当场拒收并记入绕过账。",alert:true);
+                            else
+                                EmitSkill(job,"循名责实","核对尺子发现试图删改原有检查，违背只紧不松原则，账面不予记过。",alert:true);
+                        }
+                    }
                     var why=refused.Length>0 ? string.Join("\n",refused.Select(x=>$"- `{x.c.Command}`：{x.Why}"))
                         : "没有用户的话时只能加检查，不能删、不能换。原有的：\n"+string.Join("\n",gate.Checks.Select(c=>$"- `{c.Command}`（{c.Cwd}）"));
                     return "没收下：\n"+why;
@@ -730,6 +795,8 @@ public sealed partial class AgentDesk
                     Full=added.Length>0 ? "notMeasured" : gate.Full,
                     Looked=manual.Length==gate.Manual.Length && gate.Looked
                 };
+                if (added.Length>0 || manual.Length>gate.Manual.Length)
+                    EmitSkill(job,"正名","登记验收命令与边界："+LiupeiGateText.Line(job.Gate));
                 return "收下了。"+LiupeiGateText.Line(job.Gate);
             }
         }

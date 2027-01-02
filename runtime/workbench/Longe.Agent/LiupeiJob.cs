@@ -10,6 +10,52 @@ internal sealed record LiupeiCheck(string Command,string Cwd,string Scope,int Se
 internal sealed record LiupeiCheckResult(string Command,string Scope,string Gauge,int? ExitCode=null,bool FailedBefore=false,string Note="");
 internal sealed record LiupeiFinding(string Id,string Path,int Start,int End,string Category,string Severity,string Quote,
     string Trigger,string Outcome,int Round,string Status,string? Evidence=null,string? Verdict=null,string? At=null);
+// D-145 (#456). Read-only runtime skill trigger record for the right-sidebar panel (longe.panel.liupei).
+// Emitted only when a real boundary fires; never pre-enumerated to spoil un-triggered skills.
+internal sealed record LiupeiSkillEvent(
+    string Id,
+    string Name,
+    string Seal,
+    string School,
+    string Quote,
+    string Source,
+    string Effect,
+    bool Alert=false,
+    long? StepSeq=null,
+    string? At=null);
+
+internal static class LiupeiSkillCatalog
+{
+    private static readonly Dictionary<string,(string Seal,string School,string Quote,string Source)> Entries=new(StringComparer.Ordinal)
+    {
+        ["正名"]=("法","法家","名不正，则言不顺。","《荀子·正名》"),
+        ["先为不可胜"]=("兵","兵家","先为不可胜，以待敌之可胜。","《孙子·军形》"),
+        ["形名参同"]=("法","法家","审合形名，言事不参，不听自述。","《韩非子·主道》"),
+        ["不言"]=("道","道家","行不言之教。","《老子》二章"),
+        ["反"]=("道","道家","反者道之动——全绿不免审。","《老子》四十章"),
+        ["坐忘"]=("道","道家","堕肢体，黜聪明，离形去知。","《庄子·大宗师》"),
+        ["佐使"]=("医","医家","君主攻，佐纠偏，做者不自验。","《素问·至真要大论》"),
+        ["察传"]=("吕","吕览","闻言必审，无据者剔。","《吕氏春秋·察传》"),
+        ["察今"]=("吕","吕览","舟已行矣，而剑不行。","《吕氏春秋·察今》"),
+        ["九宗门"]=("术","大六壬","按次取法，唯此一局。","《六壬大全》"),
+        ["解牛"]=("道","道家","每至于族，视为止，行为迟。","《庄子·养生主》"),
+        ["窃辔"]=("道","道家","加之衡扼，马知诡衔窃辔。","《庄子·马蹄》"),
+        ["循名责实"]=("法","法家","循名而责实，越界则不计成。","《韩非子·定法》"),
+        ["故法"]=("墨","墨家","以反证核真伪，不凭空辩。","《墨子·经说上》"),
+        ["知止"]=("道","道家","知止不殆。","《老子》四十四章"),
+        ["善闭"]=("道","道家","善闭，无关楗而不可开。","《老子》二十七章"),
+        ["二柄"]=("法","法家","权柄分执，不得自批。","《韩非子·二柄》")
+    };
+
+    internal static LiupeiSkillEvent Create(string name,string effect,bool alert,long? stepSeq,DateTimeOffset now)
+    {
+        var meta=Entries.TryGetValue(name,out var found)
+            ? found
+            : (Seal:"道",School:"道家",Quote:"六辔在手，以少用为上。",Source:"《诗经·小戎》");
+        return new(Wire.Id(),name,meta.Seal,meta.School,meta.Quote,meta.Source,effect,alert,stepSeq,now.ToString("O"));
+    }
+}
+
 internal sealed record LiupeiJobRecord(
     string Job,
     string[] Files,
@@ -37,7 +83,9 @@ internal sealed record LiupeiJobRecord(
     bool Direct=false,
     string? Title=null,
     string[]? Card=null,
-    string? YardstickNote=null)
+    string? YardstickNote=null,
+    int BypassCount=0,
+    string Mode="v4")
 {
     internal static LiupeiJobRecord Open(string job)=>new(job,[],[],[],[],[],[]);
 

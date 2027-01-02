@@ -121,6 +121,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private readonly int? inlineToolOutputBytes;
     private readonly int? inlineToolOutputLines;
     private readonly Func<Conversation,string,string,CancellationToken,Task<string>>? checkpointSummarizer;
+    private readonly LiupeiPolicySwitches liupeiSwitches;
     private readonly Dictionary<string,Access> access=[];
     // D-66: admission applies to a newly selected group until its first accepted task, not to resumed sessions.
     private readonly HashSet<string> freshGroups=[];
@@ -154,7 +155,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
         int? inlineToolBytes=null,int? inlineToolLines=null,
         Func<Conversation,string,string,CancellationToken,Task<string>>? summarizer=null,
         UsageService? usageService=null,
-        Action<string>? orgFault=null,WebService? webService=null)
+        Action<string>? orgFault=null,WebService? webService=null,
+        LiupeiPolicySwitches? liupeiSwitches=null)
     {
         binding=app;
         time=clock ?? TimeProvider.System;
@@ -164,6 +166,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         web=workspaceTools && app.Services.Contains("models@1") ? webService ?? new WebService(app) : null;
         usage=usageService;
         projectTools=workspaceTools;
+        this.liupeiSwitches=liupeiSwitches ?? LiupeiPolicySwitches.V4Default;
         skills=new SkillCatalog(app.Generation,app.PackageHash,catalog ?? SkillCatalog.Bundled);
         IReadOnlyList<string> owners=app.Owners is null ? new[]{app.Identity} :
             [..app.Owners.Append(app.Identity).Distinct(StringComparer.Ordinal)];

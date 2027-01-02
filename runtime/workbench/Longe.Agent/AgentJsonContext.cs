@@ -602,6 +602,8 @@ internal sealed record WorktreeChoiceView(bool Ok, string Choice, string? Branch
 [JsonSerializable(typeof(WorkspaceScopePayload))]
 [JsonSerializable(typeof(CommandBindingPayload))]
 [JsonSerializable(typeof(LiupeiJobRecord))]
+[JsonSerializable(typeof(LiupeiSkillEvent))]
+[JsonSerializable(typeof(LiupeiPolicySwitches))]
 [JsonSerializable(typeof(LiupeiCheck))]
 [JsonSerializable(typeof(LiupeiCheckResult))]
 [JsonSerializable(typeof(LiupeiFinding))]

@@ -807,11 +807,18 @@ public sealed partial class AgentDesk
                     job.Commands.Count>=BackgroundLimit)
                     return (CommandFailure("本轮最多启动四条后台命令。当前不能再启动。"),asked);
                 action=project.Prepare(call,liveMode);
-                // R-48, design §8 step 1 (#418). 六辔 Agent never runs a recognised action that cannot be taken back.
-                if (project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
+                // R-48, D-145 (#418, #456). 六辔 Agent never runs a recognised action that cannot be taken back.
+                if (liupeiSwitches.IrreversibleSplit && project.Gate && call.Name==ProjectTools.Run && job.Gate!=null &&
                     Irreversible(action.Command ?? "",WorkspaceAudit.Branch(project.Root)) is { } what)
                 {
-                    lock (sync) { Check(job);job.Gate=job.Gate with { Irreversible=true };SaveGate(job,"拦下收不回的动作："+what); }
+                    lock (sync)
+                    {
+                        Check(job);
+                        job.Gate=job.Gate with { Irreversible=true };
+                        SaveGate(job,"拦下收不回的动作："+what);
+                        EmitSkill(job,"善闭",$"在宿主执行边界封死未获受信确认的「{what}」动作，不靠叮嘱。");
+                        EmitSkill(job,"二柄",$"执行权与放行权分执两柄：{what}必须退回受信确认交由本人拍板。",alert:true);
+                    }
                     return (new($"失败：这是收不回的动作（{what}），六辔 Agent 这一步不做。交付时会写明要用户自己做。",
                         "收不回的动作，未执行",Failed:true),asked);
                 }

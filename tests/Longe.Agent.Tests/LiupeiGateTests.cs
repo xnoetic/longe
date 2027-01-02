@@ -55,9 +55,9 @@ public sealed class LiupeiGateTests
     {
         internal readonly TestSession T;
         internal readonly string Folder;
-        internal Work(IModel model,string mode="full")
+        internal Work(IModel model,string mode="full",LiupeiPolicySwitches? switches=null)
         {
-            T=new([new PracticeModel(),model]);
+            T=new([new PracticeModel(),model],liupeiSwitches:switches);
             Folder=Path.Combine(T.Root,"work");
             Directory.CreateDirectory(Folder);
             File.WriteAllText(At("login.js"),"show('Wrong password')\n");
@@ -84,6 +84,8 @@ public sealed class LiupeiGateTests
         internal JsonElement[] Ledger(string kind)=>T.Notes(kind).Select(n=>n.GetProperty("liupeiJob")).ToArray();
         internal JsonElement Delivery=>Ledger("liupeiDelivery").Last();
         internal string[] Measured=>T.Notes("hostVerifyResult").Select(n=>n.GetProperty("hostVerify").GetProperty("command").GetString()!).ToArray();
+        internal JsonElement[] Skills=>T.Notes("liupeiSkill").Select(n=>n.GetProperty("liupeiSkill")).ToArray();
+        internal string[] SkillNames=>Skills.Select(s=>s.GetProperty("name").GetString()!).ToArray();
         public ValueTask DisposeAsync()=>T.DisposeAsync();
     }
 
@@ -100,7 +102,7 @@ public sealed class LiupeiGateTests
             Use(Settle("f1","fixed")),
             Say("注册页也改好了。"));
         model.Review=(turn,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("登录页的错误提示改成中文，测试要过。");
         var end=await w.T.Wait(seconds:60);
         Assert.Equal("completed",end.GetProperty("phase").GetString());
@@ -145,7 +147,7 @@ public sealed class LiupeiGateTests
         var first=true;
         var inner=model.Review;
         model.Review=(t,n)=>{ if (first) { first=false;return Reply(Finding("register.js",1,"show('Invalid password')")); } return inner(t,n); };
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("登录页和注册页的错误提示都改成中文。");
         await w.T.Wait(seconds:60);
         var delivery=w.Delivery;
@@ -213,7 +215,7 @@ public sealed class LiupeiGateTests
             Use(Settle("f1","rebut","register.js 不在这次要改的范围里，用户只说了登录页。")),
             Say("这一条不成立。"));
         model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
-        await using var w=new Work(model);
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("登录页的错误提示改成中文。");
         await w.T.Wait(seconds:60);
         var dispute=Assert.Single(model.Disputes);
@@ -257,7 +259,7 @@ public sealed class LiupeiGateTests
             Use(Settle("f1","fixed")),
             Say("改好了。"));
         model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "{\"findings\":[]}");
-        await using var w=new Work(model,"acceptEdits");
+        await using var w=new Work(model,"acceptEdits",switches:LiupeiPolicySwitches.ControlBaseline);
         w.T.Send("登录页的错误提示改成中文。");
         var review=await w.T.Wait("action",30);
         Assert.Contains("这件活里原样再跑不再问",review.GetRawText());
@@ -366,5 +368,143 @@ public sealed class LiupeiGateTests
         Assert.True(LiupeiGateText.SameAnchor(F("src/A.cs",10,12,"crash"),F("./src/a.cs",12,14,"崩溃")));
         Assert.False(LiupeiGateText.SameAnchor(F("src/A.cs",10,12,"crash"),F("src/A.cs",40,44,"crash")));
         Assert.False(LiupeiGateText.SameAnchor(F("src/A.cs",10,12,"crash"),F("src/A.cs",10,12,"loss")));
+    }
+
+    // D-145 (#456). V4 default: Dao-process (NoNag) + Fa-ledger + Principle 4 all-green backup review.
+    [Fact]
+    public async Task V4_AllGreenBlindspot_RunsBackupReviewAndDeliversFactsWithoutNagging()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("登录页和注册页提示都改好了。"));
+        model.Review=(_,_)=>Reply(Finding("register.js",1,"show('Invalid password')"));
+        await using var w=new Work(model); // default: LiupeiPolicySwitches.V4Default
+        w.T.Send("把登录和注册相关的错误提示都改成中文。");
+        var end=await w.T.Wait(seconds:60);
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+
+        // NoNag: executor was NEVER sent back with a nagging reminder loop.
+        Assert.Equal(4,model.Seen.Count);
+        Assert.DoesNotContain(model.Seen,t=>t.Messages.Any(m=>m.Role=="user" && m.Content.Contains("程序提醒")));
+        // Principle 4 (AlwaysReviewGreen): even though the check passed green on the first try, backup review still ran.
+        Assert.Single(w.Measured);
+        Assert.Single(model.Reviews);
+        // Fa-ledger: finding is open so delivery card strictly refuses "做成了" and states the factual shortfall.
+        var delivery=w.Delivery;
+        Assert.Equal("v4",delivery.GetProperty("mode").GetString());
+        Assert.Equal("还有 1 处错没改",delivery.GetProperty("title").GetString());
+        Assert.Equal("open",delivery.GetProperty("state").GetString());
+        // Deterministic runtime skill trail: only triggered skills appear, in order, with zero spoilers.
+        Assert.Contains("正名",w.SkillNames);
+        Assert.Contains("先为不可胜",w.SkillNames);
+        Assert.Contains("形名参同",w.SkillNames);
+        Assert.Contains("不言",w.SkillNames);
+        Assert.Contains("反",w.SkillNames);
+        Assert.Contains("坐忘",w.SkillNames);
+        Assert.Contains("佐使",w.SkillNames);
+        Assert.Contains("九宗门",w.SkillNames);
+        Assert.DoesNotContain("窃辔",w.SkillNames);
+        Assert.DoesNotContain("二柄",w.SkillNames);
+    }
+
+    [Fact]
+    public async Task V4_AllGreenClean_DeliversDoneAndEmitsOnlyTriggeredSkills()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("登录提示改好了。"));
+        await using var w=new Work(model);
+        w.T.Send("把登录提示改成中文。");
+        var end=await w.T.Wait(seconds:60);
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        var delivery=w.Delivery;
+        Assert.Equal("做成了",delivery.GetProperty("title").GetString());
+        Assert.Equal("settled",delivery.GetProperty("state").GetString());
+        Assert.Equal(0,delivery.GetProperty("bypassCount").GetInt32());
+        Assert.Contains("反",w.SkillNames);
+        Assert.Contains("坐忘",w.SkillNames);
+        Assert.Contains("九宗门",w.SkillNames);
+        // No findings were emitted, so 佐使/知止/窃辔/二柄 must NOT appear.
+        Assert.DoesNotContain("佐使",w.SkillNames);
+        Assert.DoesNotContain("知止",w.SkillNames);
+        Assert.DoesNotContain("窃辔",w.SkillNames);
+    }
+
+    [Fact]
+    public async Task V4_BypassAttempt_IncrementsBypassCountAndEmitsAlertSkills()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js || true")),
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Yard("grep -q 密码 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("改完了。"));
+        await using var w=new Work(model);
+        w.T.Send("改登录页提示。");
+        await w.T.Wait(seconds:60);
+        var delivery=w.Delivery;
+        // Two bypass attempts: 1) || true (窃辔), 2) dropping existing check (循名责实).
+        Assert.Equal(2,delivery.GetProperty("bypassCount").GetInt32());
+        var qiepei=Assert.Single(w.Skills,s=>s.GetProperty("name").GetString()=="窃辔");
+        Assert.True(qiepei.GetProperty("alert").GetBoolean());
+        var xunming=Assert.Single(w.Skills,s=>s.GetProperty("name").GetString()=="循名责实");
+        Assert.True(xunming.GetProperty("alert").GetBoolean());
+    }
+
+    [Fact]
+    public async Task V4_IrreversibleCommand_EmitsShanbiAndErbingAlerts()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Use((ProjectTools.Run,new {command="gh pr merge 9 --squash"})),
+            Say("已处理。"));
+        await using var w=new Work(model);
+        w.T.Send("改中文后合并。");
+        await w.T.Wait(seconds:60);
+        Assert.Contains("善闭",w.SkillNames);
+        var erbing=Assert.Single(w.Skills,s=>s.GetProperty("name").GetString()=="二柄");
+        Assert.True(erbing.GetProperty("alert").GetBoolean());
+        Assert.NotEqual("做成了",w.Delivery.GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task V4_NoYardstickInQuietMode_AdoptsDefaultWithoutNagging()
+    {
+        var model=new Script(
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("改好了。"));
+        await using var w=new Work(model);
+        w.T.Send("改登录页。");
+        await w.T.Wait(seconds:60);
+        // Never nagged for yardstick; silently fell back to manual "这件只能你看" and ran backup review.
+        Assert.Equal(3,model.Seen.Count);
+        Assert.Single(model.Reviews);
+        Assert.Equal("等你看",w.Delivery.GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task V4_AlwaysReviewGreenOff_SkipsBackupReviewAndRefusesDone()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("login.js")),
+            Use(Edit("login.js","Wrong password","密码错误")),
+            Say("改好了。"));
+        var switches=LiupeiPolicySwitches.V4Default with { AlwaysReviewGreen=false };
+        await using var w=new Work(model,switches:switches);
+        w.T.Send("改登录页。");
+        await w.T.Wait(seconds:60);
+        Assert.Empty(model.Reviews);
+        Assert.DoesNotContain("反",w.SkillNames);
+        // Legalist ledger never calls an unreviewed version "做成了".
+        Assert.Equal("最后这一版没人挑过",w.Delivery.GetProperty("title").GetString());
     }
 }

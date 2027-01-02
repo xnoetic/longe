@@ -88,7 +88,32 @@ public sealed class LiupeiGateFormalVectorTests
                     v.GetBoolean("stuck"), v.GetBoolean("hasYardstick"), v.GetBoolean("openHeavy"),
                     v.GetBoolean("needsReview"), v.GetBoolean("allMet"),
                     Class(v.GetString("quick")), Class(v.GetString("full")))));
+                Assert.Equal(v.GetString("expected"), Name(LiupeiGateDecisions.DecideV4(
+                    noNag: false, alwaysReviewGreen: true,
+                    v.GetBoolean("changed"), v.GetBoolean("irreversible"), v.GetBoolean("answerOnly"),
+                    v.GetBoolean("stuck"), v.GetBoolean("hasYardstick"), v.GetBoolean("openHeavy"),
+                    v.GetBoolean("needsReview"), v.GetBoolean("allMet"),
+                    Class(v.GetString("quick")), Class(v.GetString("full")))));
                 break;
+            case "decideQuiet":
+            {
+                var expected = v.GetString("expected");
+                var ag = v.GetBoolean("alwaysReviewGreen");
+                var q = Class(v.GetString("quick"));
+                var f = Class(v.GetString("full"));
+                Assert.Equal(expected, Name(LiupeiGateDecisions.DecideQuiet(
+                    ag, v.GetBoolean("changed"), v.GetBoolean("irreversible"), v.GetBoolean("answerOnly"),
+                    v.GetBoolean("stuck"), v.GetBoolean("hasYardstick"), v.GetBoolean("needsReview"),
+                    v.GetBoolean("allMet"), q, f)));
+                // Also verify DecideV4(noNag: true, ...) is independent of openHeavy and matches decideQuiet.
+                foreach (var openHeavy in new[] { false, true })
+                    Assert.Equal(expected, Name(LiupeiGateDecisions.DecideV4(
+                        noNag: true, alwaysReviewGreen: ag,
+                        v.GetBoolean("changed"), v.GetBoolean("irreversible"), v.GetBoolean("answerOnly"),
+                        v.GetBoolean("stuck"), v.GetBoolean("hasYardstick"), openHeavy,
+                        v.GetBoolean("needsReview"), v.GetBoolean("allMet"), q, f)));
+                break;
+            }
             case "allMet":
                 Assert.Equal(v.GetBoolean("expected"), LiupeiGateDecisions.AllMet(
                     Gauge(v.GetString("quick")), Gauge(v.GetString("full")), Review(v.GetString("review")),

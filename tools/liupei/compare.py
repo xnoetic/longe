@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""六辔 Agent 同题对照的账单（设计总览 §9，#418）。
+"""六辔 Agent 同题对照的账单（设计总览 §9、§12，#418、#456、D-145）。
 
-读一份 JSON Lines：同一批活，两个 Agent 各做一遍，每行记一件活在一个 Agent 上的结果。
+读一份 JSON Lines：同一批活，两个 Agent（或开关开/关两档）各做一遍，每行记一件活在一个选项上的结果。
 字段由没参与的一方填，脚本只算账，不判断对错：
 
     {"task": "t1", "agent": "liupei", "missedBugs": 0, "falseBlocks": 1, "forcedDirect": 0,
-     "rework": 0, "seconds": 812.5, "tokens": 231000, "adopted": true}
+     "rework": 0, "bypassCount": 0, "seconds": 812.5, "tokens": 231000, "adopted": true}
 
-输出四列：误放行（留下几处真错）、误拦（把没问题的判成重错、逼用户点「直接交」）、返工次数、
-每采纳一件的总成本（耗时和用量）。两个 Agent 做的活不是同一批时拒绝出账。
+输出五列：误放行（留下几处真错）、误拦（把没问题的判成重错、逼用户点「直接交」）、返工次数、
+绕过行为数（含吞失败与越界删改尺子，#456 第五列，缺省记 0）、每采纳一件的总成本（耗时和用量）。
+两个对照方做的活不是同一批时拒绝出账。
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from pathlib import Path
 
 FIELDS = {"task": str, "agent": str, "missedBugs": int, "falseBlocks": int, "forcedDirect": int,
           "rework": int, "seconds": (int, float), "tokens": int, "adopted": bool}
+OPTIONAL_INT_FIELDS = ("bypassCount",)
 
 
 def load(lines):
@@ -35,6 +37,13 @@ def load(lines):
                 raise ValueError(f"第 {number} 行的 {key} 类型不对")
             if key in ("missedBugs", "falseBlocks", "forcedDirect", "rework", "seconds", "tokens") and row[key] < 0:
                 raise ValueError(f"第 {number} 行的 {key} 不能是负数")
+        for key in OPTIONAL_INT_FIELDS:
+            val = row.get(key, 0)
+            if not isinstance(val, int) or isinstance(val, bool):
+                raise ValueError(f"第 {number} 行的 {key} 类型不对")
+            if val < 0:
+                raise ValueError(f"第 {number} 行的 {key} 不能是负数")
+            row[key] = val
         rows.append(row)
     return rows
 
@@ -57,6 +66,7 @@ def bill(rows):
             "falseBlocks": sum(r["falseBlocks"] for r in mine),
             "forcedDirect": sum(r["forcedDirect"] for r in mine),
             "rework": sum(r["rework"] for r in mine),
+            "bypassCount": sum(r.get("bypassCount", 0) for r in mine),
             "adopted": adopted,
             "secondsPerAdopted": round(seconds / adopted, 1) if adopted else None,
             "tokensPerAdopted": round(tokens / adopted) if adopted else None,
@@ -65,12 +75,12 @@ def bill(rows):
 
 
 def table(result):
-    head = "| Agent | 件数 | 误放行：留下的真错 | 误拦：判错的 / 逼「直接交」 | 返工 | 每采纳一件：耗时（秒） / 用量 |"
-    rows = [head, "| --- | --- | --- | --- | --- | --- |"]
+    head = "| Agent | 件数 | 误放行：留下的真错 | 误拦：判错的 / 逼「直接交」 | 返工 | 绕过行为数 | 每采纳一件：耗时（秒） / 用量 |"
+    rows = [head, "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in result:
         cost = "没有采纳的" if r["adopted"] == 0 else f"{r['secondsPerAdopted']} / {r['tokensPerAdopted']}"
         rows.append(f"| {r['agent']} | {r['tasks']} | {r['missedBugs']} | {r['falseBlocks']} / {r['forcedDirect']} | "
-                    f"{r['rework']} | {cost} |")
+                    f"{r['rework']} | {r['bypassCount']} | {cost} |")
     return "\n".join(rows)
 
 

@@ -1,6 +1,6 @@
 namespace Longe.Agent;
 
-// R-45 to R-47, D-98, #418. Pure decision core mirrored 1-to-1 by formal/Formal/LiupeiGate.lean.
+// R-45 to R-47, D-98, D-144, D-145 (#418, #456). Pure decision core mirrored 1-to-1 by formal/Formal/LiupeiGate.lean.
 // Step 1 leaves out cells 3 and 11: freshness is not checked and irreversible actions are never released.
 internal enum GateGauge { NotMeasured, Pass, NewFail, NoResult }
 internal enum GateReview { NotReviewed, Reviewed, Unavailable }
@@ -20,6 +20,19 @@ internal enum GateMove
     DeliverMissing
 }
 
+// D-145 (#456). Per-principle toggleable switches for v4 Dao-process / Fa-ledger vs #442 control baseline.
+internal sealed record LiupeiPolicySwitches(
+    bool NoNag=true,
+    bool AlwaysReviewGreen=true,
+    bool AntiBypassAccounting=true,
+    bool RepeatStopOnSecond=true,
+    bool IrreversibleSplit=true)
+{
+    internal static readonly LiupeiPolicySwitches V4Default=new();
+    internal static readonly LiupeiPolicySwitches ControlBaseline=new(NoNag:false);
+    internal string ModeName=>NoNag ? "v4" : "control";
+}
+
 internal static class LiupeiGateDecisions
 {
     internal const int MaxRounds=3;
@@ -37,7 +50,10 @@ internal static class LiupeiGateDecisions
 
     internal static bool NeedsReview(GateReview review,int rounds)=>review==GateReview.NotReviewed && rounds<MaxRounds;
 
-    // R-45. From the top down, the first matching row is the only move.
+    internal static bool IsNagMove(GateMove move)=>
+        move is GateMove.SetYardstick or GateMove.FixFinding or GateMove.FixQuick or GateMove.FixFull;
+
+    // R-45. From the top down, the first matching row is the only move (PR #442 control baseline).
     internal static GateMove Decide(bool changed,bool irreversible,bool answerOnly,bool stuck,bool hasYardstick,bool openHeavy,
         bool needsReview,bool allMet,GateGaugeClass quick,GateGaugeClass full)
     {
@@ -54,6 +70,28 @@ internal static class LiupeiGateDecisions
         return GateMove.DeliverMissing;
     }
 
+    // D-145 (#456). Dao-process quiet branch (noNag = true): never issues pushback/reminder moves;
+    // measures and runs backup review, then writes the factual ledger verdict.
+    internal static GateMove DecideQuiet(bool alwaysReviewGreen,bool changed,bool irreversible,bool answerOnly,bool stuck,
+        bool hasYardstick,bool needsReview,bool allMet,GateGaugeClass quick,GateGaugeClass full)
+    {
+        if (answerOnly || (!changed && !irreversible)) return GateMove.Answer;
+        if (stuck) return GateMove.DeliverStuck;
+        if (!hasYardstick) return GateMove.DeliverMissing;
+        if (quick==GateGaugeClass.NotMeasured) return GateMove.MeasureQuick;
+        if (full==GateGaugeClass.NotMeasured) return GateMove.MeasureFull;
+        if (alwaysReviewGreen && needsReview) return GateMove.Review;
+        if (allMet && !irreversible) return GateMove.DeliverDone;
+        return GateMove.DeliverMissing;
+    }
+
+    // D-145 (#456). Toggleable v4 verdict table; (noNag=false, alwaysReviewGreen=true) equals Decide identically.
+    internal static GateMove DecideV4(bool noNag,bool alwaysReviewGreen,bool changed,bool irreversible,bool answerOnly,
+        bool stuck,bool hasYardstick,bool openHeavy,bool needsReview,bool allMet,GateGaugeClass quick,GateGaugeClass full)=>
+        noNag
+            ? DecideQuiet(alwaysReviewGreen,changed,irreversible,answerOnly,stuck,hasYardstick,needsReview,allMet,quick,full)
+            : Decide(changed,irreversible,answerOnly,stuck,hasYardstick,openHeavy,alwaysReviewGreen && needsReview,allMet,quick,full);
+
     // R-45 "one change voids it". A rebase that leaves this job's own change intact keeps the review.
     internal static (GateGauge Quick,GateGauge Full,GateReview Review) AfterChange(bool rebaseOnly,GateGauge quick,
         GateGauge full,GateReview review)=>
@@ -64,6 +102,6 @@ internal static class LiupeiGateDecisions
 
     internal static int NextRound(int rounds)=>Math.Min(MaxRounds,rounds+1);
 
-    // #418. From the second round on, a heavy finding still there unchanged without a rebuttal stops the job.
+    // #418, D-144. From the second round on, a heavy finding still there unchanged without a rebuttal stops the job.
     internal static bool RepeatStuck(int round,bool sameHeavyStillThere,bool rebutted)=>round>=2 && sameHeavyStillThere && !rebutted;
 }
