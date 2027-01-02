@@ -280,7 +280,7 @@
 
 ### workbench/F-12　用六辔 Agent 把一件活做到成
 
-**语义定稿**　D-98，第三版六辔 Agent：项目工具与访问模式和 Longe Agent 相同，活做没做完由写死的定局表说了算。能不能改文件跑命令、要不要约定卡两项已由所有者定下，其余由 agent 代定，尚未逐条确认。代码和 Lean 没有动，分步见 docs/liupei-agent.md 第 8 节。F-11（第二版，S-66 至 S-76）按 D-98 撤回或暂缓；它已经做好的只读办事在拆掉之前照旧能用。
+**已实现**　D-98、D-144、D-145（#418、#456）：第三版第 1 步底座（定局表、后台尺子、换人挑错、同错复发停手）与第四版「道管过程、法管核账」开关化少干预、全绿不免审保底复核、五列对照账单及统一右侧栏双轨技能面板（`longe.panel.liupei`，无百家谱无提前剧透）已在 `darwin-arm64` 通过 Lean 形式化门禁（含 5,140 条六辔穷举向量、总计 24,937 条回放与公理审计）、`LiupeiGateTests`/`LiupeiLoadingTests`（34/34）、`LayoutAndLeaveTests`/`RouteContractTests`（16/16）、`test_liupei_compare.py`（5/5）、`check-workspace.sh` 及 Chromium 端到端与日夜双主题截图目检（`workbench-skills-liupei.test.mjs` 6/6、`workbench-replay.test.mjs` 7/7）。本草稿分支叠于 #442 与 #461 之上，完整 `build/verify.sh`、真实在线模型、Linux/Windows 与独立拆窗抽屉降级未验证。F-11（第二版，S-66 至 S-76）按 D-98 撤回或暂缓；未绑定项目或附表会话照旧兼容。
 
 [场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
 

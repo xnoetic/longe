@@ -376,18 +376,29 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   await desk.locator('#agentLabel').filter({hasText:'六辔 Agent'}).waitFor()
   await desk.locator('#input[placeholder*="先自己量"]').waitFor()
 
+  // D-145 (#456). Selecting 六辔 Agent auto-opens the Host right-sidebar tab (`longe.panel.liupei`)
+  // in its serene idle state ("静观 / 尚未发招") with zero 百家谱 or un-triggered skill spoilers.
+  const panel=page.locator('#projectPanel')
+  const liupeiPane=page.locator('#liupeiPane')
+  await panel.waitFor({state:'visible'})
+  await liupeiPane.waitFor({state:'visible'})
+  assert.match(await liupeiPane.locator('#lpPlaque').innerText(),/静观/)
+  assert.match(await liupeiPane.locator('#lpSkillLog').innerText(),/尚未发招/)
+  assert.doesNotMatch(await liupeiPane.innerText(),/百家谱|窃辔|二柄|察传|知止/)
+
   // The executor: yardstick, read, edit, then "done". A review round answers with no findings.
   const work=[['set_yardstick',{checks:[{command:'grep -q "15 分钟" docs/rooms.md'}]}],
     ['read_file',{path:'docs/rooms.md'}],['edit_file',{path:'docs/rooms.md',old:'10 分钟',new:'15 分钟'}]]
+  const msgText=m=>Array.isArray(m?.content)?m.content.filter(p=>p.type==='text').map(p=>p.text).join(''):String(m?.content||'')
   let at=0
   const reviews=[]
   model.tools.nextStep=(messages,offered)=>{
-    if(String(messages[0]?.content).startsWith('你是挑错的人'))return null
+    if(msgText(messages[0]).startsWith('你是挑错的人'))return null
     return offered.has('set_yardstick')&&at<work.length?work[at++]:null
   }
   model.tools.reply=messages=>{
-    if(String(messages[0]?.content).startsWith('你是挑错的人')){
-      reviews.push(messages.map(m=>String(m.content)).join('\n'))
+    if(msgText(messages[0]).startsWith('你是挑错的人')){
+      reviews.push(messages.map(msgText).join('\n'))
       return '{"findings":[],"yardstickAdequate":true}'
     }
     return '全部改好了，测试都过了。'
@@ -410,6 +421,57 @@ test('S-77 S-84 / 六辔 Agent 第 1 步：先量、再换人挑错，照账写�
   const offered=new Set(model.bodies.flatMap(b=>(b.tools||[]).map(x=>x.function?.name)))
   for(const name of ['set_yardstick','settle_finding','hold_job','run_command','edit_file'])assert.ok(offered.has(name),name)
   assert.ok(!offered.has('stage_liupei_snapshot'))
+
+  // D-145 (#456). Verify triggered skills appeared in `longe.panel.liupei`, with zero spoilers,
+  // zero geometry overlap, left-chat linkage, light/dark visual render, manual-hide memory, and auto-hide on switch back.
+  await liupeiPane.locator('#lpSkillLog .lpLogItem[data-skill-name="九宗门"]').waitFor()
+  const firedNames=await liupeiPane.locator('#lpSkillLog .lpLogItem').evaluateAll(rows=>rows.map(r=>r.dataset.skillName))
+  for(const must of ['正名','先为不可胜','形名参同','不言','反','坐忘','九宗门'])assert.ok(firedNames.includes(must),'missing triggered skill '+must)
+  for(const mustNot of ['窃辔','二柄','知止','察今'])assert.ok(!firedNames.includes(mustNot),'unexpected un-triggered skill '+mustNot)
+  assert.doesNotMatch(await liupeiPane.innerText(),/百家谱/)
+  const panelGeo=await page.evaluate(()=>{
+    const plaque=document.getElementById('lpPlaque')?.getBoundingClientRect()
+    const logHead=document.querySelector('#liupeiPane .lpLogHead')?.getBoundingClientRect()
+    const seal=document.querySelector('#lpPlaque .lpSealSvg')?.getBoundingClientRect()
+    const panelRect=document.getElementById('projectPanel')?.getBoundingClientRect()
+    const mainFrame=document.querySelector('#surface .appPane[data-slot="main"]:not([hidden])')?.getBoundingClientRect()
+    return {
+      plaqueBottom:plaque?.bottom||0,
+      logHeadTop:logHead?.top||0,
+      sealW:seal?.width||0,
+      sealH:seal?.height||0,
+      panelLeft:panelRect?.left||0,
+      mainRight:mainFrame?.right||0
+    }
+  })
+  assert.ok(panelGeo.plaqueBottom<=panelGeo.logHeadTop+1,'plaque must not overlap log section: '+JSON.stringify(panelGeo))
+  assert.ok(panelGeo.sealW>=40&&panelGeo.sealH>=40,'seal SVG must render at 44px, not 18px: '+JSON.stringify(panelGeo))
+  assert.ok(panelGeo.panelLeft>=panelGeo.mainRight-2,'right sidebar must not cover main chat: '+JSON.stringify(panelGeo))
+
+  // Clicking a trail item updates the Song-edition plaque and highlights the plain-language turn on the left.
+  await liupeiPane.locator('#lpSkillLog .lpLogItem[data-skill-name="形名参同"]').click()
+  assert.equal((await liupeiPane.locator('#lpPlaque .lpCalligraphy').textContent()).trim(),'形名参同')
+  await desk.locator('#record .traceLinked').first().waitFor()
+  await shot(page,'liupei-v4-panel-light')
+
+  // Dark theme visual check (月夜青墨).
+  await setTheme(page,true)
+  await page.locator('#layout.dark').waitFor()
+  await shot(page,'liupei-v4-panel-dark')
+  await setTheme(page,false)
+  await page.locator('#layout:not(.dark)').waitFor()
+
+  // Manual collapse is respected; switching back to Longe Agent removes the 六辔 tab.
+  await page.locator('#collapseProjectPanel').click()
+  await panel.waitFor({state:'hidden'})
+  await desk.locator('#agent').click()
+  await desk.locator('#menu [role=menuitem]').filter({hasText:'Longe Agent'}).click()
+  await desk.locator('#agentLabel').filter({hasText:'Longe Agent'}).waitFor()
+  await page.locator('#openProjectPanel').click()
+  await panel.waitFor({state:'visible'})
+  assert.equal(await panel.locator('#panelTabs .rpTab[data-kind="liupei"]').count(),0)
+  await page.locator('#collapseProjectPanel').click()
+
   await shot(page,'liupei-gate-delivery')
   assert.deepEqual([...errors,...outside],[])
 })

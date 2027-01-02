@@ -255,8 +255,10 @@ public sealed partial class AgentDesk
         if (gate.Files.Length==0 && view.Files.Length>0 && gate.BaseRef==null)
         {
             gate=gate with { BaseRef=job.GateBase };
-            var shortBase=job.GateBase is { Length: >8 } b ? b[..8] : (job.GateBase ?? "工作区快照");
-            EmitSkill(job,"先为不可胜",$"动笔前已锁住起始提交 {shortBase} 与工作区快照，留好改前对照。");
+            var desc=job.GateBase is { Length: >0 } b
+                ? $"动笔前已锁住起始提交 {(b.Length>8 ? b[..8] : b)} 与工作区快照，留好改前对照。"
+                : "动笔前已锁住改前工作区快照，留好对照。";
+            EmitSkill(job,"先为不可胜",desc);
         }
         if (view.Version!=gate.Version || view.Head!=gate.Head)
         {
