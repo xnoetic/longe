@@ -530,3 +530,9 @@ button.line.tall small { display: block; margin-top: 2px; }
 
 @media (pointer: coarse) { button { min-height: 40px; } button.iconOnly { width: 40px; } .status, .tick, .fold, .stop, .grow { min-height: 0; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+
+/* R-14. Drag the title, resize from the lower right. The body scrolls independently. */
+.item.surface { display:flex; flex-direction:column; background:var(--surface); color:var(--text); border:1px solid var(--line); border-radius:var(--r); padding:0; }
+.surfaceTitle { margin:0; padding:10px 14px; border-bottom:1px solid var(--line); font-size:var(--text-base); font-weight:var(--weight-semibold); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; cursor:grab; flex:none; }
+.boardSurface { min-height:0; flex:1; padding:14px; overflow:auto; overscroll-behavior:contain; user-select:text; -webkit-user-select:text; cursor:auto; }
+.boardSurface:focus-visible { outline-offset:-3px; }

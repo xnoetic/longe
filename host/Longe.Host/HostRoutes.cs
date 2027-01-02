@@ -26,9 +26,11 @@ internal static class HostRoutes
         RemoteAccessStore remoteStore,
         RemoteTunnelService remoteTunnel,
         Team.TeamWorkspace teams,
-        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null)
+        Func<(AgentDesk? Desk, IDisposable? Lease)>? borrowDesk = null,
+        CalendarVibeService? calendarVibe = null)
     {
         TerminalRoutes.Map(app, access, center, terminals, home: cleaner.Home, health);
+        WindowRoutes.Map(app, center, cleaner.Home, health, borrowDesk);
         UsageRoutes.Map(app, center);
         WiringRoutes.Map(app, access, center);
         AppWorkerRoutes.Map(app, center);
@@ -37,8 +39,11 @@ internal static class HostRoutes
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);
+        SurfaceRoutes.Map(app,center,cleaner.Home,health,borrowDesk);
         Team.TeamRoutes.Map(app, teams);
         RemoteAccessRoutes.Map(app, remoteStore, remoteTunnel);
+        CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
+            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);

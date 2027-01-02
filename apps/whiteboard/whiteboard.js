@@ -351,7 +351,7 @@ const CLIP_TYPE = 'application/x-longe-whiteboard'
 function takeCopy(event, cut) {
   const items = pickedItems()
   // 在两边的栏里选中了一段字，要的是那段字。点回画布以后，那段字还显得是选中的，就不算了。
-  if (event.target.closest?.('textarea,input,.viewer') || String(getSelection()) && !stage.contains(document.activeElement) || !items.length || shut()) return
+  if (event.target.closest?.('textarea,input,.viewer,.boardSurface') || String(getSelection()) && !stage.contains(document.activeElement) || !items.length || shut()) return
   const data = collect(items, cut), all = [...data.cards, ...data.frames]
   if (cut && all.some(item => item.locked)) return say('锁定的内容要先解锁才能删。')
   const ids = new Set(all.map(item => item.id)), text = markdownOf(app.board, ids)
@@ -368,7 +368,7 @@ addEventListener('cut', event => takeCopy(event, true))
 const shut = () => app.closed || replacing || showing || !byId('viewer').hidden
 
 addEventListener('paste', event => {
-  if (event.target.closest?.('textarea,input') || shut()) return
+  if (event.target.closest?.('textarea,input,.boardSurface') || shut()) return
   const data = event.clipboardData, text = data.getData('text/plain')
   // Word 和 Excel 复制时会同时带一张图，这时要的是字；从文件夹里复制文件时，字只是文件名。
   const files = [...data.files].filter((file, n, all) => !text.trim() || all.some(one => text.includes(one.name)))
@@ -562,7 +562,8 @@ function keysFrom(event) {
 }
 
 addEventListener('keydown', event => {
-  if (replacing) return
+  // R-14. In a shadow tree the event target outside is the surface, not the focused input.
+  if (replacing || event.target.closest?.('.boardSurface')) return
   const typing = event.target.closest?.('textarea,input'), inPanel = event.target.closest?.('[data-panel]')
   if (event.key === ' ' && !typing && !event.target.closest?.('button')) { event.preventDefault(); spaceDown = true; stage.classList.add('grab') }
   if (composing(event) || typing) return

@@ -1151,3 +1151,181 @@ test('S-8, R-11: a copy goes to another board with its links and places', async 
   await it.named('很'.repeat(57) + ' 副本')
   assert.deepEqual(it.problems, [])
 })
+
+// R-14, A-18, A-19. The Host-side proxy is simulated only at the worker's stdio boundary.
+// The card renderer, application controls, revision checks and stored files are real.
+const surfaceCopy = {
+  version: '1.0', createSurface: {
+    catalogId: 'https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json',
+    surfaceId: 'copy', dataModel: { amount: 80, label: '只在白板里的文字' },
+    components: [
+      { id: 'root', component: 'Column', children: ['total', 'amount', 'label', 'action'] },
+      { id: 'total', component: 'Stat', label: '两倍', main: true, value: { '@call': 'calc', args: { expr: 'amount*2' } } },
+      { id: 'amount', component: 'Slider', label: '金额', min: 20, max: 100, step: 5, value: { '@path': '/amount' } },
+      { id: 'label', component: 'TextField', label: '备注', value: { '@path': '/label' } },
+      { id: 'action', component: 'Button', label: '确认', action: { event: { name: 'confirm', userMessage: '不发送' } } }
+    ]
+  }
+}
+const trustedWorkbench = { callerIdentity: 'ai.longe.workbench@' + 'a'.repeat(64), callerTrustedProxy: true }
+const makeDelivery = row => ({ boardId: row.id, base: row.revision, requestId: 'first', title: '试算独立副本',
+  payload: Buffer.from(JSON.stringify(surfaceCopy)).toString('base64') })
+
+test('R-14 A-18: only the trusted proxy appends to the chosen live revision, retries do not duplicate or expose it', async t => {
+  let back = worker()
+  t.after(() => back.stop())
+  const existing = card('anchor', '原来的卡', 20, 40)
+  const target = await back.create('甲', { cards: [existing] }), other = await back.create('乙')
+  const input = makeDelivery(target)
+  const send = (changes = {}) => back.call('receiveSurface', { ...input, ...changes }, trustedWorkbench)
+  const read = (operation, data) => back.call(operation, { containerId: target.id, ...data }, { interface: 'longe.resource.read@1' })
+  assert.equal((await back.call('surfaceBoards')).refused, 'denied')
+  assert.equal((await back.call('receiveSurface', input)).refused, 'denied')
+  assert.equal((await back.call('receiveSurface', input, { ...trustedWorkbench, callerIdentity: 'ai.longe.other@abc' })).refused, 'denied')
+  assert.equal((await send({ payload: Buffer.from('{}').toString('base64') })).refused, 'bad_surface')
+  assert.equal((await send({ base: 2 })).refused, 'conflict')
+  const result = await send()
+  assert.equal(result.boardId, target.id)
+  assert.equal(result.revision, 2)
+  assert.equal((await send({ requestId: 'different' })).refused, 'conflict')
+  assert.equal((await send({ title: '改了投递内容' })).refused, 'conflict')
+  const home = back.home
+  await back.stop({ keep: true })
+  back = worker(home)
+  assert.deepEqual(await send(), result)
+  const board = await back.read('甲')
+  assert.equal(board.cards.length, 2)
+  assert.deepEqual(board.cards[0], existing)
+  assert.equal(board.cards[1].id, result.cardId)
+  assert.deepEqual(JSON.parse(board.cards[1].ui), surfaceCopy)
+  assert.equal((await back.read('乙')).cards.length, 0)
+  const visible = await read('readContainer')
+  assert.equal(visible.container.itemCount, 1)
+  assert.deepEqual(visible.items.map(item => item.id), ['anchor'])
+  assert.doesNotMatch(JSON.stringify(visible), /试算独立副本|只在白板里的文字/)
+  assert.deepEqual((await read('search', { query: '只在白板里的文字' })).hits, [])
+  await back.call('deleteBoard', { boardId: other.id })
+  assert.equal((await send({ boardId: other.id })).refused, 'missing')
+  assert.deepEqual((await back.call('surfaceBoards', {}, trustedWorkbench)).boards.map(row => row.id), [target.id])
+})
+
+test('R-14 A-19: edit a copy without dragging the board, undo, reload, and keep invalid descriptions inert', async t => {
+  const it = await start(t), back = it.back, input = makeDelivery(await back.row())
+  const arrived = await back.call('receiveSurface', input, trustedWorkbench)
+  await it.app.evaluate(detail => window.dispatchEvent(new CustomEvent('longe:surface', { detail })), arrived)
+  const tile = it.app.locator('article.item.surface'), range = tile.locator('input[type=range]')
+  const total = tile.locator('[data-part=Stat] .vh')
+  await range.waitFor()
+  await it.rest()
+  assert.equal(await tile.locator('button.btn').isDisabled(), true)
+  const before = await tile.boundingBox()
+  await range.press('ArrowRight')
+  assert.equal(await range.inputValue(), '85')
+  assert.equal(await total.textContent(), '170')
+  assert.deepEqual(await tile.boundingBox(), before)
+  await it.canvas()
+  await it.key(MOD+'+z')
+  await until(async () => await range.inputValue() === '80', 'the previous amount')
+  await range.press('ArrowLeft')
+  const text = tile.locator('[data-part=TextField] input')
+  await text.fill('改过的值')
+  await text.press('Backspace')
+  await until(async () => JSON.parse((await back.read()).cards[0].ui).createSurface.dataModel.label === '改过的', 'the input to reach disk')
+  await it.page.reload()
+  const copy = it.page.frameLocator('iframe').locator('article.item.surface')
+  assert.equal(await copy.locator('input[type=range]').inputValue(), '75')
+  assert.equal(await copy.locator('[data-part=TextField] input').inputValue(), '改过的')
+  assert.equal(await copy.locator('[data-part=Stat] .vh').textContent(), '150')
+  assert.deepEqual(await back.call('receiveSurface', input, trustedWorkbench), { ...arrived, revision: (await back.row()).revision })
+  await back.write('甲', board => { board.cards[0].ui = '{"version":"1.0","createSurface":{"components":[]}}' })
+  await it.page.reload()
+  await copy.getByText('这张交互卡片暂时无法显示，原内容已保留。').waitFor()
+  assert.equal(await copy.locator('button.btn').count(), 0)
+  assert.equal((await back.read()).cards.length, 1)
+  assert.deepEqual(it.problems, [])
+})
+
+// #421. The renderer writes what was typed, and the validator refuses some of it. Such a card could not be shown again.
+test('R-14 A-19: a value the validator refuses never replaces the last one that can be shown', async t => {
+  const it = await start(t), back = it.back
+  const ui = structuredClone(surfaceCopy), { components } = ui.createSurface
+  components[0].children.push('heading', 'years')
+  components.push({ id: 'heading', component: 'Stat', label: { '@path': '/label' }, value: 1 },
+    { id: 'years', component: 'NumberField', label: '年限', min: 1, max: 30, step: 1, value: { '@path': '/years' } })
+  ui.createSurface.dataModel.years = 20
+  const arrived = await back.call('receiveSurface',
+    { ...makeDelivery(await back.row()), payload: Buffer.from(JSON.stringify(ui)).toString('base64') }, trustedWorkbench)
+  await it.app.evaluate(detail => window.dispatchEvent(new CustomEvent('longe:surface', { detail })), arrived)
+  const stored = async () => JSON.parse((await back.read()).cards[0].ui).createSurface.dataModel
+  const tile = it.app.locator('article.item.surface'), unsaved = tile.locator('.unsaved')
+  const text = tile.locator('[data-part=TextField] input'), years = tile.locator('[data-part=NumberField] input')
+  await text.waitFor()
+  await text.fill('')
+  await tile.getByText('现在填的内容不能保存，白板里仍是上次的内容。').waitFor()
+  await it.saved()
+  assert.equal((await stored()).label, '只在白板里的文字')
+  assert.equal(await text.inputValue(), '', 'what is being typed stays in the field')
+  await text.fill('新的备注')
+  await unsaved.waitFor({ state: 'hidden' })
+  await until(async () => (await stored()).label === '新的备注', 'the next valid text to reach disk')
+  it.before = operation => operation === 'validateSurface' ? 'throw' : null
+  await years.fill('25')
+  await tile.getByText('刚才的改动还没存上，正在重试。').waitFor()
+  await it.saved()
+  assert.equal((await stored()).years, 20)
+  it.before = null
+  await until(async () => (await stored()).years === 25, 'the edit to go in once the program answers again')
+  await unsaved.waitFor({ state: 'hidden' })
+  await years.fill('200')
+  await unsaved.waitFor()
+  await it.saved()
+  assert.equal((await stored()).years, 25)
+  await it.page.reload()
+  const copy = it.page.frameLocator('iframe').locator('article.item.surface')
+  assert.equal(await copy.locator('[data-part=NumberField] input').inputValue(), '25')
+  assert.equal(await copy.locator('[data-part=TextField] input').inputValue(), '新的备注')
+  assert.deepEqual(it.problems, [])
+})
+
+test('R-14 A-19: drag by the heading, resize in two directions and edit a duplicate independently', async t => {
+  const it = await start(t), back = it.back
+  const arrived = await back.call('receiveSurface', makeDelivery(await back.row()), trustedWorkbench)
+  await it.app.evaluate(detail => window.dispatchEvent(new CustomEvent('longe:surface', { detail })), arrived)
+  const tiles = it.app.locator('article.item.surface')
+  const range = el => el.locator('input[type=range]')
+  await range(tiles).waitFor()
+  await it.rest()
+  const drag = async (target, dx, dy) => {
+    const box = await target.boundingBox()
+    const x = box.x + box.width/2, y = box.y + box.height/2
+    await it.page.mouse.move(x, y)
+    await it.page.mouse.down()
+    await it.page.mouse.move(x + dx, y + dy, { steps: 6 })
+    await it.page.mouse.up()
+    await it.rest()
+  }
+  const before = await tiles.boundingBox()
+  await drag(tiles.locator('.surfaceTitle'), 80, 35)
+  const moved = await tiles.boundingBox()
+  assert.ok(moved.x > before.x + 50 && moved.y > before.y + 20)
+  await drag(it.app.locator('[data-size=se]'), 75, 38)
+  const resized = await tiles.boundingBox()
+  assert.ok(resized.width > moved.width + 50 && resized.height > moved.height + 20)
+  await it.canvas()
+  await it.key(MOD+'+d')
+  await range(tiles.last()).waitFor()
+  assert.equal(await tiles.count(), 2)
+  await range(tiles.last()).press('ArrowRight')
+  assert.equal(await range(tiles.first()).inputValue(), '80')
+  assert.equal(await range(tiles.last()).inputValue(), '85')
+  await until(async () => {
+    const result = await back.read()
+    return result.cards.length === 2 && JSON.parse(result.cards[1].ui).createSurface.dataModel.amount === 85
+  }, 'two independent card models')
+  const [original, copy] = (await back.read()).cards
+  assert.notEqual(original.id, copy.id)
+  assert.equal(original.id, arrived.cardId)
+  assert.equal(copy.receipt, undefined)
+  assert.equal(JSON.parse(original.ui).createSurface.dataModel.amount, 80)
+  assert.deepEqual(it.problems, [])
+})

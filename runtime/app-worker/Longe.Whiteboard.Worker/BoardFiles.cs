@@ -34,6 +34,8 @@ internal sealed class BoardEntry
     public int Revision { get; set; }
     public int Items { get; set; }
     public string Sensitivity { get; set; } = "public";
+    // R-14. Keep the public count independent of cards omitted from the Agent projection.
+    public int Surfaces { get; set; }
     public string? DeletedAt { get; set; }
 }
 
@@ -141,7 +143,7 @@ internal sealed partial class BoardFiles
             if (Header(file) is { } header)
             {
                 if (known == null) index.Boards.Add(header);
-                else (known.Name, known.Revision, known.Items, known.UpdatedAt, known.Sensitivity) = (header.Name, header.Revision, header.Items, header.UpdatedAt, header.Sensitivity);
+                else (known.Name, known.Revision, known.Items, known.Surfaces, known.UpdatedAt, known.Sensitivity) = (header.Name, header.Revision, header.Items, header.Surfaces, header.UpdatedAt, header.Sensitivity);
             }
             else if (known == null) index.Boards.Add(new BoardEntry { Id = id });
         }
@@ -179,6 +181,7 @@ internal sealed partial class BoardFiles
             json.WriteNumber("revision", entry.Revision);
             json.WriteNumber("items", entry.Items);
             json.WriteString("sensitivity", NormalizeSensitivity(entry.Sensitivity));
+            if (entry.Surfaces > 0) json.WriteNumber("surfaces", entry.Surfaces);
             json.WritePropertyName("board");
             json.WriteRawValue(content, skipInputValidation: true);
             json.WriteEndObject();
@@ -213,7 +216,8 @@ internal sealed partial class BoardFiles
                 Items = root.GetProperty("items").GetInt32(),
                 Sensitivity = root.TryGetProperty("sensitivity", out var sens) && sens.ValueKind == JsonValueKind.String
                     ? NormalizeSensitivity(sens.GetString())
-                    : "public"
+                    : "public",
+                Surfaces = root.TryGetProperty("surfaces", out var count) ? count.GetInt32() : 0
             }, JsonMarshal.GetRawUtf8Value(content).ToArray());
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
@@ -256,6 +260,7 @@ internal sealed partial class BoardFiles
                     case "revision": entry.Revision = json.GetInt32(); break;
                     case "items": entry.Items = json.GetInt32(); break;
                     case "sensitivity": entry.Sensitivity = NormalizeSensitivity(json.GetString()); break;
+                    case "surfaces": entry.Surfaces = json.GetInt32(); break;
                 }
             }
             return null;

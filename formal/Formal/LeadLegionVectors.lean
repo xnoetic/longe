@@ -14,7 +14,7 @@ instance : FiniteDomain AccessTier where
   complete := by intro x; cases x <;> simp
 
 instance : FiniteDomain ChildState where
-  all := [.starting, .working, .needsYou, .done, .idle, .error, .stopped, .missing, .cascadeCancelled]
+  all := [.starting, .working, .needsYou, .done, .idle, .error, .stopped, .missing, .cascadeCancelled, .staleUpstream]
   complete := by intro x; cases x <;> simp
 
 instance : FiniteDomain CascadeTrigger where
@@ -65,6 +65,13 @@ def childStateName : ChildState → String
   | .stopped => "stopped"
   | .missing => "missing"
   | .cascadeCancelled => "cascade_cancelled"
+  | .staleUpstream => "stale_upstream"
+
+def dependencyVerdictName : DependencyVerdict → String
+  | .allow => "allow"
+  | .denyMissingUpstream => "deny_missing_upstream"
+  | .denyCycle => "deny_cycle"
+  | .denyUpstreamNotDone => "deny_upstream_not_done"
 
 def triggerName : CascadeTrigger → String
   | .leadStop => "lead_stop"
@@ -84,6 +91,7 @@ def gateVerifyName : GateVerifyVerdict → String
   | .objectivePass => "objective_pass"
   | .objectiveFail => "objective_fail"
   | .gateModifiedManualReview => "gate_modified_manual_review"
+  | .staleVersion => "stale_version"
 
 def pushVerdictName : PushVerdict → String
   | .allowLocal => "allow_local"
@@ -213,9 +221,44 @@ def roleReadVectors : List String :=
 example : roleReadVectors.length = exhaustiveCard (LegionRole × LegionArtifact) :=
   exhaustiveVectors_length _
 
+def dependencyDispatchVectors : List String :=
+  exhaustiveVectors (α := (Bool × Bool) × (Bool × Bool)) fun ((hd, ae), (hc, adv)) =>
+    vec "evaluateDependencyDispatch" s!"{hd}-{ae}-{hc}-{adv}"
+      [("hasDependencies", boolJson hd), ("allUpstreamsExist", boolJson ae),
+       ("hasCycle", boolJson hc), ("allUpstreamsDoneVerified", boolJson adv)]
+      (strJson (dependencyVerdictName (evaluateDependencyDispatch hd ae hc adv)))
+
+example : dependencyDispatchVectors.length = exhaustiveCard ((Bool × Bool) × (Bool × Bool)) :=
+  exhaustiveVectors_length _
+
+def invalidateDownstreamVectors : List String :=
+  exhaustiveVectors (α := Bool × ChildState) fun (dep, st) =>
+    vec "invalidateDownstream" s!"{dep}-{childStateName st}"
+      [("dependsOnReworkedUpstream", boolJson dep), ("state", strJson (childStateName st))]
+      (strJson (childStateName (invalidateDownstream dep st)))
+
+example : invalidateDownstreamVectors.length = exhaustiveCard (Bool × ChildState) :=
+  exhaustiveVectors_length _
+
+def versionBoundVerifyVectors : List String :=
+  exhaustiveVectors (α := ((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × Bool))
+    fun (((gs, te), (so, csha)), ((uver, hz), mc)) =>
+      vec "evaluateVersionBoundVerify" s!"{gs}-{te}-{so}-{csha}-{uver}-{hz}-{mc}"
+        [("touchedGateScript", boolJson gs), ("touchedTestExpectation", boolJson te),
+         ("touchedStandingOrders", boolJson so), ("candidateShaMatches", boolJson csha),
+         ("upstreamVersionsMatch", boolJson uver), ("hostExitZero", boolJson hz),
+         ("modelClaimedPass", boolJson mc)]
+        (strJson (gateVerifyName (evaluateVersionBoundVerify gs te so csha uver hz mc)))
+
+example : versionBoundVerifyVectors.length =
+    exhaustiveCard (((Bool × Bool) × (Bool × Bool)) × ((Bool × Bool) × Bool)) :=
+  exhaustiveVectors_length _
+
 def vectorFile : VectorFile :=
   { fileName := "lead-legion-vectors.json"
     vectors := leadToolVectors ++ parallelWriteVectors ++ dispatchVectors ++
-      cascadeVectors ++ raceStartVectors ++ gateDiffVectors ++ pushVectors ++ roleReadVectors }
+      dependencyDispatchVectors ++ invalidateDownstreamVectors ++
+      cascadeVectors ++ raceStartVectors ++ gateDiffVectors ++
+      versionBoundVerifyVectors ++ pushVectors ++ roleReadVectors }
 
 end Formal.LeadLegion

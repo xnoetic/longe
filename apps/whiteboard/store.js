@@ -104,7 +104,7 @@ async function createBoard(name, board, source = {}) {
   return answer.board
 }
 // 高度跟着存下来，后台程序才知道一项内容的中心落在哪个分区。
-const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: Math.round(heights.get(card.id) || card.h || 0) })) })
+const withHeights = board => ({ ...board, cards: board.cards.map(card => ({ ...card, h: card.kind === 'surface' ? card.h : Math.round(heights.get(card.id) || card.h || 0) })) })
 
 // ---- 自动保存，R-1、R-3 ----
 
@@ -138,6 +138,8 @@ async function settled() {
 
 async function saveAll() {
   while (saver.dirty && !app.closed) {
+    await surfacesChecked()
+    if (!saver.dirty || app.closed) break
     const { id, revision } = app
     saver.dirty = false
     saver.since = 0

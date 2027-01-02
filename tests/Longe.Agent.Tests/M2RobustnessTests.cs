@@ -117,7 +117,7 @@ public sealed class M2RobustnessTests
 
             using (var journal = new Journal(dir, "owner", TimeProvider.System))
             {
-                journal.Create(sid);
+                journal.Append(journal.Create(sid), new Note("archive"));
                 var offline = AgentDesk.InspectStoreOffline(dir, ["owner"]);
                 var live = Assert.Single(offline.Sessions);
                 Assert.Contains(ActiveWorkSidecar.FileName(sid), live.CompanionFiles ?? []);
