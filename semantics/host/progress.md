@@ -28,7 +28,7 @@
 | F-22 | 验收通过 | M15、#339 第 2 部分：书稿按文件代发试排（不放宽工作进程 R-39/R-41 禁联网）、私有目录普通文件/防越界/防软硬链接/SHA-256 摘要校验与发完即删门禁，以及绑定 `(书稿, 目的地, 账户)` 且不等于发布同意的每份书稿一次试排同意；已通过 `ManuscriptTypeset.lean`（25 条定理零 `sorry`、公理审计与 328 条 C# 向量全量回放）、`ShiyeTypesetTests`（含目录外/软链接/硬链接/摘要不符零请求发出与发完即删校验）与 `manuscript-typeset.test.mjs` 真实 Chromium 验收（macOS arm64；真实 `dengxia.ai` 联调与 Windows 实机未验证；Linux x86_64 已在本机通过同一批单测、回放与真实 Chromium 验收）。 |
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
 | F-28 | 提出 | 把回答里的界面留在案头。 |
-| F-29 | 语义定稿 | M18、#422、#423　D-138 记入八项裁定（Q1 至 Q8），个人远程守护进程独立端口（17311）、P-256 配对与挑战、双档角色、设备档位上限、CLI 管理与三路径接入语义定稿。 |
+| F-29 | 已实现 | M18、#422–#430　D-138 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、334 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。 |
 
 ## 场景
 
@@ -128,8 +128,8 @@
 | S-92 | 完成 | #340　A-160 至 A-162：通用对外发布受信确认（实时拉取分组不缓存不推断直上、展示模型占比与原样发布须知、须勾选放行）、确认开着改字作废零出网、一次性消费与幂等防重、提交后/上架后断网跨重启保留 `unknownOutcome` 零自动重发并先查远端再决定，已通过 `ExternalPublish.lean` 16 定理/65 向量回放、`ShiyePublishTests`、`manuscript-publish.test.mjs` 与亮/暗双主题目检（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai`（归 `#341` / `dengxia#96`）未验证。 审查时照真实灯下的接口行为重写了对账，并在 Linux x64 上跑过宿主、应用进程与真实 Chromium 测试；Windows 未验证。 |
 | S-109 | 进行中 | 留着当前的试算。 |
 | S-110 | 进行中 | 从案头移除。 |
-| S-112 | 进行中 | #423、#425　独立远程端口、回环零退化与双口隔离。 |
-| S-113 | 进行中 | #423、#425　256-bit 一次性配对、防抢占与 `finish` 幂等。 |
-| S-114 | 进行中 | #423、#425　P-256 挑战重连、改角色不停配与即时吊销/失窃处理。 |
-| S-115 | 进行中 | #423、#428　主机 CLI 管理身份、沙箱拒读门禁与无头 Linux 常驻。 |
-| S-116 | 进行中 | #423、#429　客户端钉扎直连、公信 HTTPS 与浏览器自签三路径。 |
+| S-112 | 进行中 | #423、#425、#430　独立远程端口、回环零退化与双口隔离已在 macOS arm64 单测与双实例 E2E 通过（计数 1、2 均 `= 0`）；待完整 `build/verify.sh` 与物理 Linux 终验。 |
+| S-113 | 进行中 | #423、#425、#430　256-bit 一次性配对、防抢占与 `finish` 幂等已在 macOS arm64 单测、向量回放与真实 Chrome 通过；待完整 `build/verify.sh` 终验。 |
+| S-114 | 进行中 | #423、#425、#430　P-256 挑战重连、改角色不停配、即时吊销与失窃重置轮换主机身份/CLI 凭据已在 macOS arm64 实测（计数 5 `= 0`）；待完整 `build/verify.sh` 终验。 |
+| S-115 | 进行中 | #423、#428、#430　主机 CLI 管理身份、Seatbelt 沙箱拒读门禁、无头密库与 Linger 提示已在 macOS arm64 实测；物理 Linux（Landlock / `systemd --user`）未实机验证。 |
+| S-116 | 进行中 | #423、#429、#430　路径 A 直连桥防掉包、改地址免重配与路径 B/C 浏览器 `extractable: false` 密钥已在 macOS arm64 + 真实 Chrome 通过；真机 iOS Safari / Firefox 未验证。 |

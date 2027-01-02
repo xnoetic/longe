@@ -801,7 +801,8 @@ function renderApprovalCard() {
   summary.textContent = p.summary || p.target || '请核对完整摘要后决定批准或拒绝。'
   const hash = document.createElement('div')
   hash.className = 'rwApprovalHash'
-  hash.textContent = `payloadSha256: ${p.payloadSha256} · seq=${p.seq}`
+  const expectedSeq = p.expectedSeq ?? p.seq ?? 0
+  hash.textContent = `payloadSha256: ${p.payloadSha256} · seq=${expectedSeq}`
   const actions = document.createElement('div')
   actions.className = 'rwFormActions'
   const rejectBtn = document.createElement('button')
@@ -835,7 +836,7 @@ async function submitApproval(pending, approve) {
         taskId: pending.taskId,
         decisionId: pending.decisionId,
         expectedKind: pending.kind,
-        expectedSeq: pending.seq,
+        expectedSeq: pending.expectedSeq ?? pending.seq ?? 0,
         payloadSha256: pending.payloadSha256,
         approve,
       },

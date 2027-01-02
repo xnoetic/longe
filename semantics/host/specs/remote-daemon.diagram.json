@@ -1,0 +1,32 @@
+{
+  "kind": "steps",
+  "alt": "个人远程守护与直连工作台主线：无头或桌面主机在独立端口开启守护进程后，经 256-bit P-256 一次性握手配对并钉扎主机公钥指纹，远端按角色和设备上限在三游标断线续流下查看与操作工作台，写入与命令经绑定摘要单次审批落入双账本，支持改地址免重配、即时吊销与失窃重置。",
+  "start": { "title": "主机本机开启个人远程守护（独立端口 17311，默认关闭）", "tone": "blue" },
+  "steps": [
+    {
+      "title": "无头密钥库与双端口物理隔离",
+      "lines": ["127.0.0.1:17310 保持回环专供本机界面；远程端口仅挂载封闭 /remote/v1/* 与静态浏览器壳", "无桌面 Linux 通过 0400/0600 主密钥文件或 systemd 加密凭据驱动信封密库，命令沙箱拒读密库与 cli-admin.key"],
+      "tag": "R-105、R-8"
+    },
+    {
+      "title": "256-bit 一次性配对与防主机掉包钉扎",
+      "lines": ["生成 10 分钟单次配对码（#pair= 片段，?pair= 硬拒）；先验 helloMac 再做临时 P-256 ECDH 与主机签名", "客户端钉扎 SPKI 指纹或验证公信 CA + hostSig；浏览器以 extractable:false 存入 IndexedDB 并立即擦除片段"],
+      "tag": "R-106、R-107",
+      "branches": [
+        { "when": "证书指纹或主机签名不符", "then": "触发 HOST_IDENTITY_MISMATCH 硬阻断且零发设备签名", "tone": "red" },
+        { "when": "校验通过", "then": "落盘设备代次，15 分钟会话令牌仅驻留内存", "tone": "green" }
+      ]
+    },
+    {
+      "title": "受控工作台派发、三游标续流与回合钳制",
+      "lines": ["viewer 只读不落账、不调用模型；仅本机记忆、无痕与未绑定会话默认不对远端露出", "operator 介入回合取 min(会话档位, 设备上限)；断网不停任务，WSS 与 HTTPS NDJSON 按三游标补齐零漏字"],
+      "tag": "R-108、R-73"
+    },
+    {
+      "title": "绑定摘要逐次审批、双设备仲裁与双账本留痕",
+      "lines": ["审批请求绑定 decisionId、expectedKind、expectedSeq 与规范化 payloadSha256，恒定时间核对", "锁内原子 CAS 保证双设备并发至多生效一次，决议同步广播并写入 Journal 与 RearviewLedger"],
+      "tag": "R-74、R-75"
+    }
+  ],
+  "end": { "title": "支持改地址免重配与更新保留配对；吊销即时断流，失窃重置同步轮换主机身份与 CLI 凭据", "tone": "green" }
+}
