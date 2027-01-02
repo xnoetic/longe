@@ -320,6 +320,7 @@ def formal():
                                 ("library-skill-vectors.json", "LibrarySkillFormalVectorTests", 40),
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
+                                ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
                                 ("workbench-modules-vectors.json", "WorkbenchModulesFormalVectorTests", 220)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
@@ -825,6 +826,7 @@ def browser():
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
                  "taskboard-1024-light","taskboard-1024-dark","taskboard-702-light","taskboard-702-dark","taskboard-390-light",
                  "lead-legion-lead-light-1024","lead-legion-lead-dark-1024","lead-legion-legion-light-1024","lead-legion-legion-dark-390",
+                 "agent-surface-target","agent-surface-board","agent-surface-kept","agent-surface-keep",
                  "agent-generated-loan-1024","agent-generated-loan-390","agent-generated-choice","agent-generated-text-only",
                  "agent-liupei-agent-1024","agent-liupei-agent-702",
                  "agent-season-day","agent-season-preview",

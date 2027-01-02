@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Longe.Whiteboard.Worker;
 
-/// <summary>Whiteboard R-10. What the Agent reads: a board is a container, everything on it and every section is an item.
+/// <summary>Whiteboard R-10. What the Agent reads: a board is a container, each section and non-interactive card is an item.
 /// It never writes. A board that cannot be read fails the request instead of looking empty (R-2).</summary>
 internal sealed partial class WhiteboardStore
 {
@@ -35,7 +35,7 @@ internal sealed partial class WhiteboardStore
     private Readable Read(BoardEntry entry)
     {
         if (read is { } known && known.Id == entry.Id && known.Revision == entry.Revision && known.Name == entry.Name) return known;
-        var items = BoardText.Items(Content(entry)).Select(item =>
+        var items = BoardText.Items(Content(entry), forAgent: true).Select(item =>
             new Item(item.Id, item.Title, item.Body, Digest(item.Id, item.Title, item.Body), Digest(item.Title, item.Body))).ToList();
         return read = new(entry.Id, entry.Revision, entry.Name, items, Digest([entry.Id, entry.Name, .. items.Select(item => item.Digest)]));
     }
@@ -130,7 +130,7 @@ internal sealed partial class WhiteboardStore
         return Out(new { container = Container(entry), hits, sensitivity = Sensitivity });
     }
 
-    private static object Container(BoardEntry entry) => new { entry.Id, entry.Name, itemCount = entry.Items, entry.UpdatedAt };
+    private static object Container(BoardEntry entry) => new { entry.Id, entry.Name, itemCount = entry.Items - entry.Surfaces, entry.UpdatedAt };
 
     // ---- Text in code points: a cut never goes through the middle of a character ----
 
