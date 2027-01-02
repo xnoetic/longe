@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { chromium } from 'playwright-core'
-import { press } from './apps-harness.mjs'
+import { press, until } from './apps-harness.mjs'
 import { root } from '../../tools/lg/client.mjs'
 import { meetingSeed } from '../../tools/lg/meeting.mjs'
 import { liupeiAgentSeed, liupeiSeed } from '../../tools/lg/liupei.mjs'
@@ -62,6 +62,10 @@ async function managed(page,action){
 async function reinstall(page){
   await page.locator('#bundled').click()
   const modal=page.locator('#modal[open]')
+  await page.locator('#modal[open] .bundledList, #modal[open] #actions .primary').first().waitFor()
+  if (await modal.locator('.bundledList').isVisible()) {
+    await modal.getByRole('button',{name:'重新安装'+appName,exact:true}).click()
+  }
   await modal.getByText(/安装「Agent 工作台」/).waitFor()
   assert.match(await modal.innerText(),/签名验证通过/)
   assert.match(await modal.innerText(),/按确认范围连接模型/)
@@ -260,12 +264,16 @@ async function hold(page,path,matches){
   })
   return {held,release:open}
 }
+// The Host marks a conversation in the rail as soon as it has been read. Its draft is in the field a moment later.
+const drafted=(input,text)=>until(async()=>await input.inputValue()===text,'the draft「'+text+'」')
 async function expectSoon(check){
   for(let i=0;i<50&&!check();i++)await new Promise(r=>setTimeout(r,100))
   assert.ok(check())
 }
 async function say(page,text,wait=true){
   const desk=app(page)
+  // R-13. The last answer can be on screen before its turn has ended. What is sent until then joins that turn.
+  await desk.locator('#stop').waitFor({state:'hidden'})
   await desk.locator('#input').fill(text)
   if((await desk.locator('#label').innerText()).trim()!=='回环模型'||
     (await desk.locator('#effort').innerText()).includes('待确认')){
@@ -279,7 +287,7 @@ async function say(page,text,wait=true){
   if(wait)await desk.locator('#record [data-kind=answer]').last().waitFor()
 }
 async function management(page){
-  await page.locator('#openApps').click()
+  await page.locator('#barBrand').click()
   await page.locator('#library').waitFor()
 }
 async function checkGeometry(page,width,height,owner=false){
@@ -355,7 +363,8 @@ async function entry(t,extra={},flags=[]){
   }
   const browser=await chromium.launch({executablePath:chrome,headless:true,args:['--disable-background-networking',...flags]})
   const context=await browser.newContext({locale:'zh-CN',viewport:{width:1024,height:768},acceptDownloads:true})
-  context.setDefaultTimeout(10000)
+  // This only catches a hang. One answer can take four tool calls, and a busy computer needs its time for each.
+  context.setDefaultTimeout(30000)
   let origin,started=false
   const outside=[],errors=[]
   await context.route('**/*',route=>{
@@ -412,6 +421,6 @@ export {
   output, appName, chrome, app, row, dialog, models, access, centre, sheet,
   clickBackdrop, openHostView, pick, choose, button, fullTexts, shot, hash,
   managed, reinstall, openEmbeddedLesson, startPracticeFromSettings, setTheme,
-  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, say,
+  openRightTab, openApp, practice, loopbackModel, hold, expectSoon, drafted, say,
   management, checkGeometry, select, propose, entry, addFolder
 }

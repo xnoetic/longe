@@ -27,7 +27,7 @@ function buildZoom() {
 
 function showName() {
   const name = byId('boardName')
-  name.firstChild.textContent = app.name || (app.closed ? '思维白板' : '没有名字')
+  name.firstChild.textContent = app.name || (app.closed ? '白板' : '没有名字')
   name.setAttribute('aria-label', `白板：${app.name}。换一块、新建和管理`)
 }
 
@@ -271,8 +271,8 @@ function detailsPanel(body) {
     if (item.kind === 'text') rows.push(labeled('样子', pickOne(item, 'style', TEXT_STYLES, '样子')), labeled('大小', pickOne(item, 'size', SIZES, '大小')))
     if (item.kind === 'timeline') rows.push(labeled('方向', choice(item.vertical ? 'v' : 'h', [['h', '横着排'], ['v', '竖着排']], value => { setAll([item], 'vertical', value === 'v' ? true : undefined); paintPanels(true) }, { label: '方向' })))
     rows.push(labeled('颜色', pickOne(item, 'color', COLORS, '颜色', { swatches: true })))
-    rows.push(labeled('宽', numberField(item, 'w', '宽', MIN_W, item.kind ? MAX_W : 2e4)))
-    if (!item.kind) rows.push(labeled('高', numberField(item, 'h', '高', 80, 2e4)))
+    rows.push(labeled('宽', numberField(item, 'w', '宽', item.kind === 'surface' ? 280 : MIN_W, item.kind ? MAX_W : 2e4)))
+    if (!item.kind || item.kind === 'surface') rows.push(labeled('高', numberField(item, 'h', '高', item.kind === 'surface' ? 140 : 80, 2e4)))
     if (item.kind === 'card') rows.push(decisionForm(item))
     if (item.kind === 'table') rows.push(tableTools(item))
     if (item.items) rows.push(entries(item))
@@ -392,7 +392,7 @@ function keysPanel(body) {
 }
 
 function exportPanel(body) {
-  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「思维白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
+  addTo(body, ...['应用不能自己往电脑里写文件，要整份带走，从 Longe 里导出。', '打开「应用管理」，在「白板」那一行选「导出数据」，存下一个压缩包。'].map(text => h('p', null, text)),
     h('ul', { class: 'plainList' }, h('li', null, h('code', null, 'files/text'), ' 里每块白板有一份 Markdown，能直接读'), h('li', null, h('code', null, 'files/assets'), ' 里是图片和文件的原件'), h('li', null, h('code', null, 'files/boards'), ' 里是白板本身。把其中一份拖进来，就成了一块新白板')),
     h('p', null, '只要一部分的话，选中以后复制，或者在「更多」里选「整块复制为 Markdown」。'))
 }

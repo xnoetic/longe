@@ -42,7 +42,9 @@ internal sealed class BuiltinServices : IApplicationServices
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
-        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface)
+        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
+        // D-143. Bundled desktop Ledger (账本) with worker & private directory. The Agent may only read it (ledger R-8).
+        new(()=>Resource("Longe.LedgerCatalog"),()=>Resource("Longe.LedgerProgram"),()=>Resource("Longe.RetiredLedgerIdentities"),Longe.Core.Admission.ResourceReadInterface)
     ];
 
     private readonly string homeDir;
@@ -51,6 +53,8 @@ internal sealed class BuiltinServices : IApplicationServices
     private readonly Func<string?>? userInstructionsDir;
     // D-101, workbench R-50 and R-53. Program fills these in once the centre exists; only the bundled workbench gets them.
     internal Func<IReadOnlyCollection<string>>? RunningApps { get; set; }
+    /// <summary>M18 (#427). True when a paired remote device is gone. Every workbench asks it, also before any device connects.</summary>
+    internal Func<string,bool>? IsRemoteDeviceRevoked { get; set; }
     internal Func<string?>? Steward { get; set; }
     // M6 #136, D-105. Host-trusted bridge for longe.resource.read@1 wired providers. Only bundled workbench gets it.
     internal Func<string,long,ILibrarySource>? LibrarySource { get; set; }
@@ -492,6 +496,8 @@ internal sealed class BuiltinServices : IApplicationServices
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
              GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench);
+        // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
+        if (bundled) desk.IsRemoteDeviceRevoked=id=>IsRemoteDeviceRevoked?.Invoke(id) ?? true;
         var bound=new BoundDesk(desk);
         lock (storeGate)
         {

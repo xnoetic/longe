@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { root } from '../../tools/lg/client.mjs'
 import { startMockDengxiaServer } from '../applications/dengxia-mock/server.mjs'
+import { press } from './apps-harness.mjs'
 import { launchShiyeHost, report, variant } from './shiye-host.mjs'
 
 // M15-11 (#339 Part 2), Host R-94, Shiye S-26 / R-21 / R-22, Workbench S-98 / R-65, Skills S-6 / R-8.
@@ -50,15 +51,6 @@ const trusted = (page, path, body) => page.evaluate(async ([p, b]) => {
   if (!res.ok) throw Object.assign(new Error(data.code || String(res.status)), { code: data.code, status: res.status })
   return data
 }, [path, body])
-
-async function press(page, target) {
-  for (let i = 0; i < 100; i++) {
-    await target.hover({ position: { x: 4 + i % 2, y: 4 } })
-    if (await target.evaluate(el => el.matches(':hover'))) return target.click()
-    await page.waitForTimeout(50)
-  }
-  assert.fail('The application frame never received the pointer')
-}
 
 async function waitForNewBrowserUrl(logFile, previousCount) {
   const deadline = Date.now() + 30000
@@ -391,7 +383,7 @@ test('M15-11 (#339 Part 2) / Manuscript typeset, sanitized preview, bundled 灯�
   //    run Agent turn -> 3 diff cards -> user accepts -> Agent auto re-typesets & passes with 0 issues!
   await page.locator('#navApps button', { hasText: 'Agent 工作台' }).or(page.locator('#backToHome')).first().click().catch(() => {})
   if (!await page.locator(`#surface .appPane[data-key="${wbKey}"]`).isVisible().catch(() => false)) {
-    await page.locator('#openApps').click().catch(() => {})
+    await page.locator('#barBrand').click().catch(() => {})
     await page.locator(`#list article[data-key="${wbKey}"]`).getByRole('button', { name: '打开', exact: true }).click()
   }
   const desk = appFrame(page)

@@ -2,24 +2,24 @@
 
 [词表](01-glossary.md) · [场景](02-scenarios.md) · [验收](06-acceptance.md) · [待裁定](open-questions.md) · [进度](progress.md)
 
-依据 [D-121](../decisions.md) 与 [D-102](../decisions.md) 制定。
+依据 [D-121](../decisions.md)、[D-102](../decisions.md)、[D-129](../decisions.md) 与 [D-138](../decisions.md) 制定。
 
 ## R-1 随附身份、默认安装与私有目录保留
 
 1. 日历以 `ai.longe.calendar` 随 Longe 附带，带独立后台工作进程 `Longe.Calendar.Worker.dll` 与私有目录（`bundled-ai.longe.calendar-v1/private/`），遵守宿主 R-37 至 R-45。
 2. 工作台首次打开后安静自动安装一次并默认接通工作台的 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1`（宿主 R-35、R-44）；用户停用或卸载后绝不自动装回。
-3. 随附包体（清单 + 内联单页 HTML）严格不超过 512 KiB，零外部网络请求（`network` 为空）。
+3. 随附包体（清单 + 内联单页 HTML）严格不超过 512 KiB；日历页面与 `Longe.Calendar.Worker` 保持零外部网络请求（`network` 为空）。「Vibe Coding 痕迹」涉及的 GitHub 查询仅由宿主在用户主动触发时通过本机 `gh` CLI 代为执行（R-8）。
 
 ## R-2 离线历法与岁时画景
 
 1. 公历、农历（覆盖 2000–2050 精确编码）、干支纪年、24 节气与 2026–2028 中国法定节假日及调休均在本机纯函数离线计算，使用本机自然日历日期，不依赖 UTC 截断或外部接口。
-2. 24 节气与 9 个主要节日（元旦、春节/除夕、元宵、清明、端午、七夕、中秋、重阳、冬至）的画景均在本地 Canvas/SVG 渲染，完整适配浅色（宣纸清琉）与深色（月夜青墨）双主题，并遵守 `DESIGN.md` 排版令牌与 `prefers-reduced-motion`。
+2. 24 节气与 9 个主要节日（元旦、春节/除夕、元宵、清明、端午、七夕、中秋、重阳、冬至）的画景均在本地 Canvas 渲染，完整适配浅色（青绿设色）与深色（霁蓝描金）双主题；同一天、同一主题、同一尺寸每次画出来都一样；题款所在的一侧留白，并遵守 `DESIGN.md` 排版令牌与 `prefers-reduced-motion`。
 
 ## R-3 每日日志、闪念与原子持久化
 
 1. 每日日志按月分文件存于 `days/<YYYY-MM>.json`，索引存于 `index.json`，提醒存于 `reminders.json`，全部写入走临时文件 + 刷盘 + 原子换名；页面与工作进程单次往返严格不超过 64 KiB UTF-8 JSON，超长单日正文分段存取（单日上限 256 KiB）。
 2. 每次写盘同步更新人可读文本 `journal.txt`、`reminders.txt` 与标准 `calendar.ics`，卸载后通过宿主 R-43 导出即可直接阅读与迁移。
-3. 并发修改凭 `revision` 校验，过期写入以 `STALE` 拒绝，绝不静默覆盖。过期不等于冲突：当天内容没被别处改过时，页面换用新版本号重试；当天确已被改过时，草稿原样保留并说明情况，只有用户看到说明后再次点「保存」才覆盖，切换日期触发的保存不算同意覆盖。
+3. 并发修改凭 `revision` 校验，过期写入以 `STALE` 拒绝，绝不静默覆盖。过期不等于冲突：当天内容没被别处改过时，页面换用新版本号重试；当天确已被改过时，草稿原样保留，说明写在保存按钮旁边，只有用户看到说明后再次保存才覆盖，此时按钮写作「覆盖保存」；切换日期触发的保存不算同意覆盖。
 4. 未保存的草稿只在保存成功或用户点「放弃草稿」后才离开编辑区。记闪念、改提醒、后台刷新都不重填正在写的内容；切换日期先保存，没存下来就留在原来那天。
 5. 重复提醒按天完成：在某一天打勾只算那一天做完，之后照常提醒；在提醒总览里打勾才结束整条。单次提醒两处含义相同。
 
@@ -45,4 +45,12 @@
 
 ## R-7 存储暂停保护
 
-当宿主处于 `STORAGE_PAUSED` 时，日历工作进程的所有写操作（保存日志、记闪念、新建或确认提醒）一律拒绝并返回 `STORAGE_PAUSED`，只读查看、检索、忽略待收提醒与导出照常可用；删除已生效的提醒属于写操作，同样拒绝。
+当宿主处于 `STORAGE_PAUSED` 时，日历工作进程的所有写操作（保存日志、记闪念、新建或确认提醒、保存人物分组配置）一律拒绝并返回 `STORAGE_PAUSED`，只读查看、检索、忽略待收提醒与导出照常可用；删除已生效的提醒属于写操作，同样拒绝。宿主侧的 Vibe Coding 缓存层在 `STORAGE_PAUSED` 时不写磁盘，仅以内存返回。
+
+## R-8 Vibe Coding 痕迹采集、人物分组与缓存边界（D-138）
+
+1. **宿主单责采集与零凭据接触**：所有 `gh` CLI 探测（`GET /api/calendar/vibe/status`）与当日流水账查询（`POST /api/calendar/vibe/query`）均由宿主进程执行，仅接受 `X-Longe-Client: ui` 且仅经宿主外壳向活跃的随附日历页面开放。宿主固定复用本机 `gh` 当前激活账号凭证，绝不读取、保存或输出任何 GitHub 令牌，不切换全局 `gh` 登录态，固定只查 `github.com`（不受 `GH_HOST` 影响），所有参数以 `ArgumentList` 传递、零 Shell 拼接；严禁后台静默轮询。
+2. **双通道采集与去重口径**：按本机自然日（`YYYY-MM-DD` 与时区偏移）对每个待查 GitHub 账号独立并发采集（单次最多 20 个账号，超出时页面按人物分批；并发度 ≤ 3）：GraphQL `search(type: ISSUE)` 采集当日新建 Issue/PR、关闭 Issue、合并 PR 及活跃 PR 分支 commits，REST `search/commits` 补齐默认分支 commits（Issue/PR 每类上限 300 条，提交上限 1000 条，PR 分支最多扫描 500 个 PR、每个取最近 50 个提交；可能未列全时标注 `truncated`）。查 PR 分支提交时取「当日结束前创建、当日开始后更新过」的 PR，不能只取更新时间落在当日的 PR，否则次日再动过的 PR 会从历史日消失。PR 增删行数由 GitHub 现算，不得放进搜索查询（高产日会触及其 10 秒上限而整次 502），须另按每批 20 个补取；补取失败只警告行数偏少，不丢条目。Commits 按 `(repo, sha)` 去重并标识 `isMergeCommit`；同一 PR/Issue 当日多动作合并计 1 条并保留全部 `actions`。单个账号不存在、无权限或失败时仅标记该账号状态，不影响其他账号结果。
+3. **人物分组配置持久化**：人物名称与 GitHub 账号映射存于 `Longe.Calendar.Worker` 私有目录 `vibe-config.json`（通过 `getVibeConfig`/`saveVibeConfig` 原子读写，受 `revision` 并发校验与 `STORAGE_PAUSED` 保护，换签保留）。上限 30 个人物、每人最多 10 个账号；GitHub 账号须匹配 `^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$` 且跨人物忽略大小写唯一。未配置时默认使用本机 `gh` 当前激活账号。
+4. **缓存、限流与数据隔离**：宿主按 `(date, login)` 提供 SingleFlight 并发去重与「内存 + 宿主私有磁盘目录」两级缓存（TTL 5 分钟；该日结束满 10 分钟后才取得的完整结果视为定稿，长期供离线回看，当日取得的半天数据次日不算历史；任一通道失败、限流或只返回部分数据时不写缓存，`forceRefresh=true` 强制重拉）。遭遇 GitHub 限流时返回显式警告与冷却重置时间，绝不将失败、限流或部分结果伪装成「当天 0 条记录」，页面也不得沿用另一日或另一人物的结果。流水账与缓存绝不自动写入每日日志，不混入 `journal.txt` 与 `search_calendar_journal`。
+5. **外部链接白名单**：从流水账跳转 GitHub 详情由宿主 `POST /api/calendar/vibe/open`（经 `calendarOpenGithubUrl`）在系统默认浏览器中打开，严格校验 `https://github.com/...` 来源并要求真实用户点击，拒绝任意非 GitHub 或非 HTTPS 链接。

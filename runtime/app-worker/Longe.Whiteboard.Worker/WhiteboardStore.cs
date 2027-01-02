@@ -45,7 +45,11 @@ internal sealed partial class WhiteboardStore(string home)
         {
             if (request.Interface == ResourceRead) return ReadResource(request.Operation, request.Input);
             if (request.Interface != null) throw new InvalidOperationException(request.Interface);
-            try { return Out(Answer(request.Operation, request.Input)); }
+            try
+            {
+                if (request.Operation is "surfaceBoards" or "receiveSurface") return Out(TransferSurface(request));
+                return Out(Answer(request.Operation, request.Input));
+            }
             catch (Refused refused) { return Out(new { refused = refused.Code }); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
@@ -59,6 +63,7 @@ internal sealed partial class WhiteboardStore(string home)
     private object Answer(string operation, JsonElement input) => operation switch
     {
         "state" => State(),
+        "validateSurface" => new { valid = DecodeSurface(input).Length != 0 },
         "readBoard" => ReadBoard(input),
         "saveBoard" => SaveBoard(input),
         "createBoard" => CreateBoard(input),
@@ -127,10 +132,17 @@ internal sealed partial class WhiteboardStore(string home)
         // R-3. The answer to an earlier try may have been lost, so the same content again is no conflict.
         if (content.AsSpan().SequenceEqual(before)) return new { board = Row(entry) };
         if (Number(input, "base") != entry.Revision) throw new Refused("conflict");
-        var items = Check(content);
+        return Commit(entry, content);
+    }
+
+    // R-1, R-3, R-14. User edits and received cards share one atomic write and daily-copy path.
+    private object Commit(BoardEntry entry, byte[] content)
+    {
+        var id = entry.Id;
+        var (items, surfaces) = Check(content);
         var now = DateTimeOffset.Now;
         files.KeepCopy(entry, now);
-        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items }, content) };
+        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items, Surfaces = surfaces }, content) };
     }
 
     private object CreateBoard(JsonElement input)
@@ -157,7 +169,7 @@ internal sealed partial class WhiteboardStore(string home)
     {
         var entry = Live(Text(input, "boardId"));
         var name = Name(input);
-        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items };
+        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Surfaces = entry.Surfaces };
         return new { board = Store(renamed, Content(entry)) };
     }
 
@@ -227,9 +239,9 @@ internal sealed partial class WhiteboardStore(string home)
     private object Add(string name, byte[] content)
     {
         Room();
-        var items = Check(content);
+        var (items, surfaces) = Check(content);
         var now = Stamp(DateTimeOffset.Now);
-        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items }, content);
+        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items, Surfaces = surfaces }, content);
     }
 
     /// <summary>The board first, then the index, then the copy to read. After a power cut in between the board counts.</summary>
@@ -279,7 +291,7 @@ internal sealed partial class WhiteboardStore(string home)
     }
 
     /// <summary>R-1, R-6. Only what the page can show again is stored. Counts the sections and the things on the board.</summary>
-    private static int Check(byte[] content)
+    private static (int Items, int Surfaces) Check(byte[] content)
     {
         try
         {
@@ -287,7 +299,9 @@ internal sealed partial class WhiteboardStore(string home)
             if (!BoardFiles.Whole(document.RootElement)) throw new Refused("bad_board");
             int Count(string list) => document.RootElement.GetProperty(list).GetArrayLength();
             var items = Count("frames") + Count("cards");
-            return items + Count("edges") > MaxItems ? throw new Refused("too_many") : items;
+            if (items + Count("edges") > MaxItems) throw new Refused("too_many");
+            var surfaces = document.RootElement.GetProperty("cards").EnumerateArray().Count(c => Text(c, "kind") == "surface");
+            return (items, surfaces);
         }
         catch (JsonException) { throw new Refused("bad_board"); }
     }

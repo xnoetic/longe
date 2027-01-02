@@ -71,12 +71,28 @@ internal static class ContextView
         return selected;
     }
 
-    // The grant object and the set of selected historical rows are ephemeral. A cold start
-    // can display the old history but requires explicit handoff before sending it again.
+    // D-136, R-10. Missing records never match each other (including on upgrades).
+    internal static bool ResumeChat(bool current,string? saved,string? live) =>
+        current && !string.IsNullOrEmpty(saved) && saved==live;
+
+    // R-21. Turning off a fallback is fine. Adding an unconfirmed source is not.
+    internal static bool CoveredSources(string[]? saved,string[]? live)=>
+        saved is {Length:>0} && live is {Length:>0} && live.ToHashSet(StringComparer.Ordinal).IsSubsetOf(saved);
+
+    // S-12, R-25. Rebuild just the authorized text. Keep the live suffix after the cold
+    // boundary, so sending a new message never reopens an old attachment.
+    internal static long[] ResumeReferences(Conversation session,Entry selected)
+    {
+        var allowed=(selected.Item.References ?? []).ToHashSet();
+        return Candidates(session).Where(row=>row.Seq>selected.Seq || allowed.Contains(row.Seq))
+            .Select(row=>row.Seq).ToArray();
+    }
+
     internal static HistoryItem[] Authorized(Conversation s,long from,long[] handoff,
         IReadOnlySet<string>? erasedIds=null)
     {
-        var rows=Candidates(s).Where(x=>x.Seq>from || handoff.Contains(x.Seq))
+        var shared=handoff.ToHashSet();
+        var rows=Candidates(s).Where(x=>x.Seq>from || shared.Contains(x.Seq))
             // The same model still holds the attachments of messages the user sent to it directly.
             .Select(x=>x.Seq>from && s.Events[checked((int)x.Seq-1)].Item is {Attachments:{} files} own ?
                 x with {Text=own.Text,Files=files} : x).ToArray();
@@ -104,7 +120,7 @@ internal static class ContextView
                 e.Item.Kind=="summary" && e.Item.References?.Any(affected.Contains)==true)
                 affected.Add(e.Seq);
         return visible.Select(x=>x.Kind=="summary" && affected.Contains(x.Seq) &&
-                x.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+                ActiveWorkCompactor.StartsWithHeader(x.Text)
             ? x with { Text=ActiveWorkCompactor.StripExistingHeader(x.Text) } : x)
             .Where(x=>x.Kind!="summary" || !string.IsNullOrWhiteSpace(x.Text)).ToArray();
     }
@@ -119,7 +135,7 @@ internal static class ContextView
     // attachments (D-39), and isolated cold-review/audit records (D-85/D-89).
     internal static Condensed Compact(Conversation session,HistoryItem[] rows,bool ignoreBusy=false,
         ActiveWorkSnapshot? previousSidecar=null,IReadOnlySet<string>? erasedIds=null,long authorizedAfter=0,
-        int? effectiveMaxInputTokens=null)
+        int? effectiveMaxInputTokens=null,string? projectRoot=null)
     {
         var redactedThrough=Math.Max(session.Origin?.RedactedThrough ?? 0,
             session.Events.LastOrDefault(e=>e.Item.Kind=="revoke")?.Seq ?? 0);
@@ -216,7 +232,7 @@ internal static class ContextView
             {
                 // Carry the already selected excerpt once. Repeating a generated
                 // header in every subsequent summary would multiply stale facts.
-                var text=row.Kind=="summary" && row.Text.StartsWith(ActiveWorkCompactor.Heading+"\n",StringComparison.Ordinal)
+                var text=row.Kind=="summary" && ActiveWorkCompactor.StartsWithHeader(row.Text)
                     && row.Text.Contains("\n\n历史摘录",StringComparison.Ordinal)
                     ? row.Text[(row.Text.IndexOf("\n\n历史摘录",StringComparison.Ordinal)+2)..] : row.Text;
                 result.Append($"\n#{row.Seq} {text}");
@@ -239,6 +255,22 @@ internal static class ContextView
         }
         var excerpt=result.ToString();
 
+        // #64. The newest covered turn that used tools decides what is still open. A turn of plain talk
+        // settles nothing. Turns already folded into a selected summary are reached through its references.
+        var coveredSeqs=new HashSet<long>();
+        var pendingSeqs=new Stack<long>(goal.Select(r=>r.Seq));
+        while (pendingSeqs.TryPop(out var coveredSeq))
+        {
+            if (coveredSeq<=redactedThrough || coveredSeq<=authorizedAfter || coveredSeq>session.Seq ||
+                !coveredSeqs.Add(coveredSeq)) continue;
+            if (session.Events[(int)coveredSeq-1].Item is {Kind:"summary",References:{} inner})
+                foreach (var seq in inner) pendingSeqs.Push(seq);
+        }
+        var ledgerTasks=coveredSeqs.OrderDescending().Select(seq=>session.Events[(int)seq-1].Item)
+            .Where(n=>n.Kind=="accepted" && n.Task!=null && n.Attachments?.Any(a=>mergedErased.Contains(a.Id))!=true)
+            .Select(n=>n.Task!).ToArray();
+        var contractLedger=ContractLedgerBuilder.BuildFromLatest(session,ledgerTasks,boundary,projectRoot);
+
         var awOptions=new ActiveWorkOptions(
             RedactedThroughSeq:redactedThrough,
             ThroughSeq:boundary,
@@ -247,7 +279,8 @@ internal static class ContextView
             CompactEmptySections:true,
             PreviousSidecar:previousSidecar,
             Todos:awTodos,
-            RawInputBytes:rawGoalBytes);
+            RawInputBytes:rawGoalBytes,
+            ContractLedger:contractLedger);
         var aw=ActiveWorkCompactor.Compact(awEvents,awOptions);
         var body=string.IsNullOrEmpty(aw.HeaderText) ? excerpt : aw.HeaderText+"\n\n"+excerpt;
 
