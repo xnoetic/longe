@@ -14,7 +14,7 @@ import Formal.MemorySelectionVectors
 import Formal.LiupeiReinsVectors
 import Formal.AdmissionVectors
 import Formal.DependenciesVectors
-import Formal.DeveloperModeVectors
+import Formal.LocalPackageVectors
 import Formal.TurnCheckVectors
 import Formal.ColdReviewVectors
 import Formal.WorkerIsolationVectors
@@ -50,8 +50,8 @@ import Formal.ManuscriptProvenanceVectors
 import Formal.WorkbenchModulesVectors
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublishVectors
-import Formal.CapabilityEconomyVectors
 import Formal.LiupeiGateVectors
+import Formal.CapabilityEconomyVectors
 
 /-!
 向量生成入口：`lake exe vectors [输出目录]`，不给目录时写到 `vectors/`。
@@ -62,7 +62,7 @@ def manifest : List Formal.VectorFile :=
   [ Formal.Host.vectorFile, Formal.Workbench.vectorFile, Formal.Workbench.ledgerVectorFile, Formal.Harness.vectorFile, Formal.Views.vectorFile, Formal.HarnessProtocol.vectorFile, Formal.Liupei.vectorFile,
     Formal.ContextMeter.vectorFile,
     Formal.MemorySelection.vectorFile,
-    Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.DeveloperMode.vectorFile,
+    Formal.Storage.vectorFile, Formal.LiupeiReins.vectorFile, Formal.Admission.vectorFile, Formal.Dependencies.vectorFile, Formal.LocalPackage.vectorFile,
     Formal.TurnCheck.vectorFile, Formal.ColdReview.vectorFile, Formal.MemoryDelivery.vectorFile,
     Formal.WorkerIsolation.vectorFile, Formal.WorkerConfig.vectorFile, Formal.WorkerTaint.vectorFile, Formal.WorkerLifecycle.vectorFile,
     Formal.Wiring.vectorFile, Formal.AppWorker.vectorFile, Formal.LocalAgent.vectorFile, Formal.Command.vectorFile,
@@ -74,8 +74,7 @@ def manifest : List Formal.VectorFile :=
     Formal.ManuscriptProvenance.vectorFile, Formal.Workbench.MaterialCard.vectorFile, Formal.Workbench.GeneratedUi.vectorFile, Formal.SurfaceCopy.vectorFile, Formal.SurfaceApp.vectorFile, Formal.TaskBoard.vectorFile,
     Formal.WorkbenchModules.vectorFile, Formal.ManuscriptTypeset.vectorFile,
     Formal.ExternalPublish.vectorFile,
-    Formal.CapabilityEconomy.vectorFile,
-    Formal.LiupeiGate.vectorFile ]
+    Formal.CapabilityEconomy.vectorFile, Formal.LiupeiGate.vectorFile ]
 
 def main (args : List String) : IO Unit :=
   Formal.writeVectorFiles (System.FilePath.mk (args.head?.getD "vectors")) manifest

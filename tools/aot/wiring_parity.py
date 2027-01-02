@@ -18,7 +18,7 @@ def exercise_wiring(root, port, headers, session, http, exchange):
 
     def install(sample):
         # The development packer creates only a disposable profile key.
-        signed = api("developer/pack", {"folder": str(root / "tests/applications" / sample)})
+        signed = api("pack", {"folder": str(root / "tests/applications" / sample)})
         package = signed["package"]
         preview = api("preview", package)
         key = preview["key"]

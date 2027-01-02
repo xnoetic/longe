@@ -21,8 +21,7 @@ public sealed class DependenciesFormalVectorTests
     internal static DependencyNode[] World(JsonElement list) =>
         list.EnumerateArray().Select(a => new DependencyNode(a.GetProperty("id").GetString()!,
             a.GetProperty("state").GetString()!, a.GetProperty("pending").GetBoolean(),
-            Version3.Parse(a.GetProperty("version").GetString())!.Value, Deps(a.GetProperty("deps")),
-            a.GetProperty("dev").GetBoolean())).ToArray();
+            Version3.Parse(a.GetProperty("version").GetString())!.Value, Deps(a.GetProperty("deps")))).ToArray();
 
     internal static string States(IEnumerable<DependencyNode> world) =>
         string.Join(",", world.Select(n => $"{n.Id}={n.State}" + (n.Pending ? "+pending" : "")));
@@ -38,7 +37,7 @@ public sealed class DependenciesFormalVectorTests
             case "judge":
                 var verdict = v.GetString("act") == "activate" ?
                     Dependencies.JudgeActivation(world, v.GetString("app"), new DependencyCandidate(
-                        Version3.Parse(v.GetString("version"))!.Value, Deps(v.Get("deps")), v.GetBoolean("dev"))) :
+                        Version3.Parse(v.GetString("version"))!.Value, Deps(v.Get("deps")))) :
                     Dependencies.JudgeDeactivation(world, v.GetString("app"));
                 Assert.Equal(v.GetString("expected"), verdict.Ok ? "OK" : verdict.Code + ":" + string.Join(",", verdict.Detail));
                 break;

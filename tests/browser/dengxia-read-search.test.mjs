@@ -309,15 +309,15 @@ async function runReader(t, ask) {
   await page.goto(readFileSync(env.LONGE_TEST_FILE, 'utf8'))
   await page.locator('#library').waitFor()
 
-  // Allow mock Dengxia + mock OIDC loopback origins in Developer Mode.
+  // Allow mock Dengxia + mock OIDC loopback origins in Settings.
   await page.locator('#openSettings').click()
   await page.locator('#settingsPage button[data-tab="apps"]').click()
-  const lbInput = page.locator('[data-setting-id="developer-loopback"] input.spLoopbackInput')
+  const lbInput = page.locator('[data-setting-id="app-loopback"] input.spLoopbackInput')
   await lbInput.waitFor()
   for (const orig of [mock.origin, oidc.origin]) {
     await lbInput.fill(orig)
-    await page.locator('[data-setting-id="developer-loopback"] button', { hasText: '允许' }).click()
-    await page.locator('[data-setting-id="developer-loopback"] .relations', { hasText: orig }).waitFor()
+    await page.locator('[data-setting-id="app-loopback"] button', { hasText: '允许' }).click()
+    await page.locator('[data-setting-id="app-loopback"] .relations', { hasText: orig }).waitFor()
   }
   await page.keyboard.press('Escape')
 

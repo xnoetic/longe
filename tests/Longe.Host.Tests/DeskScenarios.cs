@@ -12,66 +12,32 @@ namespace Longe.Host.Tests;
 public sealed partial class CenterScenarios
 {
     private static readonly string Shelf = Path.Combine(AppContext.BaseDirectory,"web","shelf");
-    private string ModeFile => Path.Combine(home,DeveloperModeRecord.File);
-
-    // A-49, A-101, R-47. On for a profile that never chose, and only looking leaves no record.
-    [Fact]
-    public async Task A101_AProfileThatNeverChoseStartsOpenWithoutTouchingAnyApplication()
-    {
-        var (runtime,center) = await Open();
-        var diary = Choose(center,Make("diary"));
-        await center.ApplyAsync(diary);
-        await center.ApplyAsync(Request(center,diary.Key,"disable"));
-        var before = App(center,diary.Key).Installation;
-        await Close((runtime,center));
-        File.Delete(ModeFile);
-        for (var start = 0; start < 2; start++)
-        {
-            (runtime,center) = await Open();
-            Assert.True(center.DeveloperState().Enabled);
-            var after = App(center,diary.Key).Installation;
-            Assert.Equal(("disabled",before.Generation,before.Revision,before.ReceiptCount),
-                (after.State,after.Generation,after.Revision,after.ReceiptCount));
-            await Close((runtime,center));
-            Assert.False(File.Exists(ModeFile));
-        }
-    }
-
-    // R-47. Whatever is there but cannot be read is closed. It never becomes the default.
+    // A-49, A-101. Startup ignores the obsolete switch file. Reading availability is not a write.
     [Theory]
-    [InlineData("")]
+    [InlineData(null)]
     [InlineData("{")]
-    [InlineData("null")]
-    [InlineData("""{"enabled":true}""")]
-    [InlineData("""{"enabled":true,"closing":["not-a-key"]}""")]
-    [InlineData("""{"enabled":false,"closing":["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]}""")]
-    public async Task A49_ADamagedChoiceIsClosed(string content)
+    [InlineData("""{"enabled":true,"closing":[]}""")]
+    [InlineData("""{"enabled":false,"closing":[]}""")]
+    public async Task A101_IgnoresLegacySettingAndLeavesStoppedApplicationsAlone(string? content)
     {
-        File.WriteAllText(ModeFile,content);
+        KeepKey();
         var (runtime,center) = await Open();
-        Assert.False(center.DeveloperState().Enabled);
-        Assert.Equal("BAD_SIGNATURE",Refused(() => center.Inspect(Make("diary"))).Code);
+        var diary = await Install(center,Make("diary"));
+        await center.ApplyAsync(Request(center,diary,"disable"));
+        var before = App(center,diary).Installation;
         await Close((runtime,center));
-    }
-
-    [Fact]
-    public void A49_ALinkOrAFolderInItsPlaceIsClosed()
-    {
-        File.Delete(ModeFile);
-        File.CreateSymbolicLink(ModeFile,Path.Combine(home,"nowhere"));
-        Assert.False(DeveloperModeRecord.Read(home).On);
-        File.Delete(ModeFile);
-        Directory.CreateDirectory(ModeFile);
-        Assert.False(DeveloperModeRecord.Read(home).On);
-        Directory.Delete(ModeFile);
-        Assert.True(DeveloperModeRecord.Read(home).On);
-        if (!OperatingSystem.IsWindows())
-        {
-            File.WriteAllText(ModeFile,"""{"enabled":true,"closing":[]}""");
-            File.SetUnixFileMode(ModeFile,UnixFileMode.None);
-            try { Assert.False(DeveloperModeRecord.Read(home).On); }
-            finally { File.SetUnixFileMode(ModeFile,UnixFileMode.UserRead | UnixFileMode.UserWrite); }
-        }
+        var legacy = Path.Combine(home,"developer-mode.json");
+        Assert.False(File.Exists(legacy));
+        if (content != null) File.WriteAllText(legacy,content);
+        (runtime,center) = await Open();
+        Assert.True(center.PackState().Available);
+        Assert.Equal(Fp(author),center.PackState().Fingerprint);
+        Assert.Equal("install",(await center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes")))).Preview.Action);
+        var after = App(center,diary).Installation;
+        Assert.Equal(("disabled",before.Generation,before.Revision,before.Latest),
+            (after.State,after.Generation,after.Revision,after.Latest));
+        await Close((runtime,center));
+        Assert.Equal(content,File.Exists(legacy) ? File.ReadAllText(legacy) : null);
     }
 
     // The private half of the profile's key, for the scenarios in which Longe itself packs.
@@ -104,7 +70,7 @@ public sealed partial class CenterScenarios
 
         var before = App(center,choice.Key).Installation;
         var changed = page.Replace("待办","我的待办");
-        var packed = await center.RewriteAsync(choice.Key,new(changed," 我的待办 ",source.Version));
+        var packed = await center.RewriteAsync(choice.Key,new(changed," 我的待办 ",source.Version,source.Digest));
         Assert.Equal(("upgrade","1.0.10","我的待办"),(packed.Preview.Action,packed.Preview.Application.Version,packed.Preview.Application.Name));
         Assert.Equal(choice.Key,packed.Preview.Key);
         // Only looking and packing leave the version in use as it was.
@@ -123,7 +89,35 @@ public sealed partial class CenterScenarios
         Assert.Equal("不外传的内容",center.Export(choice.Key).Text);
         // The window was still showing the version before.
         Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
-            center.RewriteAsync(choice.Key,new(page,"todo",source.Version)))).Code);
+            center.RewriteAsync(choice.Key,new(page,"todo",source.Version,source.Digest)))).Code);
+        await Close((runtime,center));
+    }
+
+    // A-99, R-22, R-48. Two windows can be editing different copies of the same version.
+    [Fact]
+    public async Task A99_ReplacingTheSameVersionInvalidatesAnOpenEditor()
+    {
+        KeepKey();
+        var (runtime,center) = await Open();
+        var key = await Install(center,Make("todo"));
+        var original = center.Source(key);
+        const string revised = "<!doctype html><html><body>另一个窗口</body></html>";
+        var replacement = Choose(center,Make("todo",html:revised));
+        Assert.Equal("applied",(await center.ApplyAsync(replacement)).Phase);
+        var current = center.Source(key);
+        Assert.Equal(original.Version,current.Version);
+        Assert.NotEqual(original.Digest,current.Digest);
+        var before = App(center,key).Installation;
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
+            center.RewriteAsync(key,new(original.Text,"我的待办",original.Version,original.Digest)))).Code);
+        Assert.Equal("STALE",(await Assert.ThrowsAsync<HostError>(() =>
+            center.RewriteAsync(key,new(current.Text,"我的待办",current.Version)))).Code);
+        var after = App(center,key).Installation;
+        Assert.Equal((before.Generation,before.Revision,before.Digest,before.Latest),
+            (after.Generation,after.Revision,after.Digest,after.Latest));
+        Assert.Equal(revised,center.Source(key).Text);
+        var fresh = await center.RewriteAsync(key,new(current.Text,"我的待办",current.Version,current.Digest));
+        Assert.Equal("upgrade",fresh.Preview.Action);
         await Close((runtime,center));
     }
 
@@ -152,11 +146,11 @@ public sealed partial class CenterScenarios
         Assert.Equal("DISABLED",(await Assert.ThrowsAsync<HostError>(() => center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0")))).Code);
         await center.ApplyAsync(Request(center,own.Key,"enable"));
         Assert.True(center.Source(own.Key).Active);
-        // R-48, R-49. With the mode closed one can still look, but nothing is packed.
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
-        Assert.Equal("own.html",center.Source(own.Key).Entry);
-        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0")))).Code);
-        Assert.Equal("DENIED",(await Assert.ThrowsAsync<HostError>(() => center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes"))))).Code);
+        // R-48, R-49. Both operations produce previews. Neither applies the proposed change.
+        Assert.Equal("upgrade",(await center.RewriteAsync(own.Key,new("<p>x</p>","x","1.0.0",center.Source(own.Key).Digest))).Preview.Action);
+        Assert.Equal("install",(await center.PackAsync(new PackRequest(Path.Combine(Shelf,"notes")))).Preview.Action);
+        Assert.Equal("1.0.0",center.Source(own.Key).Version);
+        Assert.Equal(2,center.State().Applications.Length);
         await Close((runtime,center));
     }
 
@@ -202,7 +196,7 @@ public sealed partial class CenterScenarios
         await Close((runtime,center));
     }
 
-    // Workbench R-50, R-53. Which shells are running, however they stopped: disabled, uninstalled or closed with the mode.
+    // Workbench R-50, R-53. Which shells are running, however they stopped: disabled or uninstalled.
     [Fact]
     public async Task R50_RunningPackagesFollowEveryChange()
     {
@@ -217,7 +211,9 @@ public sealed partial class CenterScenarios
         Assert.Equal(["test.two"],center.RunningPackages());
         await center.ApplyAsync(Request(center,one.Key,"enable"));
         Assert.Equal(2,center.RunningPackages().Length);
-        await center.SwitchDeveloperModeAsync(new DeveloperSwitch(false,true));
+        await center.ApplyAsync(Request(center,one.Key,"uninstall"));
+        Assert.Equal(["test.two"],center.RunningPackages());
+        await center.ApplyAsync(Request(center,two.Key,"disable"));
         Assert.Empty(center.RunningPackages());
         await Close((runtime,center));
     }

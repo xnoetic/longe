@@ -391,7 +391,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         catch { return null; }
     }
 
-    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, repair, or dev-mode close).
+    /// <summary>R-50, R-52. Called when a local-agent shell stops running (disabled, removed, or in repair).
     /// Cancels in-flight tasks for that shell immediately while keeping idle session records untouched.</summary>
     public void PackageStopped(string packageId)
     {
@@ -1117,7 +1117,6 @@ public sealed partial class AgentDesk : IAsyncDisposable
         AccessMode? submitModeOverride=submitRemoteStamp!=null
             ? EffectiveModeFor(s.Mode,submitRemoteStamp)
             : null;
-        var leadMode=executor=="longe" && IsLeadSession(s);
         // R-44, R-22 (D-98, #418). Bound to a project, 六辔 Agent works with the same project tools as
         // Longe Agent, and the verdict table decides whether the work is done. The loop runs as Longe Agent.
         var gateProject=loading && LocalAgents.Seat(s.Model)==null ? ProjectFor(s,model,grant,false,modeOverride:submitModeOverride,gate:true) : null;
@@ -1125,6 +1124,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (gate) loading=false;
         var loopExecutor=gate ? "longe" : executor;
         // R-34 §2. Only the three read probes, only inside the project, whatever the access mode.
+        var leadMode=executor=="longe" && IsLeadSession(s);
         var project=leadMode ? null : gate ? gateProject : executor=="liupei" ? loading ? ProjectFor(s,model,grant,false,true) : null :
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
