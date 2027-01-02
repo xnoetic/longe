@@ -4144,7 +4144,7 @@ async function handleOpenReference(uri,sourcePage) {
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
   } else if (ref.kind === 'note') {
     requiredPkg = 'ai.longe.shiye'
-    requiredName = '拾页笔记'
+    requiredName = '笔记'
     // Shiye R-8. The bundled notes application comes first, whatever order the list arrives in.
     const named = apps.filter(a => a.id === 'ai.longe.shiye')
     const bundled = a => snapshot?.bundled?.some(item => item.key === a.key) === true
@@ -4269,14 +4269,14 @@ function confirmNoteCaptureDialog(prep, { needInstall, needEnable, needWire, nee
       content.push(ul)
     }
     if (needInstall) {
-      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '拾页笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前未安装。确认后将安装随附的「${prep.shiyeName || '笔记'}」，建立 Agent 工作台到拾页的收进笔记接线（longe.note.capture@1），并立即收进这一条。`))
     } else if (needEnable) {
-      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '拾页笔记'}」，确认收进笔记接线，并立即收进这一条。`))
+      content.push(node('p', `拾页笔记当前已停用。确认后将启用「${prep.shiyeName || '笔记'}」，确认收进笔记接线，并立即收进这一条。`))
     } else if (needWire) {
-      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '拾页笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
+      content.push(node('p', `Agent 工作台与「${prep.shiyeName || '笔记'}」的收进笔记接线（longe.note.capture@1）尚未接上或已撤回。确认之前不会向拾页写入任何内容；点「接上并收进」后将建立接线并完成本次收取。`))
     }
     const metaRows = [
-      ['目标应用', `${prep.shiyeName || '拾页笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
+      ['目标应用', `${prep.shiyeName || '笔记'}${prep.shiyePublisher ? ' · ' + prep.shiyePublisher : ''}`],
       ['归类笔记本', prep.targetBookLabel || '未归类']
     ]
     if (prep.sourceKey) metaRows.push(['来源书目键', prep.sourceKey])

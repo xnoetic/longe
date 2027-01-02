@@ -177,7 +177,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   }
 
   const enter = async p => {
-    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '思维白板' })
+    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '白板' })
     await tile.waitFor({ timeout: 60000 })
     await tile.click()
     const f = appFrame(p)
@@ -472,8 +472,8 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   await article.getByRole('button', { name: '写结论', exact: true }).click()
   assert.equal(await frame.locator('#right textarea[aria-label="怎么定的"]').inputValue(), conclusion)
   await by.fill('当班同事和组长')
-  await page.locator('#opened').getByRole('button', { name: '关闭思维白板的页面' }).click()
-  await page.locator('#surface .appPane[aria-label="思维白板"]').waitFor({ state: 'detached' })
+  await page.locator('#opened').getByRole('button', { name: '关闭白板的页面' }).click()
+  await page.locator('#surface .appPane[aria-label="白板"]').waitFor({ state: 'detached' })
   frame = await enter(page)
   await waitBoard(frame, '白板 3')
   await frame.locator('#do-decide').click()

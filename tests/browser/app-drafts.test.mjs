@@ -103,37 +103,37 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   await page.locator('#deskband').waitFor({ timeout: 30000 })
 
   // Wait for all three companion bundled apps to finish silent auto-install
-  for (const name of ['技能库', '拾页笔记', '日历']) {
+  for (const name of ['技能', '笔记', '日历']) {
     await deskTile(page, name).waitFor({ timeout: 30000 })
   }
 
   // ---- A-187: Skills Library closes with ZERO modal, preserves non-empty filter, clears when emptied ----
-  await deskTile(page, '技能库').locator('.deskOpen').click()
+  await deskTile(page, '技能').locator('.deskOpen').click()
   const skillsFrame = mainFrame(page)
   await skillsFrame.locator('#filter').waitFor({ timeout: 20000 })
-  await closeTab(page, '技能库')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能库"]').length === 0)
+  await closeTab(page, '技能')
+  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能"]').length === 0)
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing Skills Library must NOT show a modal')
 
-  await deskTile(page, '技能库').locator('.deskOpen').click()
+  await deskTile(page, '技能').locator('.deskOpen').click()
   await skillsFrame.locator('#filter').fill('草稿保留筛选词')
-  await closeTab(page, '技能库')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能库"]').length === 0)
+  await closeTab(page, '技能')
+  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能"]').length === 0)
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing Skills Library with filter must NOT show a modal')
 
-  await deskTile(page, '技能库').locator('.deskOpen').click()
+  await deskTile(page, '技能').locator('.deskOpen').click()
   await skillsFrame.locator('#filter').waitFor()
   await skillsFrame.getByRole('button', { name: '清空筛选' }).waitFor()
   assert.equal(await skillsFrame.locator('#filter').inputValue(), '草稿保留筛选词')
   const clearedFilter = page.waitForResponse(r => r.url().endsWith('/api/draft') && r.request().postDataJSON().operation === 'clear')
   await skillsFrame.getByRole('button', { name: '清空筛选' }).click()
-  await closeTab(page, '技能库')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能库"]').length === 0)
+  await closeTab(page, '技能')
+  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="技能"]').length === 0)
 
   assert.ok((await clearedFilter).ok(), 'Clearing a restored filter must remove the saved draft')
 
   // ---- A-188a: Shiye Notes unsaved draft survives close & discard, and does NOT pollute formal content ----
-  await deskTile(page, '拾页笔记').locator('.deskOpen').click()
+  await deskTile(page, '笔记').locator('.deskOpen').click()
   const shiyeFrame = mainFrame(page)
   await shiyeFrame.locator('#newBookBtn').waitFor({ timeout: 20000 })
   await shiyeFrame.locator('#newBookBtn').click()
@@ -148,12 +148,12 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
 
   // Edit without saving and close immediately (NO modal!)
   await shiyeFrame.locator('#noteBody').fill('拾页未保存草稿V2')
-  await closeTab(page, '拾页笔记')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="拾页笔记"]').length === 0)
+  await closeTab(page, '笔记')
+  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="笔记"]').length === 0)
   assert.ok(!await page.locator('#modal').isVisible(), 'Closing Shiye with unsaved note must NOT show a modal')
 
   // Reopen Shiye -> draft restored, status dirty, discard button visible
-  await deskTile(page, '拾页笔记').locator('.deskOpen').click()
+  await deskTile(page, '笔记').locator('.deskOpen').click()
   await shiyeFrame.locator('#noteBody').waitFor()
   await shiyeFrame.locator('#status').filter({ hasText: '已恢复未保存修改' }).waitFor()
   assert.equal(await shiyeFrame.locator('#noteBody').inputValue(), '拾页未保存草稿V2')
@@ -166,8 +166,8 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
 
   // Now create a cross-restart draft in Shiye and close
   await shiyeFrame.locator('#noteBody').fill('拾页跨重启草稿V3')
-  await closeTab(page, '拾页笔记')
-  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="拾页笔记"]').length === 0)
+  await closeTab(page, '笔记')
+  await page.waitForFunction(() => document.querySelectorAll('#surface .appPane[aria-label="笔记"]').length === 0)
 
   // ---- A-188b: Calendar unsaved journal + moment input survive close with zero modal ----
   await deskTile(page, '日历').locator('.deskOpen').click()
@@ -413,7 +413,7 @@ test('D-127 / App temporary drafts, modal-free close, cross-restart recovery, co
   assert.ok(!browserStorageDump2.includes(incognitoSecret), 'Browser storage leaked incognito draft text')
 
   // Shiye cross-restart draft V3 is STILL recovered automatically!
-  await page.locator('#list .row').filter({ hasText: '拾页笔记' }).getByRole('button', { name: '打开' }).click()
+  await page.locator('#list .row').filter({ hasText: '笔记' }).getByRole('button', { name: '打开' }).click()
   const shiyeAfterRestart = mainFrame(page)
   await shiyeAfterRestart.locator('#status').filter({ hasText: '已恢复未保存修改' }).waitFor({ timeout: 20000 })
   assert.equal(await shiyeAfterRestart.locator('#noteBody').inputValue(), '拾页跨重启草稿V3')

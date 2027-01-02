@@ -274,7 +274,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
 
   // 5. A-57 / A-58: Open Shiye Notes -> create 1 regular note under 《山林考略》 to verify separate 「笔记」 vs 「划线」 tabs,
   // verify sorting, write user personal commentary on v1:0-12, then update & delete from Dengxia!
-  const shiyeFrame = await openAppByName('拾页笔记')
+  const shiyeFrame = await openAppByName('笔记')
   await shiyeFrame.locator('#bookList .rowItem', { hasText: '山林考略' }).waitFor()
   await shiyeFrame.locator('#bookList .rowItem', { hasText: '山林考略' }).click()
 
@@ -303,9 +303,9 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   // D-127 / A-188. Reopening must fill the real textarea, so typing appends to the recovered words.
   const personalNote = shiyeFrame.locator('#highlightUserNote')
   await personalNote.fill(myWords.slice(0, -1))
-  await page.locator('#opened').getByRole('button', { name: '关闭拾页笔记的页面' }).click()
-  await page.locator('#surface .appPane[aria-label="拾页笔记"]').waitFor({ state: 'detached' })
-  await openAppByName('拾页笔记')
+  await page.locator('#opened').getByRole('button', { name: '关闭笔记的页面' }).click()
+  await page.locator('#surface .appPane[aria-label="笔记"]').waitFor({ state: 'detached' })
+  await openAppByName('笔记')
   await shiyeFrame.locator('#status', { hasText: '已恢复未保存修改' }).waitFor()
   assert.equal(await personalNote.inputValue(), myWords.slice(0, -1))
   await personalNote.focus()
@@ -338,7 +338,7 @@ test('M15 #337 / S-27 S-28 S-29 / A-55..A-62: Dengxia highlights auto-capture in
   }, 'deleted mark preserving entry and userNote')
 
   // Inspect Shiye Notes UI in BOTH light and dark themes + verify layout has no horizontal overflow!
-  const shiyeFrame2 = await openAppByName('拾页笔记')
+  const shiyeFrame2 = await openAppByName('笔记')
   await shiyeFrame2.locator('#subTabHighlights').click()
   await shiyeFrame2.locator('#highlightList .hlRow').first().click()
   await shiyeFrame2.locator('#hlDeletedBanner:not([hidden])', { hasText: '原划线已删' }).waitFor()
