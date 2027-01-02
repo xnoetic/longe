@@ -22,6 +22,14 @@
   let currentEtag = null
   let uiPrefs = { mergeHintDismissed: false }
   let draftTimer = 0
+  let draftLoadedFor = null
+  let draftSave = null
+  // One number per account and one per opened item: an answer that comes back after either moved on is dropped.
+  let accountEpoch = 0
+  let openSeq = 0
+  let actionBusy = false
+  // Full items seen in this window. Private bodies live only here, never on disk (D-144 Q8).
+  const seenItems = new Map()
   let pendingExternalUrl = ''
 
   function setStatus(text) {
@@ -105,12 +113,40 @@
 
   // ---- Account & Pending Unknown Outcomes ----
 
+  // R-115. Nothing of one account may stay on screen, or be sent, under the next.
+  function forgetAccountData() {
+    accountEpoch++
+    openSeq++
+    clearTimeout(draftTimer)
+    draftSave = null
+    draftLoadedFor = null
+    seenItems.clear()
+    inboxItems = []
+    currentItem = null
+    currentEtag = null
+    uiPrefs = { mergeHintDismissed: false }
+    $('revDraftInput').value = ''
+    $('draftSavedStatus').textContent = ''
+    $('newIssueTitle').value = ''
+    $('newIssueBody').value = ''
+    $('newIssuePanel').hidden = true
+    $('reviewShell').hidden = true
+    $('reviewEmpty').hidden = false
+    $('zeroInstallBanner').hidden = true
+    $('activityMeta').textContent = ''
+    showPartialBanner('')
+    renderInbox()
+    renderActivity(null)
+  }
+
   async function refreshAccountState() {
+    const before = account.available ? account.displayName : null
     try {
       account = await Longe.accountStatus(SLOT)
     } catch {
       account = { available: false, displayName: null, scopes: [] }
     }
+    if (before !== (account.available ? account.displayName : null)) forgetAccountData()
     const badge = $('accountBadge')
     if (account.available) {
       badge.textContent = account.displayName || '已登录'
@@ -151,7 +187,7 @@
       const msg = latest.state === 'notFoundUncertain'
         ? `上次 ${latest.action}（${latest.owner}/${latest.repo}${latest.number ? '#' + latest.number : ''}）：没有查到，可能仍会出现；草稿已保留，由你决定是否重发。`
         : `上次 ${latest.action}（${latest.owner}/${latest.repo}${latest.number ? '#' + latest.number : ''}）结果不明，已阻止自动重发，请先只读核对一次。`
-      banner.append(el('span', msg))
+      banner.append(el('span', unknowns.length > 1 ? `${msg}（另有 ${unknowns.length - 1} 条待核对）` : msg))
       const checkBtn = el('button', '立即只读核对', 'ghBtn')
       checkBtn.type = 'button'
       checkBtn.dataset.reconcileId = latest.recordId
@@ -160,11 +196,10 @@
         try {
           const res = await Longe.githubReconcile(latest.recordId)
           setStatus(res.message || '已完成只读核对')
-          if (res.phase === 'settled' && currentItem &&
-              currentItem.owner === latest.owner && currentItem.repo === latest.repo && currentItem.number === latest.number) {
-            await clearDraftFor(draftKeyFor(currentItem))
-            $('revDraftInput').value = ''
-          }
+          const draft = $('revDraftInput').value.trim()
+          if (res.phase === 'settled' && ['comment', 'submitReview'].includes(latest.action) && currentItem && draft &&
+              currentItem.owner === latest.owner && currentItem.repo === latest.repo && currentItem.number === latest.number &&
+              draft.startsWith((latest.bodyPreview || '').trim())) await clearSentDraft(currentItem, draft)
           await refreshUnknownOutcomes()
         } catch (err) {
           setStatus(err?.detail || err?.message || '只读核对失败')
@@ -212,10 +247,12 @@
 
   async function syncInbox() {
     if (!account.available) return
+    const epoch = accountEpoch
     setStatus('正在同步收件箱…')
     showPartialBanner('')
     const partialErrors = []
     const combined = []
+    let succeeded = 0
 
     // Check /user/installations for 0-installation onboarding notice
     try {
@@ -242,17 +279,29 @@
           queryId,
           variables: { q, first: 25 }
         })
+        if (epoch !== accountEpoch) return
         updateRateLimit(res.headers)
+        if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`)
         const parsed = JSON.parse(res.body || '{}')
+        if (!Array.isArray(parsed.data?.search?.nodes)) throw new Error(parsed.errors?.[0]?.message || '没有返回条目')
+        succeeded++
         if (Array.isArray(parsed.errors) && parsed.errors.length) {
           partialErrors.push(...parsed.errors.map(e => e?.message || '部分数据受限'))
         }
         combined.push(...normalizeSearchNodes(parsed.data?.search?.nodes, cat))
       } catch (err) {
+        if (epoch !== accountEpoch) return
         partialErrors.push(err?.detail || err?.message || `读取 ${cat} 失败`)
+        // What was read last time beats an empty list that looks like "nothing to do".
+        combined.push(...inboxItems.filter(it => it.category === cat))
       }
     }
 
+    if (!succeeded) {
+      showPartialBanner('没有读到新的收件箱，下面仍是上次的内容：' + partialErrors[0])
+      setStatus('收件箱没有更新')
+      return
+    }
     if (partialErrors.length) {
       showPartialBanner('部分仓库或查询返回受限提示（已展示其余可用条目）：' + partialErrors[0])
     }
@@ -315,8 +364,14 @@
   }
 
   async function loadDraftFor(targetKey) {
+    // Refreshing the same item must not replace what is being typed.
+    if (draftLoadedFor === targetKey) return
+    const seq = openSeq
+    draftLoadedFor = targetKey
+    $('revDraftInput').value = ''
     try {
       const res = await Longe.worker('getDraft', { targetKey })
+      if (seq !== openSeq || $('revDraftInput').value) return
       if (res?.found && res.draft?.body) {
         $('revDraftInput').value = res.draft.body
         $('draftSavedStatus').textContent = '已恢复本地草稿'
@@ -325,7 +380,7 @@
         $('draftSavedStatus').textContent = ''
       }
     } catch {
-      $('revDraftInput').value = ''
+      if (seq === openSeq) draftLoadedFor = null
     }
   }
 
@@ -341,34 +396,106 @@
     $('draftSavedStatus').textContent = ''
   }
 
+  // Clears only what was actually sent: words added while it was on its way stay, here and on disk.
+  async function clearSentDraft(item, sentText) {
+    const key = draftKeyFor(item)
+    if (draftLoadedFor !== key) { await clearDraftFor(key); return }
+    if ($('revDraftInput').value.trim() !== sentText) return
+    clearTimeout(draftTimer)
+    draftSave = null
+    $('revDraftInput').value = ''
+    await clearDraftFor(key)
+  }
+
+  function flushDraft() {
+    clearTimeout(draftTimer)
+    const save = draftSave
+    draftSave = null
+    if (save) void saveDraftFor(save.key, save.body)
+  }
+
   $('revDraftInput').addEventListener('input', () => {
     if (!currentItem) return
     const key = draftKeyFor(currentItem)
     const val = $('revDraftInput').value
+    draftSave = { key, body: val }
     clearTimeout(draftTimer)
-    draftTimer = setTimeout(() => { void saveDraftFor(key, val) }, 220)
+    draftTimer = setTimeout(flushDraft, 220)
   })
 
+  const isRateLimited = res => res.status === 429 || (res.status === 403 &&
+    (res.headers?.['x-ratelimit-remaining'] === '0' || res.headers?.['retry-after'] != null))
+
+  // R-114. At most four pages; what is left out is said, not hidden.
+  async function readPages(path, query = {}) {
+    const all = []
+    for (let page = 1; page <= 4; page++) {
+      const res = await Longe.request(DEST, {
+        path, query: { ...query, per_page: '50', page: String(page) }, method: 'GET', account: SLOT
+      })
+      updateRateLimit(res.headers)
+      const arr = res.status === 200 ? JSON.parse(res.body || '[]') : null
+      if (!Array.isArray(arr)) {
+        if (page === 1) throw new Error(`HTTP ${res.status}`)
+        return { all, more: true }
+      }
+      all.push(...arr)
+      if (arr.length < 50) return { all, more: false }
+    }
+    return { all, more: true }
+  }
+
+  async function repoVisibility(owner, repo) {
+    try {
+      const res = await Longe.request(DEST, { path: `/repos/${owner}/${repo}`, method: 'GET', account: SLOT })
+      if (res.status === 200) {
+        const rj = JSON.parse(res.body || '{}')
+        return rj.visibility ? String(rj.visibility).toLowerCase() : rj.private === false ? 'public' : rj.private ? 'private' : 'unknown'
+      }
+      if (res.status === 404 || (res.status === 403 && !isRateLimited(res) && !/SAML/i.test(res.body || ''))) return 'gone'
+    } catch {}
+    return 'unknown'
+  }
+
   async function openItem(owner, repo, kind, number, useConditional = false) {
+    flushDraft()
+    const seq = ++openSeq
+    const stale = () => seq !== openSeq
     switchView('review')
     setStatus(`正在读取 ${owner}/${repo}#${number}…`)
-    currentItem = { owner, repo, kind, number }
+    if (!kind) {
+      // `owner/repo#n` does not say which it is; the issues endpoint answers for both.
+      try {
+        const res = await Longe.request(DEST, { path: `/repos/${owner}/${repo}/issues/${number}`, method: 'GET', account: SLOT })
+        if (stale()) return
+        if (res.status !== 200) { setStatus(isRateLimited(res) ? 'GitHub 额度用完了，请稍后再试' : `没有读到 ${owner}/${repo}#${number}（HTTP ${res.status}）`); return }
+        kind = JSON.parse(res.body || '{}').pull_request ? 'pull' : 'issues'
+      } catch (err) {
+        if (!stale()) setStatus(err?.detail || err?.message || '读取失败')
+        return
+      }
+    }
+    const key = draftKeyFor({ owner, repo, kind, number })
+    if (!currentItem || draftKeyFor(currentItem) !== key) {
+      // Until the new item is here, nothing on screen may be acted on.
+      currentItem = null
+      $('reviewShell').hidden = true
+    }
     $('reviewEmpty').hidden = true
-    $('reviewShell').hidden = false
 
     // Try cached snapshot first (and capture stored ETag for conditional 304)
     let cached = null
+    currentEtag = null
     try {
       const c = await Longe.worker('getPrCache', { owner, repo, kind, number })
       if (c?.found && c.item) {
         cached = c.item
-        currentEtag = c.item.etag || null
-      } else {
-        currentEtag = null
       }
-    } catch {
-      currentEtag = null
-    }
+    } catch {}
+    if (stale()) return
+    // Only a copy that has its body can answer a 304: for private repositories the disk keeps just the title.
+    const full = seenItems.get(key) || (cached?.visibility === 'public' ? cached : null)
+    currentEtag = full?.etag || null
 
     const basePath = kind === 'pull'
       ? `/repos/${owner}/${repo}/pulls/${number}`
@@ -378,55 +505,53 @@
 
     try {
       const res = await Longe.request(DEST, reqOpts)
+      if (stale()) return
       updateRateLimit(res.headers)
-      if (res.status === 304 && cached) {
-        renderReviewDetail(cached, '命中 304 缓存未变动')
-        await loadDraftFor(draftKeyFor(cached))
+      if (res.status === 304 && full) {
+        showItem(full, '命中 304 缓存未变动')
+        await loadDraftFor(key)
+        if (stale()) return
         setStatus(`已使用缓存（304）：${owner}/${repo}#${number}`)
         return
       }
+      if (isRateLimited(res)) throw new Error('GitHub 额度用完了，请稍后再试')
       if (res.status === 403 || res.status === 404) {
-        try { await Longe.worker('purgeRepoCache', { owner, repo }) } catch {}
-        throw new Error(`仓库不可访问（HTTP ${res.status}），已清除本地缓存`)
+        // One missing number says nothing about the repository. Only when that is gone too does its cache go.
+        if (await repoVisibility(owner, repo) === 'gone') {
+          try { await Longe.worker('purgeRepoCache', { owner, repo }) } catch {}
+          for (const [k, v] of seenItems) if (v.owner === owner && v.repo === repo) seenItems.delete(k)
+          cached = null
+          if (stale()) return
+          currentItem = null
+          $('reviewShell').hidden = true
+          $('reviewEmpty').hidden = false
+          throw new Error(`仓库不可访问（HTTP ${res.status}），已清除本地缓存`)
+        }
+        throw new Error(`没有读到 ${owner}/${repo}#${number}（HTTP ${res.status}）`)
       }
       if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`)
 
       const data = JSON.parse(res.body || '{}')
-      const etag = res.headers?.etag || currentEtag
-      currentEtag = etag
+      const etag = res.headers?.etag || null
+      const missing = []
 
       // Fetch repository visibility authoritatively
-      let visibility = 'unknown'
-      try {
-        const repoRes = await Longe.request(DEST, { path: `/repos/${owner}/${repo}`, method: 'GET', account: SLOT })
-        if (repoRes.status === 200) {
-          const rj = JSON.parse(repoRes.body || '{}')
-          visibility = rj.visibility ? String(rj.visibility).toLowerCase() : (rj.private ? 'private' : 'public')
-        }
-      } catch {}
+      const seenVisibility = await repoVisibility(owner, repo)
+      const visibility = seenVisibility === 'gone' ? 'unknown' : seenVisibility
 
       // Fetch comments
       let comments = []
       try {
-        const cRes = await Longe.request(DEST, {
-          path: `/repos/${owner}/${repo}/issues/${number}/comments`,
-          query: { per_page: '50' },
-          method: 'GET',
-          account: SLOT
-        })
-        if (cRes.status === 200) {
-          const arr = JSON.parse(cRes.body || '[]')
-          if (Array.isArray(arr)) {
-            comments = arr.map(c => ({
-              id: String(c.id || ''),
-              author: c.user?.login || '',
-              createdAt: c.created_at || '',
-              bodyMarkdown: c.body || '',
-              bodyHtml: c.body_html || null
-            }))
-          }
-        }
-      } catch {}
+        const read = await readPages(`/repos/${owner}/${repo}/issues/${number}/comments`)
+        comments = read.all.map(c => ({
+          id: String(c.id || ''),
+          author: c.user?.login || '',
+          createdAt: c.created_at || '',
+          bodyMarkdown: c.body || '',
+          bodyHtml: c.body_html || null
+        }))
+        if (read.more) missing.push(`评论只显示前 ${comments.length} 条`)
+      } catch { missing.push('评论没有读到') }
 
       // Fetch PR files (Diff) & status checks if Pull Request
       let diffSummary = []
@@ -434,25 +559,16 @@
       const headSha = data.head?.sha || ''
       if (kind === 'pull') {
         try {
-          const fRes = await Longe.request(DEST, {
-            path: `/repos/${owner}/${repo}/pulls/${number}/files`,
-            query: { per_page: '50' },
-            method: 'GET',
-            account: SLOT
-          })
-          if (fRes.status === 200) {
-            const arr = JSON.parse(fRes.body || '[]')
-            if (Array.isArray(arr)) {
-              diffSummary = arr.map(f => ({
-                filename: f.filename || '',
-                status: f.status || 'modified',
-                additions: Number(f.additions || 0),
-                deletions: Number(f.deletions || 0),
-                patch: f.patch || ''
-              }))
-            }
-          }
-        } catch {}
+          const read = await readPages(`/repos/${owner}/${repo}/pulls/${number}/files`)
+          diffSummary = read.all.map(f => ({
+            filename: f.filename || '',
+            status: f.status || 'modified',
+            additions: Number(f.additions || 0),
+            deletions: Number(f.deletions || 0),
+            patch: f.patch || ''
+          }))
+          if (read.more) missing.push(`文件只显示前 ${diffSummary.length} 个`)
+        } catch { missing.push('变更文件没有读到') }
         if (headSha) {
           try {
             const chkRes = await Longe.request(DEST, {
@@ -496,28 +612,44 @@
         checks
       }
 
-      currentItem = item
-      renderReviewDetail(item, etag ? `ETag ${etag}` : '实时拉取')
-      await loadDraftFor(draftKeyFor(item))
+      if (stale()) return
+      // An incomplete read must not answer a later 304 as if it were whole.
+      if (missing.length) seenItems.delete(key)
+      else seenItems.set(key, item)
+      currentEtag = etag
+      showItem(item, missing.length ? missing.join('；') : etag ? `ETag ${etag}` : '实时拉取')
+      await loadDraftFor(key)
+      if (stale()) return
 
       // Persist to zero-network worker (Worker strictly enforces D-144 Q8: private/internal/unknown never write bodies to disk!)
       try {
-        await Longe.worker('savePrCache', item)
+        await Longe.worker('savePrCache', missing.length ? { ...item, etag: null } : item)
       } catch {}
 
-      setStatus(`已加载 ${owner}/${repo}#${number}`)
+      if (!stale()) setStatus(`已加载 ${owner}/${repo}#${number}`)
     } catch (err) {
-      if (cached) {
-        currentItem = cached
-        renderReviewDetail(cached, '离线缓存视图')
-        await loadDraftFor(draftKeyFor(cached))
+      if (stale()) return
+      const offline = seenItems.get(key) || cached
+      if (offline) {
+        showItem(offline, seenItems.has(key) || offline.visibility === 'public' ? '离线缓存视图' : '离线：私有仓正文不存本机，联网后可看')
+        await loadDraftFor(key)
+        if (stale()) return
+      } else if (!currentItem) {
+        $('reviewShell').hidden = true
+        $('reviewEmpty').hidden = false
       }
       setStatus(err?.detail || err?.message || '读取失败')
     }
   }
 
-  function renderReviewDetail(item, cacheNote) {
+  function showItem(item, cacheNote) {
     currentItem = item
+    $('reviewEmpty').hidden = true
+    $('reviewShell').hidden = false
+    renderReviewDetail(item, cacheNote)
+  }
+
+  function renderReviewDetail(item, cacheNote) {
     const pill = $('revStatePill')
     pill.textContent = item.state === 'merged' ? '已合并' : item.state === 'closed' ? '已关闭' : '打开'
     pill.className = 'ghPill ' + item.state
@@ -554,7 +686,7 @@
       for (const c of comments) {
         const card = el('div', null, 'ghCommentCard')
         const head = el('div', null, 'ghCommentHead')
-        head.append(el('strong', '@' + (c.author || 'unknown')), el('span', c.createdAt ? c.createdAt.slice(0, 16).replace('T', ' ') : ''))
+        head.append(el('strong', '@' + (c.author || 'unknown')), el('span', localMinute(c.createdAt)))
         const body = el('div', null, 'ghMarkdown')
         renderSafeContent(body, c.bodyMarkdown, c.bodyHtml)
         card.append(head, body)
@@ -632,23 +764,30 @@
 
   // ---- Write Actions via Host Closed Action Channel (#440) ----
 
-  async function runAction(action, input, clearDraftOnSuccess = false) {
+  async function runAction(action, input, sentDraft = null) {
+    // A second click while the first is on its way would post twice.
+    if (actionBusy) { setStatus('上一个操作还在发送'); return null }
+    actionBusy = true
+    const target = currentItem
+    const epoch = accountEpoch
     setStatus(`正在执行 ${action}…`)
     try {
       const res = await Longe.githubAction(action, input)
-      setStatus(res?.message || '已发送到 GitHub')
-      if (clearDraftOnSuccess && currentItem) {
-        await clearDraftFor(draftKeyFor(currentItem))
-        $('revDraftInput').value = ''
-      }
-      if (currentItem) await openItem(currentItem.owner, currentItem.repo, currentItem.kind, currentItem.number, false)
+      if (epoch !== accountEpoch) return res
+      if (sentDraft != null && target) await clearSentDraft(target, sentDraft)
+      if (action !== 'createIssue' && target && currentItem && draftKeyFor(currentItem) === draftKeyFor(target))
+        await openItem(target.owner, target.repo, target.kind, target.number, false)
+      if (epoch === accountEpoch) setStatus(res?.message || '已发送到 GitHub')
       await refreshUnknownOutcomes()
       return res
     } catch (err) {
+      if (epoch !== accountEpoch) return null
       const code = err?.message || err?.code || 'ERROR'
       setStatus(err?.detail || code)
       if (code === 'GITHUB_WRITE_OUTCOME_UNKNOWN') await refreshUnknownOutcomes()
       return null
+    } finally {
+      actionBusy = false
     }
   }
 
@@ -670,7 +809,7 @@
     if (!body) { setStatus('请输入评论内容'); return }
     void runAction('comment', {
       owner: currentItem.owner, repo: currentItem.repo, number: currentItem.number, body
-    }, true)
+    }, body)
   }
 
   for (const btn of [$('reviewCommentBtn'), $('reviewApproveBtn'), $('reviewRequestChangesBtn')]) {
@@ -689,7 +828,7 @@
         reviewEvent,
         headSha: currentItem.headSha,
         body: body || undefined
-      }, true)
+      }, body || null)
     }
   }
 
@@ -721,19 +860,28 @@
 
   // ---- Workbench Ask Offer & Q3 Merge Hint ----
 
+  // R-5. The workbench takes at most 1,500 code points a card and refuses anything longer.
+  const clip = (text, max) => {
+    const points = [...text]
+    return points.length <= max ? text : points.slice(0, max - 1).join('') + '…'
+  }
+  const offerRefusal = reason => reason === 'BUSY'
+    ? '工作台正忙，或材料已满 5 张，这次没有送过去'
+    : '工作台没有收下这份材料，请打开工作台后再试'
+
   $('revAskWorkbenchBtn').onclick = async () => {
     if (!currentItem) return
     const ptr = `longe://github/${currentItem.owner}/${currentItem.repo}/${currentItem.kind}/${currentItem.number}`
     const sens = currentItem.visibility === 'public' ? 'public'
       : (currentItem.visibility === 'private' || currentItem.visibility === 'internal') ? 'confidential' : 'secret'
-    const summaryText = [
+    const summaryText = clip([
       `# ${currentItem.owner}/${currentItem.repo}#${currentItem.number} ${currentItem.title}`,
       `状态：${currentItem.state} | 可见性：${currentItem.visibility} | Head：${currentItem.headSha || '无'}`,
       '',
       currentItem.bodyMarkdown || ''
-    ].join('\n').slice(0, 24000)
+    ].join('\n'), 1500)
     try {
-      await Longe.call('ai.longe.workbench.ask@1', 'offer', {
+      const answer = await Longe.call('ai.longe.workbench.ask@1', 'offer', {
         pointer: ptr,
         label: `GitHub ${currentItem.owner}/${currentItem.repo}#${currentItem.number}`,
         text: summaryText,
@@ -741,6 +889,7 @@
         sensitivity: sens,
         guide: '审阅 PR 时若建议修改或回复，请提出具体意见，写操作将经宿主确认后再发送。'
       })
+      if (!answer?.accepted) { setStatus(offerRefusal(answer?.reason)); return }
       setStatus('已将审阅材料送到工作台输入框')
     } catch (err) {
       setStatus(err?.detail || err?.message || '请先在接线中连接工作台')
@@ -760,7 +909,7 @@
     const sens = currentItem.visibility === 'public' ? 'public'
       : (currentItem.visibility === 'private' || currentItem.visibility === 'internal') ? 'confidential' : 'secret'
     try {
-      await Longe.call('ai.longe.workbench.ask@1', 'offer', {
+      const answer = await Longe.call('ai.longe.workbench.ask@1', 'offer', {
         pointer: ptr,
         label: `合并参考 ${currentItem.owner}/${currentItem.repo}#${currentItem.number}`,
         text: `请核对本机 gh 登录账号与当前 GitHub 应用账号（${account.displayName || '当前账号'}），确认无误后再执行（绝不使用 --admin）：\n${cmd}`,
@@ -768,6 +917,7 @@
         sensitivity: sens,
         guide: '仅预填在输入框，等待用户确认发送。'
       })
+      if (!answer?.accepted) { setStatus(offerRefusal(answer?.reason)); return }
       setStatus('已在工作台输入框预填合并指令（未自动发送）')
     } catch {
       const box = $('mergeInstallBox')
@@ -786,7 +936,7 @@
     const ptr = /^longe:\/\/github\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/(pull|issues)\/([1-9][0-9]*)$/.exec(s)
     if (ptr) return { owner: ptr[1], repo: ptr[2], kind: ptr[3], number: Number(ptr[4]) }
     const short = /^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)#([1-9][0-9]*)$/.exec(s)
-    if (short) return { owner: short[1], repo: short[2], kind: 'pull', number: Number(short[3]) }
+    if (short) return { owner: short[1], repo: short[2], kind: null, number: Number(short[3]) }
     return null
   }
 
@@ -806,15 +956,27 @@
 
   // ---- Activity Stream (Saved to Worker for Calendar Vibe Coding) ----
 
+  const two = n => String(n).padStart(2, '0')
+  // The day the user lived it on, not the UTC one.
+  function localDay(ts) {
+    const at = new Date(ts || NaN)
+    return Number.isNaN(at.getTime()) ? '' : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+  }
+  function localMinute(ts) {
+    const at = new Date(ts || NaN)
+    return Number.isNaN(at.getTime()) ? '' : `${localDay(ts)} ${two(at.getHours())}:${two(at.getMinutes())}`
+  }
+
   async function syncActivity() {
     if (!account.available) return
+    const epoch = accountEpoch
     setStatus('正在同步自然日活动流…')
     const to = new Date()
     const from = new Date(to.getTime() - 30 * 24 * 3600 * 1000)
     const byDate = new Map()
     const addEntry = (ts, entry) => {
-      const day = String(ts || '').slice(0, 10)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return
+      const day = localDay(ts)
+      if (!day) return
       if (!byDate.has(day)) byDate.set(day, [])
       byDate.get(day).push(entry)
     }
@@ -828,9 +990,12 @@
         variables: { from: from.toISOString(), to: to.toISOString() }
       })
       updateRateLimit(res.headers)
+      if (epoch !== accountEpoch) return
+      if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`)
       const parsed = JSON.parse(res.body || '{}')
       const cc = parsed.data?.viewer?.contributionsCollection
-      if (cc) {
+      if (!cc) throw new Error(parsed.errors?.[0]?.message || '没有返回活动')
+      {
         for (const repoNode of cc.commitContributionsByRepository || []) {
           const rName = repoNode.repository?.nameWithOwner || ''
           const vis = repoNode.repository?.visibility ? String(repoNode.repository.visibility).toLowerCase() : (repoNode.repository?.isPrivate ? 'private' : 'public')
@@ -870,7 +1035,7 @@
         }
       }
     } catch (err) {
-      setStatus(err?.detail || err?.message || '同步活动流失败')
+      if (epoch === accountEpoch) setStatus(err?.detail || err?.message || '同步活动流失败')
       return
     }
 
@@ -895,7 +1060,7 @@
     const days = snapshot?.days || []
     $('activityEmpty').hidden = days.length > 0
     if (snapshot?.fetchedAt) {
-      $('activityMeta').textContent = `只含已授权仓库 · 最近同步：${snapshot.fetchedAt.slice(0, 16).replace('T', ' ')}`
+      $('activityMeta').textContent = `只含已授权仓库 · 最近同步：${localMinute(snapshot.fetchedAt)}`
     }
     for (const day of days) {
       const card = el('article', null, 'ghDayCard')
@@ -926,16 +1091,20 @@
 
   async function boot() {
     const signedIn = await refreshAccountState()
+    const epoch = accountEpoch
     if (signedIn) {
       try {
         const st = await Longe.worker('state', {})
+        if (epoch !== accountEpoch) return
         if (st?.prefs) uiPrefs = { ...uiPrefs, ...st.prefs }
         const cachedInbox = await Longe.worker('getInbox', {})
+        if (epoch !== accountEpoch) return
         if (Array.isArray(cachedInbox?.items) && cachedInbox.items.length) {
           inboxItems = cachedInbox.items
           renderInbox()
         }
         const cachedAct = await Longe.worker('getActivitySnapshot', {})
+        if (epoch !== accountEpoch) return
         if (Array.isArray(cachedAct?.days) && cachedAct.days.length) {
           renderActivity(cachedAct)
         }

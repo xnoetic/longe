@@ -89,7 +89,13 @@ public sealed partial class ApplicationCenter
                 }
             }
         }
-        catch { }
+        catch
+        {
+            // R-116: which partitions were waiting is now unknown. The per-partition marker files next to the data
+            // still say so and are read on every access; keep the damaged list instead of overwriting it.
+            try { File.Move(path, path + ".damaged-" + NetworkClock.GetUtcNow().ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture)); }
+            catch { }
+        }
     }
 
     private void SaveGitHubEraseMarkersLocked()
@@ -116,7 +122,10 @@ public sealed partial class ApplicationCenter
         }
         foreach (var pid in pending)
         {
-            await CompleteGitHubPartitionEraseAsync(pid, CancellationToken.None).ConfigureAwait(false);
+            // One partition that cannot be deleted yet stays marked and unreadable; it must not stop the Host
+            // from starting or the others from being erased.
+            try { await CompleteGitHubPartitionEraseAsync(pid, CancellationToken.None).ConfigureAwait(false); }
+            catch { }
         }
     }
 
@@ -128,25 +137,34 @@ public sealed partial class ApplicationCenter
         if (string.IsNullOrEmpty(subject)) return;
         var pid = ComputeGitHubPartitionId(ProfileId, issuer, clientId, subject);
 
-        // Step 1: Atomically persist pending-erase marker in Host ledger + worker erase-markers directory!
+        MarkGitHubPartitionErasing(pid);
+        if (simulateCrashBeforeDelete) return;
+        await CompleteGitHubPartitionEraseAsync(pid, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>R-116, step 1. Persists the pending-erase marker in the Host ledger and beside the data, before
+    /// anything else of the sign-out happens: a crash at any later point still finds the partition closed.</summary>
+    private string MarkGitHubPartitionErasing(string issuer, string clientId, string subject)
+    {
+        var pid = ComputeGitHubPartitionId(ProfileId, issuer, clientId, subject);
+        MarkGitHubPartitionErasing(pid);
+        return pid;
+    }
+
+    private void MarkGitHubPartitionErasing(string pid)
+    {
         lock (githubPartitionGate)
         {
             githubErasingPartitions.Add(pid);
             SaveGitHubEraseMarkersLocked();
         }
-
-        if (FindGitHubAppSlot() is { } slot)
-        {
-            var markersDir = Path.Combine(slot.Worker.Home, "erase-markers");
-            Directory.CreateDirectory(markersDir);
-            var markerFile = Path.Combine(markersDir, pid + ".erasing");
-            var tmp = markerFile + ".tmp";
-            File.WriteAllText(tmp, DateTimeOffset.UtcNow.ToString("O"), new UTF8Encoding(false));
-            File.Move(tmp, markerFile, overwrite: true);
-        }
-
-        if (simulateCrashBeforeDelete) return;
-        await CompleteGitHubPartitionEraseAsync(pid, cancellationToken).ConfigureAwait(false);
+        if (FindGitHubAppSlot() is not { } slot) return;
+        var markersDir = Path.Combine(slot.Worker.Home, "erase-markers");
+        Directory.CreateDirectory(markersDir);
+        var markerFile = Path.Combine(markersDir, pid + ".erasing");
+        var tmp = markerFile + ".tmp";
+        File.WriteAllText(tmp, DateTimeOffset.UtcNow.ToString("O"), new UTF8Encoding(false));
+        File.Move(tmp, markerFile, overwrite: true);
     }
 
     internal async Task CompleteGitHubPartitionEraseAsync(string partitionId, CancellationToken cancellationToken = default)

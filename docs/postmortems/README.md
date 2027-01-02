@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### GitHub 应用
+
+- [464-github-app-review.md](464-github-app-review.md) — 应用页面能绕过确认直接写 GitHub，专项测试却全绿（PR #464 至 #468）
+
 ### 远程守护
 
 - [458-remote-daemon-review.md](458-remote-daemon-review.md) — Linux 沙箱未拒读凭据、远端越权缺口与远程页面不可用，专项测试却全绿（PR #444 至 #458）

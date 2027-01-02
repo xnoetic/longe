@@ -147,9 +147,8 @@ public static class GraphQlPolicy
         var tokens = Tokenize(document, out var lexOk);
         if (!lexOk || tokens.Count == 0) return GraphQlOpKind.ParseError;
 
-        var braceDepth = 0;
-        var parenDepth = 0;
-        var bracketDepth = 0;
+        // One stack for all three bracket kinds: counting them apart would let `( { ) mutation ... }` hide a definition.
+        var open = new Stack<char>();
         var queryOps = 0;
         var sawMutation = false;
         var sawSubscription = false;
@@ -164,7 +163,7 @@ public static class GraphQlPolicy
                 switch (tok.Text)
                 {
                     case "{":
-                        if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0)
+                        if (open.Count == 0)
                         {
                             if (expectingDefinition)
                             {
@@ -182,35 +181,32 @@ public static class GraphQlPolicy
                                 return GraphQlOpKind.ParseError;
                             }
                         }
-                        braceDepth++;
+                        open.Push('}');
                         break;
                     case "}":
-                        if (braceDepth == 0) return GraphQlOpKind.ParseError;
-                        braceDepth--;
-                        if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0)
+                        if (!open.TryPop(out var brace) || brace != '}') return GraphQlOpKind.ParseError;
+                        if (open.Count == 0)
                         {
                             expectingDefinition = true;
                         }
                         break;
                     case "(":
-                        parenDepth++;
+                        open.Push(')');
                         break;
                     case ")":
-                        if (parenDepth == 0) return GraphQlOpKind.ParseError;
-                        parenDepth--;
+                        if (!open.TryPop(out var paren) || paren != ')') return GraphQlOpKind.ParseError;
                         break;
                     case "[":
-                        bracketDepth++;
+                        open.Push(']');
                         break;
                     case "]":
-                        if (bracketDepth == 0) return GraphQlOpKind.ParseError;
-                        bracketDepth--;
+                        if (!open.TryPop(out var bracket) || bracket != ']') return GraphQlOpKind.ParseError;
                         break;
                 }
                 continue;
             }
 
-            if (braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && expectingDefinition)
+            if (open.Count == 0 && expectingDefinition)
             {
                 if (tok.Kind != TokenKind.Name) return GraphQlOpKind.ParseError;
                 switch (tok.Text)
@@ -240,7 +236,7 @@ public static class GraphQlPolicy
             }
         }
 
-        if (braceDepth != 0 || parenDepth != 0 || bracketDepth != 0 || inDefinitionHeader)
+        if (open.Count != 0 || inDefinitionHeader)
             return GraphQlOpKind.ParseError;
         if (sawMutation) return GraphQlOpKind.Mutation;
         if (sawSubscription) return GraphQlOpKind.Subscription;

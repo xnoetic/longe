@@ -561,14 +561,14 @@ public sealed partial class ApplicationCenter
             if (string.IsNullOrWhiteSpace(OfficialGitHubClientId) ||
                 string.Equals(declaredSlot.ClientId, WellKnownAccountProviders.UnconfiguredClientIdPlaceholder, StringComparison.Ordinal))
                 throw new HostError("GITHUB_APP_UNCONFIGURED", 503);
+            // R-112: one client id for the whole life of the login. Asking with one id and polling or refreshing
+            // with another would leave a credential that can never be renewed.
+            if (!string.Equals(declaredSlot.ClientId, OfficialGitHubClientId, StringComparison.Ordinal))
+                throw new HostError("ACCOUNT_PROVIDER_APP_FORBIDDEN", 403);
         }
 
-        var effectiveClientId = isProdGitHub && !devMapped && !string.IsNullOrWhiteSpace(OfficialGitHubClientId)
-            ? OfficialGitHubClientId
-            : declaredSlot.ClientId;
-
         var exchange = TokenExchange();
-        var device = await exchange.StartDeviceAuthorizationAsync(provider, effectiveClientId, cancellationToken)
+        var device = await exchange.StartDeviceAuthorizationAsync(provider, declaredSlot.ClientId, cancellationToken)
             .ConfigureAwait(false);
 
         var now = NetworkClock.GetUtcNow();
@@ -881,24 +881,33 @@ public sealed partial class ApplicationCenter
         storage?.Require(StorageWork.Change);
 
         PersistedAccountMaster? removed;
+        string? githubPartition = null;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
             removed = accountLedger.Masters.FirstOrDefault(m => m.InGroup(input.Issuer, input.ClientId) &&
                 (input.AccountId == null ? !m.Dormant : m.LocalId == input.AccountId));
             if (removed == null) return new AccountSignOutResult(true, true);
+            // R-116, S-121. Closed before the account is gone: a crash between the two must not leave the data readable.
+            if (ResolveBuiltInProvider(input.Issuer) != null && !string.IsNullOrEmpty(removed.Subject))
+                githubPartition = MarkGitHubPartitionErasing(input.Issuer, input.ClientId, removed.Subject);
             RemoveMasterLocked(removed);
         }
+        if (githubPartition != null) ForgetGitHubActionsFor(input.Issuer, input.ClientId, removed.Subject!);
         var triple = TripleFor(input.Issuer, input.ClientId, removed.CredentialId);
         try
         {
             var result = await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
-            if (ResolveBuiltInProvider(input.Issuer) != null && !string.IsNullOrEmpty(removed.Subject))
-                await EraseGitHubPartitionAsync(input.Issuer, input.ClientId, removed.Subject, CancellationToken.None).ConfigureAwait(false);
             return result;
         }
         finally
         {
+            if (githubPartition != null)
+            {
+                // The account is already signed out. Files that cannot be deleted now stay closed and go at the next start.
+                try { await CompleteGitHubPartitionEraseAsync(githubPartition, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
             if (!removed.Dormant) InvalidateManuscriptTypesetConsentsByAccount(input.Issuer, input.ClientId);
             OnAccountStateChanged?.Invoke(input.Issuer, input.ClientId);
         }

@@ -319,17 +319,28 @@ public sealed partial class ApplicationCenter
             isGitHubApiDest = WellKnownAccountProviders.IsBuiltInApiOrigin(dest.Origin) ||
                               ResolveBuiltInProviderByApiOrigin(dest.Origin) != null;
 
+            // R-114: a page may only read GitHub. The one non-GET shape it gets is a declared read-only query on
+            // /graphql; every REST write has to go through the Host action channel with its own confirmation.
+            if (isGitHubApiDest && method is not ("GET" or "HEAD") &&
+                !string.Equals(rawPath, "/graphql", StringComparison.Ordinal))
+            {
+                RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                    "NETWORK_CONFIRMATION_REQUIRED", "none", "github_page_write_forbidden");
+                throw new HostError("NETWORK_CONFIRMATION_REQUIRED", 403);
+            }
+
             // R-114: Manifest read-only GraphQL query registry enforcement.
             // Any request supplying queryId/variables OR posting to a destination with declared GraphQL queries
             // on /graphql MUST resolve a declared SingleQuery by queryId and assemble the JSON body in Host.
             var hasDeclaredQueries = dest.Queries is { Length: > 0 };
             var isGraphQlCall = input.QueryId != null || input.Variables != null ||
-                                (hasDeclaredQueries && string.Equals(method, "POST", StringComparison.Ordinal) &&
+                                ((hasDeclaredQueries || isGitHubApiDest) && string.Equals(method, "POST", StringComparison.Ordinal) &&
                                  string.Equals(rawPath, "/graphql", StringComparison.Ordinal));
             if (isGraphQlCall)
             {
                 if (!hasDeclaredQueries ||
                     !string.Equals(method, "POST", StringComparison.Ordinal) ||
+                    !string.Equals(rawPath, "/graphql", StringComparison.Ordinal) ||
                     input.Body != null ||
                     string.IsNullOrEmpty(input.QueryId))
                 {

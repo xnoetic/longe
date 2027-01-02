@@ -433,6 +433,8 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
     [InlineData("subscription OnEvent { events { id } }", GraphQlOpKind.Subscription)]
     [InlineData("query A { viewer { login } } query B { viewer { id } }", GraphQlOpKind.MultiOp)]
     [InlineData("query Broken { viewer {", GraphQlOpKind.ParseError)]
+    [InlineData("query Q { a(x: { ) } mutation M { boom ( } ) }", GraphQlOpKind.ParseError)]
+    [InlineData("query Q($a: [Int)] { viewer { login } }", GraphQlOpKind.ParseError)]
     public void GraphQlClassifierAccuratelyClassifiesDocuments(string doc, GraphQlOpKind expected)
     {
         Assert.Equal(expected, GraphQlPolicy.ClassifyDocument(doc));
@@ -504,6 +506,19 @@ public sealed class GitHubDeviceFlowAndNetworkTests : IDisposable
                 Body: """{"query":"mutation { boom }"}"""),
             CancellationToken.None));
         Assert.Equal("GRAPHQL_QUERY_UNDECLARED", errRawPost.Code);
+        Assert.Equal(countBefore, mock.GraphQlCalls);
+
+        // 2b. The manifest allows POST on /repos/, yet a page still cannot write REST: with or without a queryId.
+        var restWrites = mock.RestCalls;
+        foreach (var queryId in new[] { null, "inbox" })
+        {
+            var errWrite = await Assert.ThrowsAsync<HostError>(() => center.ProxyNetworkRequestAsync(
+                new AppNetworkRequest(key, lease.Generation, lease.Token, "gh", "/repos/x/y/issues", Method: "POST", Account: "github",
+                    Body: queryId == null ? """{"title":"boom"}""" : null, QueryId: queryId),
+                CancellationToken.None));
+            Assert.Equal("NETWORK_CONFIRMATION_REQUIRED", errWrite.Code);
+        }
+        Assert.Equal(restWrites, mock.RestCalls);
         Assert.Equal(countBefore, mock.GraphQlCalls);
 
         // 3. Controlled If-None-Match: invalid CRLF / POST rejected with ZERO outbound calls

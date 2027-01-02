@@ -352,6 +352,121 @@ public sealed class GitHubAppAndActionsTests : IDisposable
         }
     }
 
+    // docs/postmortems/464-github-app-review.md: what the first version of the write channel got wrong.
+    [Fact]
+    public async Task WriteChannelTellsARefusalFromAnUnknownOutcomeAndLeavesNothingAfterSignOut()
+    {
+        await using var mock = await FakeGitHubActionServer.StartAsync();
+        mock.EnqueueDevicePoll(200, """{"access_token":"ghu_actions_001","refresh_token":"ghr_actions_001","expires_in":28800}""");
+        var vault = new FakeVault();
+        var services = new BuiltinServices(home);
+        var bundled = services.Included.Single(b =>
+            VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId == "ai.longe.github");
+        await using var runtime = new HostRuntime();
+        await runtime.StartAsync();
+        var ledger = Path.Combine(home, GitHubActionLedgerRecord.File);
+        ApplicationCenter Center() => new(home, runtime, services)
+        {
+            NetworkEgressPolicy = AppEgressPolicy.DirectOnly(),
+            AccountSecretEntryFactory = vault.Open,
+            AccountBrowserLauncher = new NoOpBrowser(),
+            DevOriginMap = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [WellKnownAccountProviders.GitHubIssuer] = mock.Origin,
+                [WellKnownAccountProviders.GitHubApiOrigin] = mock.Origin
+            },
+            AccountDeviceFlowPollIntervalOverride = TimeSpan.FromMilliseconds(15),
+            GitHubWriteMinIntervalOverride = TimeSpan.FromMilliseconds(10)
+        };
+
+        await using (var center = Center())
+        {
+            await center.StartAsync();
+            await center.SetLoopbackOriginAsync(new LoopbackAllowlistChange(mock.Origin, true));
+            var preview = center.Inspect(bundled.Bundle);
+            var dec = new Decision(preview.Key, new Command(Guid.NewGuid().ToString("N"), preview.Action, preview.Revision, preview.Generation, preview.Digest), bundled.Bundle, preview.Seal);
+            var trial = center.PrepareTrial(dec);
+            Assert.Equal("applied", (await center.ApplyAsync(dec with { Trial = new TrialResult(trial.Stamp, true) })).Phase);
+            var open = await center.OpenAsync(preview.Key);
+            var started = await center.StartAccountConnectAsync(new AccountTargetRequest(preview.Key, "github"));
+            Assert.Equal("completed", (await center.WaitAccountLoginAsync(started.LoginId!, TimeSpan.FromSeconds(10))).Phase);
+
+            Task<GitHubActionResultView> Act(string action, GitHubActionInput input, CancellationToken ct = default) =>
+                center.ExecuteGitHubPageActionAsync(
+                    new GitHubActionExecuteRequest(preview.Key, open.Generation, open.Token, action, input), ct);
+            Task<GitHubActionResultView> Comment(string body, CancellationToken ct = default) =>
+                Act("comment", new GitHubActionInput("xnoetic", "longe", Number: 10, Body: body), ct);
+
+            // An expired token: GitHub did nothing, so one refresh and one more try are safe.
+            mock.WriteAnswers.Enqueue((401, null, null));
+            Assert.Equal("settled", (await Comment("after refresh")).Phase);
+            Assert.Equal(2, mock.WriteCalls);
+            Assert.Equal("Bearer ghu_actions_002", mock.LastWriteAuthorization);
+
+            // A renamed repository answers with a redirect and performs nothing.
+            mock.WriteAnswers.Enqueue((301, "location", "https://api.github.com/repositories/1/issues/10/comments"));
+            Assert.Equal("NETWORK_REDIRECT_REFUSED", (await Assert.ThrowsAsync<HostError>(() => Comment("moved"))).Code);
+            Assert.Empty(center.GetGitHubPendingActions().UnknownOutcomes);
+
+            // Cancelled before it was sent: no request, no record claiming otherwise.
+            var writes = mock.WriteCalls;
+            using (var cancelled = new CancellationTokenSource())
+            {
+                cancelled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Comment("never sent", cancelled.Token));
+            }
+            Assert.Equal(writes, mock.WriteCalls);
+            Assert.Empty(center.GetGitHubPendingActions().UnknownOutcomes);
+
+            // Inputs that would change another address, or that the action does not use, are refused before any request.
+            foreach (var label in new[] { ".", ".." })
+                Assert.Equal("BAD_INPUT", (await Assert.ThrowsAsync<HostError>(() =>
+                    Act("removeLabel", new GitHubActionInput("xnoetic", "longe", Number: 10, Label: label)))).Code);
+            Assert.Equal("BAD_INPUT", (await Assert.ThrowsAsync<HostError>(() =>
+                Act("comment", new GitHubActionInput("xnoetic", "longe", Number: 10, Body: "x", State: "closed")))).Code);
+            Assert.Equal(writes, mock.WriteCalls);
+
+            // The owner confirms the whole text, not a shortened one.
+            var whole = new string('长', 2000) + "结尾";
+            var review = await Act("submitReview", new GitHubActionInput("xnoetic", "longe", Number: 433,
+                ReviewEvent: "COMMENT", HeadSha: "aaaa1111bbbb2222", Body: whole));
+            Assert.Equal(whole, review.Confirmation!.Input.Body);
+
+            // An unknown outcome keeps a short preview for the owner to recognise, never the whole text.
+            mock.FailNextWriteWith502 = true;
+            Assert.Equal("GITHUB_WRITE_OUTCOME_UNKNOWN", (await Assert.ThrowsAsync<HostError>(() => Comment(whole))).Code);
+            Assert.DoesNotContain("结尾", string.Concat(
+                center.GetGitHubPendingActions().UnknownOutcomes.Select(u => u.BodyPreview)));
+            Assert.DoesNotContain("结尾", System.Text.RegularExpressions.Regex.Unescape(File.ReadAllText(ledger)));
+
+            // Told to wait for a minute: refused now and not sent later behind the owner's back.
+            mock.WriteAnswers.Enqueue((429, "retry-after", "60"));
+            Assert.Equal("NETWORK_RATE_LIMITED", (await Assert.ThrowsAsync<HostError>(() => Comment("limited"))).Code);
+            writes = mock.WriteCalls;
+            Assert.Equal("NETWORK_RATE_LIMITED", (await Assert.ThrowsAsync<HostError>(() => Comment("still limited"))).Code);
+            Assert.Equal(writes, mock.WriteCalls);
+
+            // Sign-out takes tickets, write records and the cached partition with it.
+            var account = (Issuer: WellKnownAccountProviders.GitHubIssuer, ClientId: "unconfigured-official-longe-github-app");
+            await center.SignOutAccountAsync(new AccountSignOutRequest(account.Issuer, account.ClientId));
+            var left = center.GetGitHubPendingActions();
+            Assert.Empty(left.Tickets);
+            Assert.Empty(left.UnknownOutcomes);
+            Assert.DoesNotContain("17485381", File.ReadAllText(ledger));
+            Assert.False(center.IsGitHubPartitionErasing(
+                ApplicationCenter.ComputeGitHubPartitionId(center.ProfileId, account.Issuer, account.ClientId, "17485381")));
+        }
+
+        // A damaged record file is set aside; it neither stops the Host nor is overwritten.
+        File.WriteAllText(ledger, "{ not json");
+        await using (var restarted = Center())
+        {
+            await restarted.StartAsync();
+            Assert.Empty(restarted.GetGitHubPendingActions().UnknownOutcomes);
+            Assert.Contains(Directory.GetFiles(home), f => Path.GetFileName(f).StartsWith(GitHubActionLedgerRecord.File + ".", StringComparison.Ordinal));
+        }
+    }
+
     private SignedBundle MakeOtherApp(string packageId)
     {
         var manifest = new ApplicationManifest(packageId, "Other", "1.0.0", "bundle", "index.html", ">=1.0.0 <2.0.0", ["data.read"]);
@@ -393,6 +508,8 @@ public sealed class GitHubAppAndActionsTests : IDisposable
         public string ActiveToken { get; set; } = "ghu_actions_001";
         public int WriteCalls;
         public bool FailNextWriteWith502 { get; set; }
+        public ConcurrentQueue<(int Status, string? Header, string? Value)> WriteAnswers { get; } = new();
+        public string? LastWriteAuthorization { get; private set; }
         public ConcurrentDictionary<int, (bool IsPr, long AuthorId)> IssueMeta { get; } = new();
         public ConcurrentDictionary<int, string> PullHeadSha { get; } = new();
         public ConcurrentBag<(int Number, long AuthorId, string Body, string CreatedAt, string Url)> IssueComments { get; } = [];
@@ -478,6 +595,15 @@ public sealed class GitHubAppAndActionsTests : IDisposable
             async Task HandleWrite(HttpContext ctx, string url)
             {
                 Interlocked.Increment(ref srv!.WriteCalls);
+                srv.LastWriteAuthorization = ctx.Request.Headers.Authorization;
+                if (srv.WriteAnswers.TryDequeue(out var answer))
+                {
+                    ctx.Response.StatusCode = answer.Status;
+                    if (answer.Header != null) ctx.Response.Headers[answer.Header] = answer.Value;
+                    ctx.Response.ContentType = "application/json";
+                    await ctx.Response.WriteAsync("{}");
+                    return;
+                }
                 if (srv.FailNextWriteWith502)
                 {
                     srv.FailNextWriteWith502 = false;
