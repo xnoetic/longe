@@ -81,7 +81,7 @@ function renderLeadPanel(root){
   toolsSec.append(clbEl('p','clbMeta',grant
     ?`宿主预授上限：${clbModeLabels[grant.maxChildAccessMode]||grant.maxChildAccessMode} · 允许目的地：${(grant.allowedDestinations||[]).join('、')} · 预算上限：${grant.maxBudgetRequests} 次 / ${grant.maxBudgetTokens} tokens`
     :'派发前，请先配置子线程权限和目的地。'))
-  toolsSec.append(clbEl('p','clbNote','配置预授后，当前会话即切入 Lead 5 工具模式：仅暴露 decompose / dispatch / read_child_status / follow_up / summarize，自动校验上游依赖、追问失效下游与级联撤回待审。真实在线模型狗粮待 M9-B 实测。'))
+  toolsSec.append(clbEl('p','clbNote','保存权限后，本会话只用以上五项工具协调子线程，不再直接改文件。子线程会真实运行，停止本会话时一并停止。'))
   root.append(toolsSec)
 
   const sumSec=clbEl('section','clbSection')
@@ -195,8 +195,8 @@ function renderLegionPanel(root){
   const formChips=clbEl('div','clbChips')
   for(const k of ['relay','pincer','race','cover'])formChips.append(clbEl('span','clbChip',clbFormLabels[k]))
   noteSec.append(formChips)
-  noteSec.append(clbEl('p','clbNote','四阵型编排引擎（含局部返工失效与候选 SHA/上游版本绑定验收）已完成离线机制接入；可在托管工作树运行宿主客观验收并记录采纳状态，真实多模型 M9-B 对照待测。'))
-  noteSec.append(clbEl('p','clbMeta','常备军令：运行冻结验收命令时拦截常见的远端 git push 写法，不等同于系统级隔离；冻结验收命令由宿主受信层以 set -o pipefail 独立执行，触碰门禁/测试预期/军令配置强制标「门禁被修改，需人工单审」，候选 SHA 或上游版本漂移标「旧验收结论已失效」。'))
+  noteSec.append(clbEl('p','clbNote','四种阵型尚未接通执行。现在可以确认编制、在托管工作树上运行宿主验收，并记录采纳状态。'))
+  noteSec.append(clbEl('p','clbMeta','常备军令：运行冻结验收命令时拦截常见的远端 git push 写法，不等同于系统级隔离；冻结验收命令由宿主受信层以 set -o pipefail 独立执行，触碰门禁/测试预期/军令配置强制标「门禁被修改，需人工单审」，候选提交或上游版本变了，旧验收结论标为已失效。'))
   root.append(noteSec)
 
   const repSec=clbEl('section','clbSection')
@@ -209,7 +209,7 @@ function renderLegionPanel(root){
     const table=clbEl('table','clbTable')
     const thead=document.createElement('thead')
     const hr=document.createElement('tr')
-    for(const col of ['行动','阵型','宿主客观验收','总成本','失败/重试','评审误杀','采纳状态'])hr.append(clbEl('th','',col))
+    for(const col of ['行动','阵型','宿主客观验收','总成本','失败/重试','审查误拦','采纳状态'])hr.append(clbEl('th','',col))
     thead.append(hr)
     table.append(thead)
     const tbody=document.createElement('tbody')
