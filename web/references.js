@@ -15,6 +15,7 @@ export const PROVIDER_STOPPED_CODE = 'PROVIDER_STOPPED'
 
 export const REARVIEW_PUBLIC_FIELDS = Object.freeze(['minute', 'id', 'chain', 'mark'])
 export const DENGXIA_PACKAGE_ID = 'ai.dengxia.reader'
+export const GITHUB_PACKAGE_ID = 'ai.longe.github'
 
 export const BUILTIN_KINDS = Object.freeze([
   Object.freeze({
@@ -293,11 +294,35 @@ export function createDengxiaKind(publisherFingerprint = '') {
 }
 
 export const DENGXIA_KIND = createDengxiaKind('')
+
+export function createGitHubKind(publisherFingerprint = '') {
+  return Object.freeze({
+    kind: 'github',
+    label: 'GitHub',
+    scope: 'session',
+    modelHint: 'GitHub PR/Issue 指针；longe://github/<owner>/<repo>/pull/<n> 或 issues/<n>，仅官方随附 ai.longe.github（发布者指纹匹配）可解析与打开。',
+    allowItemPath: true,
+    requireItemPath: true,
+    allowSpanSuffix: false,
+    owner: Object.freeze({
+      packageId: GITHUB_PACKAGE_ID,
+      publisherFingerprint: String(publisherFingerprint ?? ''),
+      displayName: 'GitHub'
+    }),
+    usesResourceGrant: false
+  })
+}
+
+export const GITHUB_KIND = createGitHubKind('')
 export const DEFAULT_REGISTRY = createReferenceRegistry()
 export const NOTE_REGISTRY = createReferenceRegistry([NOTE_KIND])
 
-export function createStandardRegistry({ dengxiaPublisherFingerprint = '' } = {}) {
-  return createReferenceRegistry([NOTE_KIND, createDengxiaKind(dengxiaPublisherFingerprint)])
+export function createStandardRegistry({ dengxiaPublisherFingerprint = '', githubPublisherFingerprint = '' } = {}) {
+  return createReferenceRegistry([
+    NOTE_KIND,
+    createDengxiaKind(dengxiaPublisherFingerprint),
+    createGitHubKind(githubPublisherFingerprint)
+  ])
 }
 
 export const STANDARD_REGISTRY = createStandardRegistry()
@@ -323,7 +348,7 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
   for (const part of parts) {
     if (part.length === 0) return { ok: false, reference: null, error: 'EMPTY_SEGMENT' }
   }
-  if (parts.length !== 2 && parts.length !== 3 && parts.length !== 4) {
+  if (parts.length !== 2 && parts.length !== 3 && parts.length !== 4 && parts.length !== 5) {
     return { ok: false, reference: null, error: 'INVALID_PATH' }
   }
   const kind = parts[0]
@@ -333,6 +358,29 @@ export function parseReferenceUri(raw, registry = DEFAULT_REGISTRY) {
   const spec = registry.get(kind)
   if (!spec) {
     return { ok: false, reference: null, error: 'UNKNOWN_KIND' }
+  }
+
+  // R-116: longe://github/<owner>/<repo>/(pull|issues)/<n>
+  if (kind === 'github') {
+    if (parts.length !== 5) return { ok: false, reference: null, error: 'INVALID_PATH' }
+    const ownerErr = validateIdSegment(parts[1])
+    if (ownerErr) return { ok: false, reference: null, error: ownerErr }
+    const repoErr = validateIdSegment(parts[2])
+    if (repoErr) return { ok: false, reference: null, error: repoErr }
+    if (parts[3] !== 'pull' && parts[3] !== 'issues') return { ok: false, reference: null, error: 'INVALID_PATH' }
+    const num = parseCanonicalNat(parts[4])
+    if (num === null || num <= 0) return { ok: false, reference: null, error: 'INVALID_ID' }
+    return {
+      ok: true,
+      reference: {
+        raw, kind, id: `${parts[1]}/${parts[2]}`, slotId: null, itemId: `${parts[3]}/${num}`, span: null,
+        isSlotAddress: false, isItemAddress: true, hasSpan: false
+      },
+      error: null
+    }
+  }
+  if (parts.length === 5) {
+    return { ok: false, reference: null, error: 'INVALID_PATH' }
   }
   const idError = validateIdSegment(parts[1])
   if (idError) return { ok: false, reference: null, error: idError }

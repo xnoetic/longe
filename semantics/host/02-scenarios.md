@@ -538,3 +538,27 @@ Host 落盘已配对设备（设备名、公钥指纹、配对代次、最近活
 ### S-116 客户端钉扎直连、公信 HTTPS 与浏览器自签证书三路径接入
 
 随身电脑在本地 Longe（或 `longe connect`）经路径 A 客户端桥直连纯 `IP:Port` 自签守护实例：桥接路由仅认 `X-Longe-Client: ui` 且只连已配对主机，设备私钥与 `sessionToken` 不出本机宿主，浏览器零自签警告；若远程主机身份公钥变更，立即硬阻断报 `HOST_IDENTITY_MISMATCH`。配置公信 HTTPS 时，浏览器按路径 B 使用 `extractable: false` WebCrypto 密钥配对并立即擦除地址栏 `#pair=`。无公信证书且无客户端时，浏览器可按路径 C 跳过自签证书警告接入（主机不发 HSTS、仅接公布源、页面直说冒充风险、新设备默认 `maxMode=ask`，WebSocket 不通自动换用 `/remote/v1/events` HTTPS 事件流）。
+
+## F-30 设备流账户、只读 GraphQL 与 GitHub 动作通道
+里程碑：M19
+依赖：F-18, F-19, F-20, F-23
+
+### S-119 内置 GitHub 提供方与零密钥 RFC 8628 设备流登录
+
+用户在 Longe 受信「账户」页为官方随附应用 `ai.longe.github` 发起 GitHub 设备流登录：宿主按内置提供方目录钉死的端点向 `github.com` 申请 `device_code`（永不出宿主进程）与 8 位 `user_code`，校验 `verification_uri` 严格同源后在受信弹窗展示验证码与倒计时并打开系统浏览器；后台按 `interval` 轮询并处理 HTTP `200` JSON 错误（`slow_down` 单调加时、拒绝/超时/取消零落盘），授权完成后读取 `/user` 不可变数字 `id` 作为 `Subject` 保存 `ghr_` 到系统安全存储，支持多 GitHub 账号保存切换与无 `client_secret` 诚实退登指引。非内置 OIDC 提供方继续严格执行 R-83 同源发现，非官方包尝试使用内置 GitHub 提供方在准入时被拒。
+
+### S-120 单账户共享短效令牌与单次轮换刷新
+
+同一 GitHub 账号在业务请求、账户切换或跨槽位刷新并发触发 `401` 或临近 8 小时过期时，宿主在单飞锁内仅发出一次无 `client_secret` 刷新请求，先将轮换后的新 `ghr_` 持久化到安全存储再更新该账户唯一内存 `ghu_`；在途旧令牌遭遇 `401` 时用新令牌只重试一次。遭遇 HTTP `200` `bad_refresh_token` 或 `invalid_grant` 时确定性清主凭据回退 `ACCOUNT_SIGNIN_REQUIRED`，纯断网/5xx 与 `incorrect_client_credentials` 保留主凭据不误退登；刷新响应丢失或钥匙串写失败均如实提示。
+
+### S-121 清单只读 GraphQL、受控条件请求与分页限流响应头
+
+应用清单在 `network` 中声明只读 GraphQL `queries`，准入时解析拒绝一切 `mutation`、`subscription` 与多操作文档；运行期页面仅传 `queryId` 与 `variables`，自带查询文本或向该路径直发普通 `POST` 零出站。页面经 `window.Longe.request` 携带 `GET`/`HEAD` 强类型 `ifNoneMatch`（严验 RFC 9110 `ETag`、禁 CR/LF 与任意自定义 `headers`），宿主固定附加无指纹 `User-Agent` 与 GitHub API 版本头，合法放行零字节 `304`（绝不绕过 R-81 代次检查与 R-85 令牌回显丢弃）并按封闭白名单透出 `link`、`x-ratelimit-*`、`retry-after`，`set-cookie` 永不透出。
+
+### S-122 宿主 GitHub 动作通道、分级确认与结果不明恢复
+
+`ai.longe.github` 的全部写操作走宿主封闭 `githubAction` 通道（页面通用 `request` 只读）：宿主绑定当前唯一激活账户拼装路径与正文，轻量日常写由用户点击直发（`setIssueState` 先查作者数字 ID，关他人 Issue 或任何 PR 仍须确认），PR 评审（含 `COMMENT`、`APPROVE`、`REQUEST_CHANGES`）与全部 Agent 写提议必经宿主受信确认框绑定摘要与 `headSha` 单次消费。发出前由宿主落盘在途记录，遇断网、超时、5xx 或重启置 `GITHUB_WRITE_OUTCOME_UNKNOWN` 且绝不自动重发，恢复后只读查一次，未查到不宣称未发出。
+
+### S-123 账户分区缓存退登擦除与 `github` 扩展指针归属绑定
+
+宿主为每个已登录 GitHub 账号派生不透明分区标识供给零网络工作进程存储缓存；退登或撤权时（即使应用窗口关闭），宿主先持久化待擦除标记、停工作进程并删掉分区目录后再允许拉起，擦除中途崩溃重启后在删完前拒绝一切读取（`GITHUB_CACHE_ERASING`），不影响其他账号。同时宿主按 R-87 登记 `longe://github/<owner>/<repo>/(pull|issues)/<n>` 扩展指针并强绑定 `ai.longe.github` 包 ID 与官方发布者指纹，冒名包解析恒坍缩为不可区分 `(MISSING)`。

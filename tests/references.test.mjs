@@ -5,8 +5,10 @@ import {
   BUILTIN_KINDS,
   DEFAULT_REGISTRY,
   DENGXIA_PACKAGE_ID,
+  GITHUB_PACKAGE_ID,
   STANDARD_REGISTRY,
   createDengxiaKind,
+  createGitHubKind,
   createReferenceRegistry,
   createStandardRegistry,
   matchesReferenceOwner,
@@ -108,6 +110,38 @@ test('R-87 / A-142: JS parser and ownership check replay every Lean parse_uri an
   assert.equal(matchesReferenceOwner(spec, DENGXIA_PACKAGE_ID, 'b'.repeat(64)), false)
   assert.equal(matchesReferenceOwner(spec, 'dev.fake.dengxia', fp), false)
   assert.equal(matchesReferenceOwner(createDengxiaKind(''), DENGXIA_PACKAGE_ID, fp), false)
+
+  // M19 #441 (Host R-116, Workbench R-77): github pointer 5-segment URI & official publisher fingerprint binding.
+  const ghFp = 'c'.repeat(64)
+  const ghReg = createStandardRegistry({ dengxiaPublisherFingerprint: fp, githubPublisherFingerprint: ghFp })
+  const ghSpec = ghReg.get('github')
+  assert.equal(ghSpec.owner.packageId, GITHUB_PACKAGE_ID)
+  assert.equal(matchesReferenceOwner(ghSpec, GITHUB_PACKAGE_ID, ghFp), true)
+  assert.equal(matchesReferenceOwner(ghSpec, GITHUB_PACKAGE_ID, 'd'.repeat(64)), false)
+  assert.equal(matchesReferenceOwner(ghSpec, 'dev.fake.github', ghFp), false)
+  assert.equal(matchesReferenceOwner(createGitHubKind(''), GITHUB_PACKAGE_ID, ghFp), false)
+
+  const prParsed = parseReferenceUri('longe://github/xnoetic/longe/pull/441', ghReg)
+  assert.equal(prParsed.ok, true)
+  assert.equal(prParsed.reference.kind, 'github')
+  assert.equal(prParsed.reference.id, 'xnoetic/longe')
+  assert.equal(prParsed.reference.itemId, 'pull/441')
+
+  const issueParsed = parseReferenceUri('longe://github/xnoetic/longe/issues/433', ghReg)
+  assert.equal(issueParsed.ok, true)
+  assert.equal(issueParsed.reference.id, 'xnoetic/longe')
+  assert.equal(issueParsed.reference.itemId, 'issues/433')
+
+  for (const badUri of [
+    'longe://github/xnoetic/longe/commits/123',
+    'longe://github/xnoetic/longe/pull/0',
+    'longe://github/xnoetic/longe/pull/abc',
+    'longe://github/../longe/pull/1',
+    'longe://github/xnoetic/longe/pull'
+  ]) {
+    const r = parseReferenceUri(badUri, ghReg)
+    assert.equal(r.ok, false, `expected invalid github URI to fail: ${badUri}`)
+  }
 })
 
 test('R-56: label length counts Unicode code points without splitting surrogate pairs', () => {

@@ -412,6 +412,12 @@ function renderEvent(entry,replay=false){
     fold.append(node('summary','看板上下文'),node('pre',metaText))
     block.append(fold)
   }
+  else if(e.kind==='workOrder'){
+    // R-27, S-108 (#419). The one work order before a planned turn may end: facts only, folded.
+    const fold=node('details',null,'workOrder')
+    fold.append(node('summary','宿主打回一次：计划里的验证还没跑通'),node('pre',e.text))
+    block.append(fold)
+  }
   else if(e.text)block.append(node('pre',e.text))
   else if(!e.attachments)return
   if(e.attachments)block.append(fileList(e.attachments,true))

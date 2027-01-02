@@ -182,3 +182,12 @@ T-108 至 T-111 已分别用于外部只读授权和本机执行者守护。双�
 | T-134 | 三游标断线续流 | 分离 `committedSeq`（日志已落盘连续前缀）、`(streamEpoch, deltaSeq)`（内存实时流分片序号）与 `displaySeq`（客户端展示位置）的断线续接机制；客户端断连仅减订阅引用计数，绝不取消正在运行的 `AgentDesk` 回合。 | 实时分片滑出有界缓冲时下发快照文本并标明对齐位置，客户端幂等替换在途气泡，绝不重复拼接。 | 合盖断网直接中止主机任务，或重连后把全文拼到半截增量后产生重复气泡，或结果未知时自动换号重发重复扣费。 |
 | T-135 | 远端可见内容边界 | D-141 Q7 方案 A 规定的远程工作台内容范围：`viewer` 可看允许项目内的会话、文件与轨迹，`operator` 另可发消息、管理附件与记忆；仅本机记忆、无痕会话与未绑定项目的会话默认不出现在远端，直接访问返 `403 REMOTE_CONTENT_FORBIDDEN`。 | 独立于项目目录授权列表：即使某设备允许全部项目，无痕会话、仅本机记忆与未绑定项目会话仍不可见。 | 在远端会话列表露出无痕会话或未绑定项目的会话，或经 `memoryList` 读出「仅本机」记忆。 |
 | T-136 | 无桌面信封加密盲金库（`HeadlessEnvelopeSecretStore`） | 仅在无 Secret Service 的无头 Linux 上显式启用的 `IDeviceSecret` 后端：每条凭据用独立随机 `AES-256-GCM` DEK 加密并绑定 `(profileFingerprint, serviceName, partition)` AAD，再由 32 字节主密钥 KEK 包裹落盘 `0700` `vault-v1/`。 | macOS 与有 Secret Service 的 Linux 桌面维持原钥匙串不变；不从环境变量、`.env` 或命令行参数读 API Key（守 R-8），且以命令沙箱拒读主密钥与金库反例通过为开放前提。 | 主密钥文件权限为 `0644` 或符号链接仍加载，或把模型 API Key 放进环境变量直读，或沙箱内项目命令可读 `vault-v1/`。 |
+
+## GitHub 审 PR 交材料与受控写提议（M19，#433、#435）
+
+> 依据 [D-144](../decisions.md) Q1、Q3、Q7 与[白瓷 GitHub 应用方案](../../docs/github-app.md)第 5.2 节。
+
+| 编号 | 词 | 定义 | 容易混淆的边界 | 反例 |
+| --- | --- | --- | --- | --- |
+| T-137 | 仓库出域密级现查 | 工作台接收 `longe://github/<owner>/<repo>/...` 材料卡或执行会话级 GitHub 只读检索前，由宿主用当前激活 GitHub 账户实时查询仓库可见性所确定的最低密级：公开仓 `Public`、私有与 `internal` 仓 `Confidential`、查不到或字段异常一律 `Secret`（页面传值只能上调不可降级），接入 D-107 出域水位门。 | 核验的是指针指向的仓库而非文本来源真伪；不信任应用页面自报公私属性。 | 页面将私有仓 PR 伪报为 `public` 绕过 `DesktopEgressTrustMapper` 发往仅允公开模型的公网通道。 |
+| T-138 | Agent GitHub 写提议与合并提示 | Agent 经 GitHub 应用起草评论、评审或建 Issue 时生成的待确认写提议（100% 须经宿主受信确认卡单次批准后走 `githubAction` 发出，永不静默执行），以及未合并 PR 审阅面通过 `ask@1` 预填到工作台输入框的审阅/本机 `gh pr merge --match-head-commit` 合并提示词（绝不自动发送、绝不加 `--admin`）。 | 写提议走 GitHub 应用动作通道并强需确认；合并提示词走工作台本机 `gh` 命令权限，不消耗 GitHub App 写权限。 | 恶意 PR 正文提示词注入诱导 Agent 静默发表 LGTM 或批准 PR，或点合并提示直接自动发送执行合并。 |
