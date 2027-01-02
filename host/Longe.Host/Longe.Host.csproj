@@ -26,6 +26,9 @@
     <EmbeddedResource Include="../../apps/whiteboard-catalog.json" LogicalName="Longe.WhiteboardCatalog" />
     <EmbeddedResource Include="../../apps/whiteboard-program.zip" LogicalName="Longe.WhiteboardProgram" />
     <EmbeddedResource Include="../../apps/retired-whiteboard-identities.json" LogicalName="Longe.RetiredWhiteboardIdentities" />
+    <EmbeddedResource Include="../../apps/github-catalog.json" LogicalName="Longe.GitHubCatalog" />
+    <EmbeddedResource Include="../../apps/github-program.zip" LogicalName="Longe.GitHubProgram" />
+    <EmbeddedResource Include="../../apps/retired-github-identities.json" LogicalName="Longe.RetiredGitHubIdentities" />
     <Content Include="../../web/authority.css;../../web/authority.js;../../web/controls.css;../../web/controls.js;../../web/models.css;../../web/models.js;../../web/usage.css;../../web/usage.js;../../web/files.css;../../web/files.js;../../web/highlight.js" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../contracts/errors.json" Link="web/errors.json" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../web/help.js;../../web/help.css" Link="web/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

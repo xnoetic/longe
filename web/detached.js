@@ -1025,6 +1025,71 @@ export async function startDetachedWindow({
         }
         return
       }
+      if (operation === 'githubAction') {
+        const action = data.text
+        const input = data.revision
+        if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
+          return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const res = await api('github/action/execute', {
+            key: view.appKey, generation: view.generation, token: payload.token, action, input
+          })
+          if (res.phase === 'confirmation_required' && res.confirmation) {
+            const ticket = res.confirmation
+            const accepted = await new Promise(resolve => {
+              const dl = node('dl')
+              dl.append(node('dt', '执行账户'), node('dd', `${ticket.accountDisplayName}（ID ${ticket.accountSubject}）`))
+              dl.append(node('dt', '目标'), node('dd', ticket.targetLabel, 'mono'))
+              dl.append(node('dt', '动作'), node('dd', ticket.action))
+              if (ticket.headSha) dl.append(node('dt', '提交（headSha）'), node('dd', ticket.headSha.slice(0, 12), 'mono'))
+              if (ticket.bodyPreview) dl.append(node('dt', '内容摘要'), node('dd', ticket.bodyPreview))
+              const body = [node('p', ticket.summaryText || '请核对即将发往 GitHub 的操作。'), dl]
+              const closeModal = ok => { dismissAuthority(); resolve(ok) }
+              const cancelBtn = node('button', '取消', 'secondary')
+              cancelBtn.type = 'button'
+              cancelBtn.onclick = () => closeModal(false)
+              const okBtn = node('button', '确认发送', 'primary')
+              okBtn.type = 'button'
+              okBtn.onclick = () => closeModal(true)
+              present('确认发送到 GitHub', body, [cancelBtn, okBtn])
+            })
+            if (!accepted) {
+              await api('github/action/cancel', { ticketId: ticket.ticketId }).catch(() => {})
+              if (phase === 'active') reply({ error: 'GITHUB_CONFIRMATION_INVALID', detail: '你取消了本次 GitHub 发送确认。' })
+              return
+            }
+            const confirmed = await api('github/action/confirm', { ticketId: ticket.ticketId, expectedDigest: ticket.digest })
+            if (phase === 'active') reply({ value: confirmed })
+            return
+          }
+          if (phase === 'active') reply({ value: res })
+        } catch (error) {
+          if (phase !== 'active') return
+          const code = error.code || 'BAD_INPUT'
+          reply({ error: code, detail: message(code), info: error.info })
+        }
+        return
+      }
+      if (operation === 'githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error: 'BAD_INPUT', detail: message('BAD_INPUT') })
+        try {
+          const val = await api('github/action/reconcile', { recordId })
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'BAD_INPUT', detail: message(error.code || 'BAD_INPUT') })
+        }
+        return
+      }
+      if (operation === 'githubPending') {
+        try {
+          const val = await api('github/action/pending')
+          if (phase === 'active') reply({ value: val })
+        } catch (error) {
+          if (phase === 'active') reply({ error: error.code || 'DENIED', detail: message(error.code || 'DENIED') })
+        }
+        return
+      }
       if (!['data.read', 'data.write'].includes(operation)) return reply({ error: 'DENIED' })
       const edit = operation === 'data.write'
         ? { text: data.text, revision: data.revision, generation: view.generation }

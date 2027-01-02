@@ -261,7 +261,7 @@ def install_bundled_workbench(base_url: str, ui_headers: dict) -> tuple[str, int
 def install_bundled_fixture(base_url: str, ui_headers: dict, package_id: str) -> tuple[str, int]:
     # Synthetic preparation only. Do not charge a new auto-install to the shell
     # side or claim that this fixture setup has exercised the page trial.
-    if package_id not in ("ai.longe.workbench", "ai.longe.skills", "ai.longe.shiye", "ai.longe.calendar", "ai.longe.whiteboard"):
+    if package_id not in ("ai.longe.workbench", "ai.longe.skills", "ai.longe.shiye", "ai.longe.calendar", "ai.longe.whiteboard", "ai.longe.github"):
         raise ValueError("Unexpected fixture package")
     catalogue = http_json(f"{base_url}/api/catalogue", headers=ui_headers)
     if not catalogue:

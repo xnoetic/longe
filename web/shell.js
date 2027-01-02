@@ -1011,6 +1011,13 @@ async function signOutAccount(issuer, clientId, accountId = null) {
   notifyPagesAccountChanged()
   return res
 }
+async function getGitHubDraftCount(issuer, clientId, accountId = null) {
+  try {
+    return await api('accounts/github/draft-count', { issuer, clientId, accountId })
+  } catch {
+    return { draftCount: 0 }
+  }
+}
 async function readLoopback() {
   try {
     const view = await api('network/loopback')
@@ -1555,6 +1562,7 @@ const settingsPage=createSettingsPage({
   openAccountLoginBrowser,
   revokeAppAccount,
   signOutAccount,
+  getGitHubDraftCount,
   notifyPagesAccountChanged,
   modal,
   closeModal:close,
@@ -2683,7 +2691,11 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // R-79, R-80, R-85. Proxied HTTP/HTTPS request strictly to a manifest-declared destination ID,
         // with optional account slot ID for Host-side blind token injection, plus minimal slot status query.
         request:(destination,options={})=>call('network',destination,options),
-        accountStatus:slot=>call('accountStatus',slot)
+        accountStatus:slot=>call('accountStatus',slot),
+        // M19 #440 (R-114). Closed Host GitHub write action channel (only admitted for ai.longe.github).
+        githubAction:(action,input={})=>call('githubAction',action,input),
+        githubReconcile:recordId=>call('githubReconcile',recordId),
+        githubPending:()=>call('githubPending')
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -2725,7 +2737,7 @@ function runTrial(copy) {
         const reply = result => port.postMessage({ id:data.id,...result })
         // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending') return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2952,6 +2964,51 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   }
   return value
 }
+// M19 #440 (R-114). Host-owned GitHub write confirmation dialog for high-impact actions and Agent proposals.
+function confirmGitHubTicketModal(ticket) {
+  return new Promise(resolve => {
+    const body = []
+    body.push(node('p', ticket.summaryText || '请核对即将发往 GitHub 的操作。'))
+    const dl = node('dl')
+    const rows = [
+      ['执行账户', `${ticket.accountDisplayName}（ID ${ticket.accountSubject}）`],
+      ['目标', ticket.targetLabel],
+      ['动作', ticket.action]
+    ]
+    if (ticket.headSha) rows.push(['提交（headSha）', ticket.headSha.slice(0, 12)])
+    if (ticket.bodyPreview) rows.push(['内容摘要', ticket.bodyPreview])
+    for (const [k, v] of rows) {
+      dl.append(node('dt', k), node('dd', v, k === '提交（headSha）' || k === '目标' ? 'mono' : ''))
+    }
+    body.push(dl)
+    const done = accepted => { close(); resolve(accepted) }
+    modal('确认发送到 GitHub', body, [
+      button('取消', () => done(false), 'secondary'),
+      button('确认发送', () => done(true), 'primary')
+    ])
+  })
+}
+
+async function runGitHubActionBridge(appKey, generation, leaseToken, action, input) {
+  if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
+    throw failure('BAD_INPUT')
+  const res = await api('github/action/execute', {
+    key: appKey, generation, token: leaseToken, action, input
+  })
+  if (res.phase === 'confirmation_required' && res.confirmation) {
+    const ok = await confirmGitHubTicketModal(res.confirmation)
+    if (!ok) {
+      await api('github/action/cancel', { ticketId: res.confirmation.ticketId }).catch(() => {})
+      throw Object.assign(failure('GITHUB_CONFIRMATION_INVALID'), { detail: '你取消了本次 GitHub 发送确认。' })
+    }
+    return await api('github/action/confirm', {
+      ticketId: res.confirmation.ticketId,
+      expectedDigest: res.confirmation.digest
+    })
+  }
+  return res
+}
+
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
 function releasePage(page) {
@@ -3613,6 +3670,38 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         } catch (error) {
           if (error.code === 'NETWORK_CANCELLED' && !runningVersion(target)) expirePages()
           reply({ error:error.code || 'DENIED', detail:message(error.code || 'DENIED') })
+        }
+        return
+      }
+      if (operation==='githubAction') {
+        try {
+          const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision)
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:error.detail || message(code), info:error.info })
+        }
+        return
+      }
+      if (operation==='githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('github/action/reconcile', { recordId })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
+      if (operation==='githubPending') {
+        try {
+          const value = await api('github/action/pending')
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'DENIED'
+          reply({ error:code, detail:message(code) })
         }
         return
       }

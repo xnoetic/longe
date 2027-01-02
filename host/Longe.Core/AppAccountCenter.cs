@@ -828,6 +828,7 @@ public sealed partial class ApplicationCenter
         string? evictedIdentity = null;
         string? affectedIssuer = null;
         string? affectedClientId = null;
+        string? affectedSubject = null;
         lock (accountLedgerGate)
         {
             if (!accountsReadable) throw new HostError("READ_ONLY");
@@ -840,6 +841,7 @@ public sealed partial class ApplicationCenter
                 evictedIdentity = existing.AppIdentity;
                 affectedIssuer = existing.Issuer;
                 affectedClientId = existing.ClientId;
+                affectedSubject = ActiveMaster(accountLedger, existing.Issuer, existing.ClientId)?.Subject;
                 var nextConsents = accountLedger.Consents
                     .Where(c => !ReferenceEquals(c, existing))
                     .ToArray();
@@ -850,6 +852,12 @@ public sealed partial class ApplicationCenter
         {
             TokenExchange().EvictAppTokens(evictedIdentity, input.SlotId);
             InvalidateManuscriptTypesetConsentsByApp(input.AppKey, input.SlotId);
+            if (string.Equals(evictedIdentity.Split('@')[0], WellKnownAccountProviders.OfficialGitHubPackageId, StringComparison.Ordinal) &&
+                !string.IsNullOrEmpty(affectedSubject))
+            {
+                EraseGitHubPartitionAsync(affectedIssuer!, affectedClientId!, affectedSubject, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
             OnAccountStateChanged?.Invoke(affectedIssuer!, affectedClientId!);
         }
         else if (slots.TryGetValue(input.AppKey, out var slot))
@@ -884,7 +892,10 @@ public sealed partial class ApplicationCenter
         var triple = TripleFor(input.Issuer, input.ClientId, removed.CredentialId);
         try
         {
-            return await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+            var result = await TokenExchange().RevokeAndClearTripleAsync(triple, CancellationToken.None).ConfigureAwait(false);
+            if (ResolveBuiltInProvider(input.Issuer) != null && !string.IsNullOrEmpty(removed.Subject))
+                await EraseGitHubPartitionAsync(input.Issuer, input.ClientId, removed.Subject, CancellationToken.None).ConfigureAwait(false);
+            return result;
         }
         finally
         {

@@ -20,15 +20,16 @@ using Longe.PluginArtifacts;
 var (which,write,rotate) = args switch
 {
     [] => ((string?)null,false,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write"] => (args[0],true,false),
-    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard","--write","--rotate-development-fixture"] => (args[0],true,true),
-    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard --write [--rotate-development-fixture]"),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "github","--write"] => (args[0],true,false),
+    ["workbench" or "skills" or "shiye" or "calendar" or "whiteboard" or "github","--write","--rotate-development-fixture"] => (args[0],true,true),
+    _ => throw new ArgumentException("Expected nothing, or: workbench|skills|shiye|calendar|whiteboard|github --write [--rotate-development-fixture]"),
 };
 if (which is null or "workbench") await WorkbenchAsync();
 if (which is null or "skills") await SkillLibraryAsync();
 if (which is null or "shiye") await ShiyeAsync();
 if (which is null or "calendar") await CalendarAsync();
 if (which is null or "whiteboard") await WhiteboardAsync();
+if (which is null or "github") await GitHubAsync();
 
 async Task WorkbenchAsync()
 {
@@ -103,14 +104,39 @@ async Task WhiteboardAsync()
         [("/* @baici.generated.js */","apps/workbench/baici.generated.js",null)]);
 }
 
+// M19 #439 (D-144 Q7, R-37, R-111, R-115). Bundled Porcelain GitHub app with zero-network cache worker
+// and strict GitHub DOM fragment sanitizer (`web/fragment-sanitizer.js`).
+async Task GitHubAsync()
+{
+    const string file = "apps/github-catalog.json", archive = "apps/github-program.zip";
+    const string project = "runtime/app-worker/Longe.GitHub.Worker/Longe.GitHub.Worker.csproj";
+    string[] wanted = ["Longe.AppWorker.dll","Longe.GitHub.Worker.dll"];
+    await WorkerBundledAsync("github","apps/github",["github.css","github.js"],
+        file,archive,"apps/retired-github-identities.json",project,wanted,
+        [("/* @fragment-sanitizer.js */","web/fragment-sanitizer.js",WrapGitHubFragmentSanitizer)]);
+}
+
 static string WrapFragmentSanitizer(string esmSource)
 {
-    var stripped = esmSource
+    // Keep Shiye's signed bundle byte-identical by slicing before the M19 GitHub extension section (preserving trailing LF).
+    const string splitMarker = "\n\n// ---- M19 #439";
+    var idx = esmSource.IndexOf(splitMarker, StringComparison.Ordinal);
+    var coreSource = idx >= 0 ? esmSource[..(idx + 1)] : esmSource;
+    var stripped = coreSource
         .Replace("export const ", "const ", StringComparison.Ordinal)
         .Replace("export function ", "function ", StringComparison.Ordinal);
     // shiye.js reads it off globalThis. A top-level const is never a property of globalThis.
     return "globalThis.LongeFragmentSanitizer = (() => {\n" + stripped +
         "\nreturn { ALLOWED_TAGS, DROP_SUBTREE_TAGS, ALLOWED_CLASSES, ALLOWED_ATTRS_BY_TAG, FRAGMENT_WHITELIST, sanitizeFragment, sanitizeFragmentHtml };\n})();";
+}
+
+static string WrapGitHubFragmentSanitizer(string esmSource)
+{
+    var stripped = esmSource
+        .Replace("export const ", "const ", StringComparison.Ordinal)
+        .Replace("export function ", "function ", StringComparison.Ordinal);
+    return "globalThis.LongeFragmentSanitizer = (() => {\n" + stripped +
+        "\nreturn { GITHUB_ALLOWED_TAGS, GITHUB_DROP_SUBTREE_TAGS, GITHUB_FRAGMENT_WHITELIST, normalizeSafeExternalUrl, sanitizeGitHubFragment, sanitizeGitHubFragmentHtml, renderGitHubMarkdown };\n})();";
 }
 
 async Task WorkerBundledAsync(string label,string folder,string[] modules,string file,string archive,

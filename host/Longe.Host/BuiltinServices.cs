@@ -42,7 +42,9 @@ internal sealed class BuiltinServices : IApplicationServices
         // longe.resource.read@1, longe.resource.write@1 and longe.calendar.reminder@1 (R-35, R-44).
         new(()=>Resource("Longe.CalendarCatalog"),()=>Resource("Longe.CalendarProgram"),()=>Resource("Longe.RetiredCalendarIdentities"),Longe.Core.Admission.ResourceReadInterface,Longe.Core.Admission.ResourceWriteInterface,Longe.Core.Admission.CalendarReminderInterface),
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
-        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface)
+        new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
+        // M19 #439 (D-144 Q7). Bundled Porcelain GitHub app with zero-network cache worker.
+        new(()=>Resource("Longe.GitHubCatalog"),()=>Resource("Longe.GitHubProgram"),()=>Resource("Longe.RetiredGitHubIdentities"))
     ];
 
     private readonly string homeDir;

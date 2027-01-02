@@ -181,6 +181,8 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
             Volatile.Write(ref mode,ReadMode());
             LoadLoopbackOrigins();
             LoadAccounts();
+            LoadGitHubEraseMarkers();
+            LoadGitHubActionLedger();
             LoadManuscriptTypesetConsents();
             LoadExternalPublishLedger();
             // A pre-D-9 draft is never run or assigned to a new publisher. Offer its owner export
@@ -244,6 +246,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 }
             }
             lock (crossApp) GiveDefaults();
+            await SweepPendingGitHubPartitionErasuresAsync();
             ObserveWorkbenchModules("startup", notify: false);
         }
         finally
@@ -287,6 +290,7 @@ public sealed partial class ApplicationCenter(string home, HostRuntime runtime, 
                 catch (Exception error) when (BadFile(error) || error is HostError or InvalidOperationException) { }
             }
             lock (crossApp) GiveDefaults();
+            await SweepPendingGitHubPartitionErasuresAsync();
             ObserveWorkbenchModules("startup", notify: false);
         }
         finally { resuming.Release(); }

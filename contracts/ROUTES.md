@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 252 |
-| 已配 `// route:` 契约注解 | 252 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 259 |
+| 已配 `// route:` 契约注解 | 259 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -44,6 +44,7 @@
 | `GET` | `/api/accounts` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/connect` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/consent-preview` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/github/draft-count` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/github/installations` | Remote Accounts (R-82..R-86) | `covered` |
 | `GET` | `/api/accounts/login/{loginId}` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/login/{loginId}/cancel` | Remote Accounts (R-82..R-86) | `covered` |
@@ -82,6 +83,12 @@
 | `POST` | `/api/developer/pack` | Developer Mode (R-22..R-24) | `covered` |
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/cancel` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/confirm` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/execute` | Host & Apps | `covered` |
+| `GET` | `/api/github/action/pending` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/propose` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/reconcile` | Host & Apps | `covered` |
 | `GET` | `/api/history/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/layout` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout` | Window Layout (S-11) | `covered` |
