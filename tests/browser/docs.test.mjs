@@ -49,7 +49,7 @@ test('Handbook: follow the real links, load Host and workbench diagrams and glos
     const diagrams = page.locator('figure[data-dg-diagram]')
     await diagrams.first().waitFor()
     const count = await diagrams.count()
-    assert.ok(count >= (path === 'workbench' ? 4 : 1))
+    assert.ok(count >= (path === 'workbench' ? 6 : 1))
     for (let i = 0; i < count; i++) {
       await diagrams.nth(i).scrollIntoViewIfNeeded()
       await page.waitForFunction(index => {

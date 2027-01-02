@@ -355,6 +355,8 @@ internal static class Contracts
         var errors=new Dictionary<string,string>(StringComparer.Ordinal);
         if (reply.Calls.Length>1 && reply.Calls.Any(c=>WebTools.Known(c.Name)))
             return reply.Calls.ToDictionary(c=>c.Id,_=>"联网工具须单独调用。请一次只发一条查询或一个网址。");
+        if (reply.Calls.Length>1 && reply.Calls.Any(c=>c.Name==GeneratedUiTools.Guide))
+            return reply.Calls.ToDictionary(c=>c.Id,_=>"错误：ui_guide 须单独调用，其他操作均未执行。");
         var askCalls=reply.Calls.Where(c=>c.Name==Dialogue.Ask).ToArray();
         var planCalls=reply.Calls.Where(c=>c.Name==ProjectPlan.Tool).ToArray();
         if (askCalls.Length>1 || (askCalls.Length==1 && reply.Calls.Any(c=>c.Name is not (Dialogue.Ask or Dialogue.Todo))))
@@ -451,6 +453,10 @@ internal static class Contracts
             else if (CalendarTools.Known(call.Name))
             {
                 if (!CalendarTools.TryValidate(call,out var err)) errors[call.Id]="错误："+err;
+            }
+            else if (call.Name==GeneratedUiTools.Guide)
+            {
+                if (!GeneratedUiTools.TryRead(call,out _,out _,out var err)) errors[call.Id]="错误："+err;
             }
             else if (WebTools.Known(call.Name))
             {
@@ -561,6 +567,11 @@ internal static class Contracts
             else if (CalendarTools.Known(call.Name))
             {
                 if (!CalendarTools.TryValidate(call,out _)) throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
+            }
+            else if (call.Name==GeneratedUiTools.Guide)
+            {
+                if (reply.Calls.Length!=1 || !GeneratedUiTools.TryRead(call,out _,out _,out _))
+                    throw new ModelError("INVALID_TOOL_ARGUMENTS",true);
             }
             else if (WebTools.Known(call.Name))
             {

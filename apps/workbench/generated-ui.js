@@ -6,6 +6,12 @@ function clearGeneratedUi(){
   for(const view of generatedUiViews.values())view.destroy()
   generatedUiViews.clear()
 }
+function clearGeneratedUiStatus(){
+  for(const section of generatedUiViews.keys()){
+    const status=section.querySelector('.generatedUiStatus')
+    if(status){status.textContent='';status.hidden=true}
+  }
+}
 function attachGeneratedUi(block,entry){
   const {kind,ui}=entry.item
   if(kind!=='answer'||typeof ui!=='string'||!ui||ui.length>32768)return
@@ -58,12 +64,12 @@ function attachGeneratedUi(block,entry){
     if(typeof userMessage!=='string'||!userMessage.trim()||userMessage.length>input.maxLength||userMessage.includes('\0')){
       report('这段话无法放入输入框。');return
     }
-    if(input.value||dirty||saving||conflict||draftFiles().length||materialCards.length||adding.length){
-      report('请先处理输入框里的草稿');return
-    }
     if(sending||presenting||pending||composing||state.busy||state.readOnly||state.archived||state.orphan||
         input.readOnly||input.disabled||spacePaused()){
       report('现在无法填写草稿，请稍后再试。');return
+    }
+    if(input.value||(!dirty&&!saving&&state.draft)||conflict||draftFiles().length||materialCards.length||adding.length){
+      report('请先处理输入框里的草稿');return
     }
     input.value=userMessage
     queueSave()

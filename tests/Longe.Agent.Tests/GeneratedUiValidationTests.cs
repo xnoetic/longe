@@ -169,10 +169,39 @@ public sealed class GeneratedUiValidationTests
     [InlineData("""{"component":"Table","rows":{"@path":"/rows"},"columns":[{"field":"a","title":"甲","custom":1}]}""")]
     [InlineData("""{"component":"Table","rows":{"@path":"/rows"},"columns":[{"field":"a","title":"甲"}],"where":[{"field":"v","op":"eq","value":1}]}""")]
     [InlineData("""{"component":"Choice","label":"选","value":{"@path":"/n"},"options":[{"label":"甲","value":1},{"label":"乙","value":1}]}""")]
+    [InlineData("""{"component":"Choice","label":"选","value":{"@path":"/n"},"options":[{"label":"  ","value":1}]}""")]
     [InlineData("""{"component":"Checklist","items":{"@path":"/rows"},"textField":"a","doneField":"v"}""")]
+    [InlineData("""{"component":"Steps","items":{"@path":"/badSteps"}}""")]
     [InlineData("""{"component":"Button","label":"试算","action":{"event":{"name":"pick","userMessage":"我选它"}},"@checks":[{"condition":{"@path":"/n"}}]}""")]
     [InlineData("""{"component":"DateField","label":"日期","value":{"@path":"/day"}}""")]
     [InlineData("""{"component":"BarChart","rows":{"@path":"/rows"},"labelField":"a","valueField":"v"}""")]
     public void S101_RejectsMismatchedControlValuesChecksAndNestedFields(string node) =>
-        Reject(Card(node, """{"n":1,"rows":[{"a":"甲","v":1},{"a":"乙"}],"day":"2027-02-29"}"""));
+        Reject(Card(node, """{"n":1,"rows":[{"a":"甲","v":1},{"a":"乙"}],"badSteps":[{"title":"第一步","time":{"bad":1}}],"day":"2027-02-29"}"""));
+
+    [Fact]
+    public void S100_DynamicValueAcceptsNullLiteralWhileDynamicStringAndProtoKeysStayBlocked()
+    {
+        Accept(Card("""{"component":"Stat","label":"待补","value":null,"unit":"元"}"""));
+        Accept(Card("""{"component":"Fields","items":[{"label":"电话","value":null}]}"""));
+        Accept(Card("""{"component":"Progress","label":"进度","value":null,"max":10}"""));
+        Reject(Card("""{"component":"Text","text":null}"""));
+        Reject(Card("""{"component":"Button","label":"确认","action":{"event":{"name":"go","userMessage":null}}}"""));
+        Reject(Card("""{"component":"Text","text":"安全"}""", """{"__proto__":{"polluted":true}}"""));
+        Reject(Card("""{"component":"Text","text":{"@path":"/__proto__/x"}}""", """{"a":1}"""));
+
+        // Empty row templates still validate component structure and literal fields without failing on relative paths.
+        const string emptyBtn = """
+            {"id":"root","component":"Column","children":{"componentId":"btn","path":"/rows"}},
+            {"id":"btn","component":"Button","label":"选它","action":{"event":{"name":"pick","userMessage":{"@path":"msg"}}}}
+            """;
+        Accept(Envelope(emptyBtn, """{"rows":[]}"""));
+        Reject(Envelope(emptyBtn.Replace("""{"@path":"msg"}""", "\"  \""), """{"rows":[]}"""));
+
+        var extra = new ToolCall("draw", GeneratedUiTools.Draw,
+            "{\"text\":\"说明\",\"ui\":" + Text("有效") + ",\"extra\":1}");
+        Assert.False(GeneratedUiTools.TryRead(extra, out var keptText, out var keptUi, out var err));
+        Assert.Equal("说明", keptText);
+        Assert.Null(keptUi);
+        Assert.Contains("text 和 ui", err);
+    }
 }

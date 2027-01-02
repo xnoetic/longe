@@ -60,8 +60,6 @@
 
 ### Host / NativeAOT
 
-- [421-surface-json.md](421-surface-json.md) — 画法工具的样例名称使用泛型追加，原生构建无法通过（PR #421）
-
 - [315-m3-transfer-json.md](315-m3-transfer-json.md) — 第一课迁移路由在 NativeAOT 严格发布时触发 IL2026 和 IL3050（PR #367）
 
 ### Workbench / Agent
@@ -78,6 +76,8 @@
 - [007-steer-draft-capacity.md](007-steer-draft-capacity.md) — 多条插话退回时超出草稿容量导致正文和附件被截断（PR #296）
 
 ### Workbench / UI
+
+- [390-settings-tag-draft.md](390-settings-tag-draft.md) — 刷新设置时丢失正在输入的会话标签名，连续填写高级设置时提前提交下一项（PR #390）
 
 - [313-lead-legion-json.md](313-lead-legion-json.md) — 主干切换 JSON 源生成后，协作请求无法读写（PR #313）
 

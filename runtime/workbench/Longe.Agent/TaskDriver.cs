@@ -1284,6 +1284,7 @@ public sealed partial class AgentDesk
             Task<Completion>? pending=null;
             Turn? turn=null;
             Completion? reply=null;
+            GenerateOutcome? earlyCorrection=null;
             Exception? failure=null;
             TimeSpan? delay=null;
             var attemptWasClamped=false;
@@ -1403,7 +1404,16 @@ public sealed partial class AgentDesk
                         }
                         var estimatedInput=measurement.Reading.Input;
                         var budget=EvaluateBudget(job.Snapshot,estimatedInput);
-                        if (!budget.Fits) throw new DeskError("CAPACITY");
+                        if (!budget.Fits)
+                        {
+                            if (job.Correction is { } corr)
+                            {
+                                earlyCorrection=new GenerateOutcome(turn,new Completion(corr.Text ?? GeneratedUiTools.NotDrawn,[],
+                                    new Usage(0,0,BillingSource:"unreported")));
+                                return;
+                            }
+                            throw new DeskError("CAPACITY");
+                        }
                         attemptWasClamped=budget.WasClamped;
                         // R-9, D-111 (#299). Bind the optional retry watermark and dynamic max_tokens to this exact payload.
                         var prior=job.Executor=="longe" && job.Messages.Count<=job.HistoryPrefixCount
@@ -1467,6 +1477,7 @@ public sealed partial class AgentDesk
                         }
                     }
                 },token).ConfigureAwait(false);
+                if (earlyCorrection is { } fallbackOutcome) return fallbackOutcome;
                 reply=await (pending ?? throw new DeskError("DENIED")).ConfigureAwait(false);
                 lock (sync)
                 {
@@ -1553,7 +1564,7 @@ public sealed partial class AgentDesk
                         // Exhausted the single correction. Preserve the prior caption without another
                         // request, including where the provider rejects the corrected turn for size.
                         if (turn!=null && err.Code is "EMPTY_RESPONSE" or "INVALID_TOOL_ARGUMENTS" or "LEAKED_TOOL_CALL" or
-                            "TRUNCATED" or "CAPACITY" or "DUPLICATE_CALL" or "LIMIT")
+                            "TRUNCATED" or "CAPACITY" or "DUPLICATE_CALL" or "LIMIT" or "LOOP_TOOL_INPUT" or "LOOP_REASONING")
                             return new GenerateOutcome(turn,new Completion(correction.Text ?? GeneratedUiTools.NotDrawn,[],
                                 reply?.Usage ?? err.Usage ?? new Usage(0,0,BillingSource:"unreported")));
                         throw;
