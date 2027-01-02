@@ -8,6 +8,7 @@ import { whiteboardSeed } from './whiteboard.mjs'
 import { m5Seed } from './m5.mjs'
 
 import { deskSeed } from './desk.mjs'
+import { uiSeed } from './ui.mjs'
 import { shiyeSeed } from './shiye.mjs'
 import { explainRequests, networkSeed } from './network.mjs'
 import { accountsSeed } from './accounts.mjs'
@@ -93,6 +94,7 @@ async function run() {
   const m5 = cmd === 'data' && values[0] === 'seed' && values[1] === 'm5'
   if (m5 && values.length !== 2) usage()
 
+  const ui = cmd === 'data' && values[0] === 'seed' && values[1] === 'ui'
   const desk = cmd === 'data' && values[0] === 'seed' && values[1] === 'desk'
   const shiye = cmd === 'data' && values[0] === 'seed' && values[1] === 'shiye'
   if (shiye && values.length !== 2) usage()
@@ -107,10 +109,10 @@ async function run() {
   const worktreePreview = cmd === 'worktree' && values[0] === 'preview'
   if (cmd === 'worktree' && (!worktreePreview || values.length !== 1)) usage()
   const needsArg = ['api','code','why','data'].includes(cmd)
-  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? (values[0] === 'request' ? ![1,2,3].includes(values.length) : ![1,2].includes(values.length)) : cmd === 'worktree' ? false : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || m5 || skills || whiteboard || desk || shiye || network || accounts || dengxia || agui ? 2 : Number(needsArg))) usage()
+  if (cmd === 'pack' ? values.length !== 2 : cmd === 'why' ? (values[0] === 'request' ? ![1,2,3].includes(values.length) : ![1,2].includes(values.length)) : cmd === 'worktree' ? false : values.length !== (meeting || m3 ? 3 : liupei || liupeiAgent || m4 || m5 || skills || whiteboard || desk || ui || shiye || network || accounts || dengxia || agui ? 2 : Number(needsArg))) usage()
   const [arg] = values
   if (cmd === 'help') return reply('OK', { read: ['doctor','status','whoami','api state','api views','lifecycle [--tail N|--limit N] [--json]','code NAME','why ACTION','why call','why worker','why request','why agui','worktree preview','login','rearview show|last|stats|filter|diff|freeze'],
-    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed m5','data seed skills','data seed whiteboard','data seed desk','data seed shiye','data seed network','data seed accounts','data seed dengxia','data seed agui','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
+    change: ['up','login --open [--apps]','down','reset','data seed','data seed meeting SEED','data seed m3 SAMPLE','data seed liupei','data seed liupei-agent','data seed m4','data seed m5','data seed skills','data seed whiteboard','data seed desk','data seed ui','data seed shiye','data seed network','data seed accounts','data seed dengxia','data seed agui','pack DIRECTORY FILE','rearview freeze --out FILE','verify'], flag: '--write' })
   if (cmd === 'code') {
     if (!Object.hasOwn(errors, arg)) usage()
     return reply('OK', { code: arg, description: errors[arg] })
@@ -130,6 +132,7 @@ async function run() {
   if (m5) return reply('OK',m5Seed())
 
   if (desk) return reply('OK',deskSeed())
+  if (ui) return reply('OK',uiSeed())
   if (shiye) return reply('OK',shiyeSeed())
   if (network) return reply('OK',networkSeed())
   if (accounts) return reply('OK',accountsSeed())

@@ -449,6 +449,8 @@ export function confirmSheet(title,text,action,danger=true){
     const no=node('button','取消','secondary'),yes=node('button',action,danger?'danger':'primary')
     no.type=yes.type='button'
     no.onclick=()=>close(false)
+    // D-106. A held key that opened the sheet is not a second, deliberate confirmation.
+    yes.onkeydown=e=>{if(e.key==='Enter'&&e.repeat)e.preventDefault()}
     yes.onclick=e=>{if(e.isTrusted)close(true)}
     footer.append(no,yes)
   })

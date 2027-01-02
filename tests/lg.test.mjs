@@ -746,6 +746,22 @@ test('M15 #341 / seedShiyeDemo creates 2 sourceKey notebooks + 1 manuscript once
   }
 })
 
+// R-68 / S-100..102. A sample is not authority to add a message to any session.
+test('ui seed previews by default and writes only three standalone synthetic cases', t => {
+  const base = mkdtempSync(join(tmpdir(),'longe-ui-cli-'))
+  t.after(()=>rmSync(base,{recursive:true,force:true}))
+  assert.equal(cli(base,['data','seed','ui'],0).status,'preview')
+  assert.equal(cli(base,['data','seed','ui','extra','--write'],2).code,'USAGE')
+  const samples = cli(base,['data','seed','ui','--write'],0).result
+  t.after(()=>rmSync(samples.directory,{recursive:true,force:true}))
+  assert.equal(samples.submitted,false)
+  assert.deepEqual(readdirSync(samples.directory).sort(),['choices.json','invalid.json','loan.json'])
+  const surface = key => JSON.parse(readFileSync(samples[key],'utf8')).ui.createSurface
+  assert.equal(surface('loan').dataModel.amount,80)
+  assert.equal(surface('choices').components.at(-1).action.event.name,'choose')
+  assert.deepEqual(surface('invalid').components[0].children,['missing'])
+})
+
 test('M17 #407. lg data seed agui previews by default, writes synthetic fixtures on --write, and lg why agui explains offline', t => {
   const dir = mkdtempSync(join(tmpdir(), 'longe-lg-agui-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
