@@ -177,7 +177,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   }
 
   const enter = async p => {
-    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '思维白板' })
+    const tile = p.locator('#deskband .deskTiles .deskOpen').filter({ hasText: '白板' })
     await tile.waitFor({ timeout: 60000 })
     await tile.click()
     const f = appFrame(p)
@@ -270,6 +270,15 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   for (const word of ['城市', '人口', '北京', '2189', '上海', '2487']) assert.ok(tableText.includes(word), 'table shows ' + word)
   assert.equal(await frame.locator('.item.image').count(), 0, 'the along-picture of a spreadsheet paste is not added')
 
+  // S-2, A-14. Adding a column leaves the editor open. The next menu action must also update the table immediately.
+  await frame.locator('.item.table [data-key="addCol"]').click()
+  await page.keyboard.type('备注')
+  await frame.locator('[data-cell="-1:1"]').click({ button: 'right' })
+  await frame.getByRole('menuitem', { name: '删掉这一列' }).click()
+  assert.deepEqual(await frame.locator('.item.table th').allTextContents(), ['城市', '备注'])
+  await saved(frame)
+  assert.deepEqual(boardNamed('白板 1').board.cards.find(one => one.kind === 'table').rows, [['北京', ''], ['上海', '']])
+
   await paste(frame, {}, [['图片.png', 'image/png', PNG]])
   await frame.locator('.item.image').waitFor()
   await frame.locator('.item.image img').waitFor()
@@ -296,6 +305,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   frame = await enter(page)
   await waitBoard(frame, '白板 1')
   assert.equal(await frame.locator('.item').count(), 7)
+  assert.deepEqual(await frame.locator('.item.table th').allTextContents(), ['城市', '备注'])
   for (const text of ['新功能上线方案', '需求梳理', '方案评审', '排期上线', '城市', '北京', '上线计划.docx']) {
     assert.ok((await frame.locator('#cards').innerText()).includes(text), 'after reload shows ' + text)
   }
@@ -380,6 +390,9 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   await until(() => control2.held.length > 0, 'second window save is held')
 
   await page.bringToFront()
+  // R-10. The other window has a pending edit and has not seen this lock yet.
+  await frame.locator('#boardSensitivity').click()
+  await frame.locator('#boardSensitivity[aria-pressed="true"]').waitFor()
   await insertCard(page, frame, '甲窗口先写')
   await saved(frame)
   assert.ok((await frame.locator('#cards').innerText()).includes('甲窗口先写'))
@@ -398,6 +411,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
     return mine?.board.cards.some(card => card.title === '甲窗口先写') && other?.board.cards.some(card => card.title === '乙窗口先写')
   }, 'both boards are on disk')
   const original = boardNamed('白板 3'), copy = boardNamed('白板 3（这里改的）')
+  assert.equal(copy.sensitivity, 'secret', 'R-10: a conflict copy respects the latest saved lock')
   assert.deepEqual(original.board.cards.map(card => card.title).sort(), ['协作初稿', '甲窗口先写'].sort())
   assert.deepEqual(copy.board.cards.map(card => card.title).sort(), ['协作初稿', '乙窗口先写'].sort())
   await page2.close()

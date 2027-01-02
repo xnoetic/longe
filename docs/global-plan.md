@@ -1,6 +1,6 @@
 # Longe 全局规划
 
-[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker 设计](longe-worker.md) · [记忆系统设计](memory-system.md) · [AG-UI 接入方案](ag-ui.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
+[产品首页](../README.md) · [构建顺序](build-order.md) · [应用架构 v2](app-architecture.md) · [桌面客户端规划](desktop-app-plan.md) · [Longe Worker 设计](longe-worker.md) · [记忆系统设计](memory-system.md) · [AG-UI 接入方案](ag-ui.md) · [远程守护进程方案](remote-daemon.md) · [白瓷 GitHub 应用方案](github-app.md) · [里程碑](../semantics/milestones.md) · [项目约定](../AGENTS.md) · [裁定记录](../semantics/decisions.md)
 
 **打开 Longe 直接进入预装的 Agent 工作台。** Longe Host 保留独立的应用管理入口。工作台停用、卸载或损坏时，可从那里恢复或取回内容。下文说明不同阶段的目标，当前进度见[看板](board.md)。
 
@@ -36,7 +36,7 @@
 | M1 · Longe Host 与应用管理 | 复用旧仓 Cordis 运行时，默认打开管理中心 | [六步实施和九个场景](build-order.md)。不改宿主接入第二个包，检查作用域、数据、能力撤销、故障与双窗。 |
 | M2 · 默认 Agent | 在独立的 Agent 工作台中选工作区，接一个真实模型，审阅文件变更 | 拒绝时文件不变，批准绑定具体版本与改动，取消和失联分别有可查回执。 |
 | M3 · 语义设计和多窗口 | 多会话、工具与审批、教程与语义包可拆成独立窗口。内置定需求、挑漏洞、做验收三项 Skills | 离线能完成会议室练习，一键带入项目先看差异。技能更新不改变旧任务。 |
-| M4 · 应用清单与应用间调用 | 应用按新写法声明所需的 Longe 契约版本和依赖。一款应用开放接口，另一款经用户同意后使用。作者在开发者模式里打包试装 | 两款本地应用经用户同意完成一次调用。任一边停用、升级或卸载后，旧同意立刻不能用。没有标出接替的安装不改变已有的同意。 |
+| M4 · 应用清单与应用间调用 | 应用按新写法声明所需的 Longe 契约版本和依赖。一款应用开放接口，另一款经用户同意后使用。用户在应用管理里打包试装 | 两款本地应用经用户同意完成一次调用。任一边停用、升级或卸载后，旧同意立刻不能用。没有标出接替的安装不改变已有的同意。 |
 | M5 · 可替换的工作台模块 | 工作台自己留着模型配置、用量与额度、终端。装上提供同一接口的应用，对应那一块换成它 | 安装确认里标出接替的是哪一块。停用或卸载接替的应用后回到工作台自带的。密钥仍只在 Longe 的窗口里录。 |
 | M6 · 开放分发 | 作者直链和第三方店指向同一安装确认。用户通过「应用」管理应用 | 笔记只授权一本，拒绝读另一本和写入。卸载重装后内容仍在，旧授权不能复用。 |
 | M7 · 用户自己的 Agent | 内置执行者之外，先接本机 Codex，再验证 Claude Code、Pi、Kimi Code。第一步只看不写（[D-101](../semantics/decisions.md)） | 分项标明能力。缺少程序、未登录、审批不能转接时有明确退路。 |
@@ -46,6 +46,7 @@
 | M11 · 统一记忆系统 | 桌面工作台与服务端 `Longe.Worker` 共用的记忆内核：桌面全局/项目硬隔离与服务端分区隔离、逐字直存加「建议记住」待确认双轨写入、缓存友好按轮召回与安全优先回放剔除、默认零依赖词法检索与过往会话只读检索、水位单调保守整理及可选受控向量开关（[设计](memory-system.md)，D-102） | 分区/项目硬隔离、待确认队列隔离、整理水位单调与全路径出域水位门禁四组性质先经 Lean 证明；双端本机零容器验收 A-1 至 A-12 全量通过。 |
 | M12 · 原生桌面外壳、二期 NativeAOT 与性能基线 | macOS 原生薄外壳（Swift/AppKit + WKWebView + Sparkle 2，依据 D-76、D-77、D-99，见[桌面客户端规划](desktop-app-plan.md)，[#245](https://github.com/xnoetic/longe/issues/245)）、二期无 JIT NativeAOT 渐进迁移、PR-0 桌面 `.events` 与 M11/Worker SQLite 基线及 `EndpointDataSource` 全路由契约覆盖门禁（规划中，第 9 节未裁定项与发行上传另行授权） | 先立 PR-0 桌面 `.events` 大库与 M11/Worker SQLite `EXPLAIN QUERY PLAN` 门禁，通过独立 `WKContentWorld` 桥、S-10 原生窗、D-77 退出协调、提前会话续期（含 `/api/wiring/follow` WS）、本地更新撤回演练及全路由 JIT/NativeAOT 对拍。 |
 | M13 · 团队主机与端到端远程接入 | 规划里程碑（[#246](https://github.com/xnoetic/longe/issues/246)）：小团队「草稿不出机」团队主机（单向连接无反向 RPC、显式提交与脱敏物化、多写者 CAS 槽位、组织者可控团队 Agent 策略）、`≥ 128-bit` 零知识端到端加密中继 `relayE2E` 及个人桌面远端接入宿主准入与能力收窄边界（[#247](https://github.com/xnoetic/longe/issues/247)，衔接 M10 桌面远端接入） | 动代码前须由所有者正式裁定（D-xx）并经 Lean 证明草稿零出机、单向连接、未物化本机 URI 拒收与远端隧道能力上界；跨语言字节级密文向量、抗 CRIME/BREACH 与本地环回中继零明文审计通过。 |
+| M19 · 白瓷 GitHub 应用、设备流账户与生态接线 | 案头随附官方签名白瓷 GitHub 应用（[#433](https://github.com/xnoetic/longe/issues/433)，依据 D-144，见[白瓷 GitHub 应用方案](github-app.md)）：宿主内置提供方与 RFC 8628 零密钥设备流、预置 `queryId` 只读 GraphQL 与 `ETag 304`、零网络 `Longe.GitHub.Worker` 分区缓存（私有仓正文不落盘、退登原子擦除）、封闭七动作分级确认与 `unknownOutcome` 恢复、日历双源去重共存及工作台公私仓密级水位门 | 先完成 48 条 Lean 4 定理与 103 条向量回放对拍，通过 12 类恶意载荷注入验证、双主题三档宽度零横向溢出及确定性回环假 GitHub 端到端 7 项零容忍计数清零；官方 GitHub App `clientId`（`Iv23liZtvDgGwAjyKjFC`）已接入随附包，线上真账号联调记入 `outsideScope`。 |
 
 M4 之后，M5、M6、M7 可以并行。M8 的第一步已经做完：Longe 自己出的应用能带后台程序，并用搬来的会议代码核对过边界（[D-99](../semantics/decisions.md)）。接着做技能库，要调模型的会议和写作等 M5 的模型接口。成圣验证全屏和存档，Xenda 验证租户边界，均按[应用契约](apps.md)接入。窗口必须能独立存在，打开视图本身不产生新任务。
 

@@ -1932,8 +1932,8 @@
     "tests/Longe.DurableTasks.Tests/DurableTasksTests.cs": {
       "upstream": "98361f585710d235cdc0226fa37255d8dd6f86f0dc0ac96e9aa5ac901702eba8",
       "from": "tests/Longe.PluginExtensions.Tests/DurableTasksTests.cs",
-      "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败",
-      "local": "88acbed2d5249f353bf0bfea784716d8005c721b99015dd4c6447d8ea990d97c"
+      "reason": "旧测试的竞态：收尾计数先于调度器提交停车态递增，单独运行 15 次失败 6 次。改为等记录离开 Running 后再断言 Waiting，终态化或停在 Running 仍失败。定时唤醒用例在同一份等待记录上核对等待原因，避免再次读取时任务已唤醒",
+      "local": "5c91ece6cc08f89381ebd2538b8d41a0443f7b0a588b35dc3ed4315614c2caca"
     },
     "tests/Longe.Expedition.Logbook.Tests/ExpeditionCampAndBlueprintTests.cs": {
       "upstream": "c699236dfb1bc71c995ad1063420476a75bf6631ab84b75b6762b8f0eca035b8",
@@ -2048,7 +2048,9 @@
       "upstream": "635b63c759d91307ec857dca7c4fc9f4c0a38838cc881a2163c327a080b9691b"
     },
     "tests/Longe.Fs.Tests/WatchTests.cs": {
-      "upstream": "44339aa12ecc3212fc6119c377978a560375e8ae9ef90ab1d5e0c1ccb27c0b61"
+      "upstream": "44339aa12ecc3212fc6119c377978a560375e8ae9ef90ab1d5e0c1ccb27c0b61",
+      "reason": "测试等三个文件的改动时按文件数，不按改动条数：新建和写入可能分开报，机器忙时两个文件就凑够三条，测试提前收工。产品代码未动",
+      "local": "ea3311597e7e274d36e53fbcaf95e56c1c40f7dc4fcac33a01bbb78be276442a"
     },
     "tests/Longe.Http.Tests/HostHttpEgressServiceTests.cs": {
       "upstream": "5e94c5946b2b78e5cfcf56940c8e802755e2efd291f0fdc83f2a6fa8c8decb9b"

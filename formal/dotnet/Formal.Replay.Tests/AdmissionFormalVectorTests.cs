@@ -70,7 +70,7 @@ public sealed class AdmissionFormalVectorTests
         v.Get(key).EnumerateArray().Select(ParseAccount).ToArray();
 
     private static HostFacts Host(FormalVector v) =>
-        new(v.GetBoolean("mode"), Strings(v, "registered"), Strings(v, "contracts").Select(ParseContract).ToArray())
+        new(Strings(v, "registered"), Strings(v, "contracts").Select(ParseContract).ToArray())
         {
             Interfaces = Strings(v, "interfaces"),
             LoopbackOrigins = Strings(v, "loopbackOrigins"),

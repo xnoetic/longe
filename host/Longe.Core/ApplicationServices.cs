@@ -46,6 +46,8 @@ public interface IApplicationServices
 public interface IScopedServices : IAsyncDisposable
 {
     object Invoke(string operation, JsonElement input, bool trusted);
+    // R-69. Only the Host's confirmation surface starts or stops an external handoff.
+    Task<object> ExternalAgUiAsync(string operation, JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // Memory R-7 (#284). An explicit consolidation may need several model calls.
     Task<object> ConsolidateMemoryAsync(JsonElement input, CancellationToken token) => throw new HostError("DENIED", 403);
     // D-78. Only the signed workbench prepares library reads. I/O completes outside the application gate.
@@ -111,6 +113,7 @@ internal static class ServiceProtocol
             [(false, "noteReferences")] = "agent@1",
             [(false, "coldReviewStop")] = "agent@1",
             [(false, "attributeDeviation")] = "agent@1",
+            [(false, "liupeiJob")] = "agent@1",
             [(false, "triageColdReview")] = "agent@1",
             [(false, "memoryList")] = "agent@1",
             [(false, "memorySave")] = "agent@1",
@@ -133,6 +136,10 @@ internal static class ServiceProtocol
             [(true, "leadConfigure")] = "agent@1",
             [(true, "leadDispatch")] = "agent@1",
             [(true, "leadStop")] = "agent@1",
+            [(false, "externalAgUiList")] = "agent@1",
+            [(true, "externalAgUiRegister")] = "agent@1",
+            [(true, "externalAgUiSend")] = "agent@1",
+            [(true, "externalAgUiStop")] = "agent@1",
             [(true, "legionScan")] = "agent@1",
             [(true, "legionConfirm")] = "agent@1",
             [(true, "legionVerify")] = "agent@1",
@@ -194,27 +201,23 @@ public sealed partial class ApplicationCenter
         var facts = Facts();
         var bundled = extensions?.Included.FirstOrDefault(p => p.Bundle == bundle);
         if (bundled != null) return Complete(bundled,facts);
-        // R-22. This profile's development key is trusted only while developer mode is on. Otherwise
-        // the signature is simply untrusted, and the answer does not mention the mode.
+        // R-22. A local signature is verified only against this profile’s public key.
         byte[] key;
-        try { key = facts.Mode ? Trust() : []; }
+        try { key = Trust(); }
         catch (HostError) { key = []; }
         return VerifiedPackage.Inspect(bundle,key,Signer.Local,facts);
     }
 
-    private readonly ConditionalWeakTable<BundledPackage,ConcurrentDictionary<bool,VerifiedPackage?>> admitted=[];
+    private readonly ConditionalWeakTable<BundledPackage,Lazy<VerifiedPackage?>> admitted=[];
 
     // R-11. A bundled package that does not pass admission is unavailable itself, and only it: null. What it says
     // never changes while Longe runs, and the state is read often, so each answer is worked out once.
-    private VerifiedPackage? Admitted(BundledPackage item)
-    {
-        var facts=Facts();
-        return admitted.GetValue(item,_=>new()).GetOrAdd(facts.Mode,_=>
+    private VerifiedPackage? Admitted(BundledPackage item) =>
+        admitted.GetValue(item, candidate => new Lazy<VerifiedPackage?>(() =>
         {
-            try { return Complete(item,facts); }
+            try { return Complete(candidate,Facts()); }
             catch (HostError) { return null; }
-        });
-    }
+        })).Value;
 
     public CatalogueEntry[] Catalogue() => extensions?.Included.Select(p => Admitted(p) is { } package ?
         new CatalogueEntry(Key(package.Owner), package.Application!.Name, package.Version,
@@ -348,7 +351,18 @@ public sealed partial class ApplicationCenter
         return await InvokeServiceAsync(call,false).ConfigureAwait(false);
     }
 
-    public Task<object> DecideAsync(ServiceRequest call) => InvokeServiceAsync(call,true);
+    public Task<object> DecideAsync(ServiceRequest call, CancellationToken token = default) =>
+        call.Operation is "externalAgUiSend" or "externalAgUiStop"
+            ? ExternalAgUiAsync(call, token) : InvokeServiceAsync(call,true);
+
+    private async Task<object> ExternalAgUiAsync(ServiceRequest call, CancellationToken token)
+    {
+        // R-69. Dispatch under the current lease. A slow SSE stream must not block Stop or revoke.
+        var (owner, pending) = await EnterAsync(call, true, scope =>
+            (scope, scope.ExternalAgUiAsync(call.Operation, call.Input, token)));
+        var result = await pending.ConfigureAwait(false);
+        return await EnterAsync(call, true, scope => ReferenceEquals(owner, scope) ? result : throw new HostError("DENIED", 403));
+    }
 
     private async Task<object> InvokeServiceAsync(ServiceRequest call, bool trusted)
     {

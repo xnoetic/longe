@@ -13,112 +13,84 @@ namespace Longe.Worker.Tests;
 // - Subsequent turn strips `role="activity"` display messages and rejects shared `state` form-field smuggling.
 public sealed class AgUiBaiciDeliveryTests
 {
-    private const string ValidCardJson = """{"version":"1.0","catalogCommit":"992aaaf6b4542a2bcf3d6b24891e268548a151b3","createSurface":{"surfaceId":"compare","catalogId":"https://longe.io/ui/baici/1.0","components":[{"id":"root","component":"Column","children":["t","go"]},{"id":"t","component":"Text","text":"B 每月 89 元，含 80 GB 流量"},{"id":"go","component":"Button","label":"选好套餐","action":{"event":{"name":"pick","userMessage":"我选套餐 B"}}}]}}""";
+    private const string ValidCardJson = """{"version":"1.0","createSurface":{"surfaceId":"compare","catalogId":"https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json","components":[{"id":"root","component":"Column","children":["t","go"]},{"id":"t","component":"Text","text":"B 每月 89 元，含 80 GB 流量"},{"id":"go","component":"Button","label":"选好套餐","action":{"event":{"name":"pick","userMessage":"我选套餐 B"}}}]}}""";
 
-    private static JsonElement JsonStr(string s) => JsonDocument.Parse(JsonSerializer.Serialize(s)).RootElement.Clone();
-
-    [Fact]
-    public async Task EnabledWorker_EmitsPlainTextAndValidatedBaiciSnapshot_AndStripsActivityOnNextTurn()
+    private static async Task<JsonElement[]> ReadRun(WorkerTestHost host, string token, string session, string run,
+        object[] messages, string? catalog = AgUiBaiciContract.PinnedCatalogCommit)
     {
-        await using var host = await WorkerTestHost.StartAsync(configure: opt =>
+        using var response = await host.SendAsync(HttpMethod.Post, "/v1/ag-ui", token, new
         {
-            opt.AgUi.Enabled = true;
-            opt.AgUi.AllowBaiciActivity = true;
+            protocolVersion = "1.0", threadId = session, runId = run, messages,
+            forwardedProps = new { longe = new { clientCapabilities = new { baici = catalog } } }
         });
-        await host.SeedAccountAsync("tenant-a", "emp-1");
-        var token = host.IssueDataToken("tenant-a", "client-baici", "emp-1");
-
-        var createResp = await host.SendAsync(HttpMethod.Post, "/v1/sessions", token,
-            new CreateSessionRequest(Title: "白瓷卡片测试", AgUiReadOnly: true));
-        using var createDoc = JsonDocument.Parse(await createResp.Content.ReadAsStringAsync());
-        var sessionId = createDoc.RootElement.GetProperty("sessionId").GetString()!;
-
-        const string plainText = "三档套餐对比：A 59元/30GB，B 89元/80GB，C 129元/150GB。";
-        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(
-            new CoreModelResponse(
-                $"{plainText}\n{AgUiBaiciContract.InlineBlockOpen}{ValidCardJson}{AgUiBaiciContract.InlineBlockClose}",
-                [],
-                new CoreModelUsage(15, 25))));
-
-        var client = new AgUiHttpSseClient(host.Client);
-        var r1 = await client.RunAsync(new AgUiClientRunRequest(
-            ThreadId: sessionId,
-            RunId: "baici-r1",
-            Messages: [new AgUiMessage("u1", "user", JsonStr("对比三个套餐"))]), token);
-
-        Assert.True(r1.IsProtocolSuccess);
-        // Complete readable plain text preserved WITHOUT raw marker!
-        Assert.Equal(plainText, r1.TextContent);
-        Assert.DoesNotContain(AgUiBaiciContract.InlineBlockOpen, r1.TextContent);
-
-        // Exactly one validated ACTIVITY_SNAPSHOT of type longe.baici.v1
-        var baiciAct = Assert.Single(r1.Activities, a => a.ActivityType == AgUiBaiciContract.ActivityType && !a.IsDelta);
-        var validation = AgUiBaiciContract.ValidateCard(sourceTrusted: true, isCompletedTurn: true, cardJson: baiciAct.ContentJson);
-        Assert.True(validation.Valid);
-        Assert.Equal("compare", validation.SurfaceId);
-
-        // Next turn: client echoes visible plain text + activity message + new editable draft "我选套餐 B"
-        // Worker strips `activity` cleanly and accepts ONLY the plain user draft!
-        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(
-            new CoreModelResponse("已按套餐 B 为你汇总条款。", [], new CoreModelUsage(10, 10))));
-        var r2 = await client.RunAsync(new AgUiClientRunRequest(
-            ThreadId: sessionId,
-            RunId: "baici-r2",
-            Messages:
-            [
-                new AgUiMessage("u1", "user", JsonStr("对比三个套餐")),
-                new AgUiMessage("a1", "assistant", JsonStr($"{plainText}\n{AgUiBaiciContract.InlineBlockOpen}{ValidCardJson}{AgUiBaiciContract.InlineBlockClose}")),
-                new AgUiMessage("act1", "activity", JsonDocument.Parse(ValidCardJson).RootElement.Clone(), AgUiBaiciContract.ActivityType),
-                new AgUiMessage("u2", "user", JsonStr("我选套餐 B"))
-            ]), token);
-        Assert.True(r2.IsProtocolSuccess);
-        Assert.Equal("已按套餐 B 为你汇总条款。", r2.TextContent);
-
-        // Invalid Baici card (unknown component) falls back cleanly to plain text with ZERO Baici activity!
-        var badCardJson = ValidCardJson.Replace("\"Text\"", "\"UnknownWidget\"");
-        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(
-            new CoreModelResponse(
-                $"纯文字回退内容\n{AgUiBaiciContract.InlineBlockOpen}{badCardJson}{AgUiBaiciContract.InlineBlockClose}",
-                [],
-                new CoreModelUsage(10, 10))));
-        var rBad = await client.RunAsync(new AgUiClientRunRequest(
-            ThreadId: sessionId,
-            RunId: "baici-r3-bad",
-            Messages: [new AgUiMessage("u3", "user", JsonStr("坏卡片测试"))]), token);
-        Assert.True(rBad.IsProtocolSuccess);
-        Assert.Equal("纯文字回退内容", rBad.TextContent);
-        Assert.DoesNotContain(rBad.Activities, a => a.ActivityType == AgUiBaiciContract.ActivityType);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, body);
+        return new AgUiSseParser().Push(body.AsSpan()).Select(f => JsonSerializer.Deserialize<JsonElement>(f.DataJson)).ToArray();
     }
 
+    private static bool IsCard(JsonElement e) => e.TryGetProperty("activityType", out var k) && k.GetString() == AgUiBaiciContract.ActivityType;
+    private static string Text(JsonElement[] events) => string.Concat(events.Where(e => e.GetProperty("type").GetString() == "TEXT_MESSAGE_CONTENT").Select(e => e.GetProperty("delta").GetString()));
+
     [Fact]
-    public async Task DisabledBaici_OmitsCardAndPreservesReadablePlainText()
+    public async Task CompletedSurfaceIsSeparateFromVisibleHistoryAndReplayDoesNotExecuteAgain()
     {
-        await using var host = await WorkerTestHost.StartAsync(configure: opt =>
-        {
-            opt.AgUi.Enabled = true;
-            opt.AgUi.AllowBaiciActivity = false;
-        });
+        await using var host = await WorkerTestHost.StartAsync(configure: opt => opt.AgUi.Enabled = opt.AgUi.AllowBaiciActivity = true);
         await host.SeedAccountAsync("tenant-a", "emp-1");
-        var token = host.IssueDataToken("tenant-a", "client-plain", "emp-1");
-        var createResp = await host.SendAsync(HttpMethod.Post, "/v1/sessions", token,
-            new CreateSessionRequest(Title: "纯文字客户端", AgUiReadOnly: true));
-        using var createDoc = JsonDocument.Parse(await createResp.Content.ReadAsStringAsync());
-        var sessionId = createDoc.RootElement.GetProperty("sessionId").GetString()!;
+        var token = host.IssueDataToken("tenant-a", "client-owner", "emp-1");
+        using var created = await host.SendAsync(HttpMethod.Post, "/v1/sessions", token, new CreateSessionRequest(AgUiReadOnly: true));
+        var sid = JsonSerializer.Deserialize<JsonElement>(await created.Content.ReadAsStringAsync()).GetProperty("sessionId").GetString()!;
+        const string answer = "三档套餐可以按月费比较。";
+        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse(answer, [], new(3, 5)) { Baici = ValidCardJson }));
+        object question = new { id = "u1", role = "user", content = "对比三个套餐" };
+        var first = await ReadRun(host, token, sid, "first", [question]);
+        Assert.Equal(answer, Text(first));
+        var card = Assert.Single(first, IsCard).GetProperty("content");
+        Assert.Equal(answer, card.GetProperty("fallbackText").GetString());
+        Assert.Equal(AgUiBaiciContract.PinnedCatalogCommit, card.GetProperty("catalogCommit").GetString());
+        Assert.True(AgUiBaiciContract.ValidateCard(true, true, card.GetProperty("surface").GetRawText()).Valid);
+        var repeated = await ReadRun(host, token, sid, "first", [question]);
+        Assert.Single(repeated, IsCard);
+        var plain = await ReadRun(host, token, sid, "first", [question], catalog: null);
+        Assert.Equal(answer, Text(plain));
+        Assert.DoesNotContain(plain, IsCard);
+        Assert.Single(host.ModelClient.CapturedRequests);
+        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(new CoreModelResponse("收到。", [], new(3, 5))));
+        var next = await ReadRun(host, token, sid, "second", [question,
+            new { id = "a1", role = "assistant", content = Text(first) },
+            new { id = "u2", role = "user", content = "我选套餐 B" }]);
+        Assert.Equal("收到。", Text(next));
+        Assert.DoesNotContain("createSurface", JsonSerializer.Serialize(host.ModelClient.CapturedRequests.Last()));
+    }
 
-        host.ModelClient.SetHandler((_, _, _) => Task.FromResult(
-            new CoreModelResponse(
-                $"月供测算：100 万 30 年 3.5% 月供 4490 元。\n{AgUiBaiciContract.InlineBlockOpen}{ValidCardJson}{AgUiBaiciContract.InlineBlockClose}",
-                [],
-                new CoreModelUsage(10, 10))));
-
-        var client = new AgUiHttpSseClient(host.Client);
-        var r = await client.RunAsync(new AgUiClientRunRequest(
-            ThreadId: sessionId,
-            RunId: "plain-r1",
-            Messages: [new AgUiMessage("u1", "user", JsonStr("算月供"))]), token);
-
-        Assert.True(r.IsProtocolSuccess);
-        Assert.Contains("4490 元", r.TextContent);
-        Assert.DoesNotContain(r.Activities, a => a.ActivityType == AgUiBaiciContract.ActivityType);
+    [Theory]
+    [InlineData(false, "valid")]
+    [InlineData(true, "unknown")]
+    [InlineData(true, "wrong-catalog")]
+    [InlineData(true, "inline")]
+    public async Task PlainAnswerCannotGrantOrImpersonateCardDelivery(bool enabled, string input)
+    {
+        await using var host = await WorkerTestHost.StartAsync(configure: opt => { opt.AgUi.Enabled = true; opt.AgUi.AllowBaiciActivity = enabled; });
+        await host.SeedAccountAsync("tenant-a", "emp-1");
+        var token = host.IssueDataToken("tenant-a", "client-owner", "emp-1");
+        using var created = await host.SendAsync(HttpMethod.Post, "/v1/sessions", token, new CreateSessionRequest(AgUiReadOnly: true));
+        var sid = JsonSerializer.Deserialize<JsonElement>(await created.Content.ReadAsStringAsync()).GetProperty("sessionId").GetString()!;
+        var text = input == "inline" ? $"正文<!--longe-baici-v1:{ValidCardJson}-->尾句" : "正文";
+        var surface = input switch
+        {
+            "unknown" => ValidCardJson.Replace("Column", "UnknownWidget"),
+            "wrong-catalog" => ValidCardJson.Replace(AgUiBaiciContract.UpstreamCatalogId, "other"),
+            "inline" => null,
+            _ => ValidCardJson
+        };
+        host.ModelClient.SetHandler(async (_, delta, ct) =>
+        {
+            await delta(text[..2], ct);
+            if (text.Length > 2) await delta(text[2..], ct);
+            return new CoreModelResponse(text, [], new(3, 5)) { Baici = surface };
+        });
+        var frames = await ReadRun(host, token, sid, "plain", [new { id = "u1", role = "user", content = "比较费用" }]);
+        Assert.Equal(text, Text(frames));
+        Assert.DoesNotContain(frames, IsCard);
+        Assert.Equal("RUN_FINISHED", frames.Last().GetProperty("type").GetString());
     }
 }

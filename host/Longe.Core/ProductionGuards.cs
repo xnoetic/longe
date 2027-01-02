@@ -10,7 +10,6 @@ public sealed record ProductionLaunchOptions(int PipeOutFd, int PipeInFd, string
 
 /// <summary>
 /// S-62, R-64. Individually testable runtime production guards.
-/// Note: Developer Mode (D-56 / D-101) is a user-facing product feature and is NOT blocked here.
 /// Note: `longe-host _ suggest &lt;dir&gt;` (S-48) dispatches before these guards run.
 /// </summary>
 public static class ProductionGuards
@@ -140,7 +139,7 @@ public static class ProductionGuards
 
     /// <summary>
     /// R-64. Rejects development/self-signed host signing roots in production builds.
-    /// Does not restrict user-enabled Developer Mode app packaging (D-56 / D-101).
+    /// Local packaging in the trusted UI is available in production (R-24).
     /// </summary>
     public static GuardVerdict CheckHostSigningTrust(bool isProduction, bool isDevelopmentCertificate)
     {

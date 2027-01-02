@@ -31,6 +31,12 @@ public sealed class WorkerAgUiService(
     private readonly WorkerEventBusOptions busOptions = busOptions ?? throw new ArgumentNullException(nameof(busOptions));
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
 
+    // R-15/R-16: all three routes must refer to the same exact run, without trimming
+    // a malformed id into a different one or treating it as an unbound session stop.
+    private static bool IsRunId(string? id) =>
+        id is { Length: > 0 and <= 128 } && id != "." && id != ".." && id.Trim() == id &&
+        !id.Any(ch => char.IsControl(ch) || ch is '/' or '\\' or '?' or '#');
+
     public async Task HandleRunAsync(
         HttpContext ctx,
         WorkerTokenAuthenticator auth,
@@ -49,7 +55,7 @@ public sealed class WorkerAgUiService(
         {
             input = await JsonSerializer.DeserializeAsync<AgUiRunAgentInput>(
                 ctx.Request.Body,
-                new JsonSerializerOptions(CoreDigest.Json) { PropertyNameCaseInsensitive = true },
+                new JsonSerializerOptions(CoreDigest.Json) { PropertyNameCaseInsensitive = false, AllowDuplicateProperties = false },
                 ct).ConfigureAwait(false);
         }
         catch (JsonException)
@@ -66,21 +72,13 @@ public sealed class WorkerAgUiService(
             return;
         }
 
-        // R-15 §1: Verify protocol version 1.0 (header takes precedence over forwardedProps.protocolVersion).
-        var versionRaw = ctx.Request.Headers[AgUiProtocolConstants.ProtocolVersionHeader].ToString().Trim();
-        if (string.IsNullOrEmpty(versionRaw) &&
-            input.ForwardedProps is { ValueKind: JsonValueKind.Object } fp &&
-            fp.TryGetProperty("protocolVersion", out var fpVer) &&
-            fpVer.ValueKind == JsonValueKind.String)
+        // R-15 §1. The body is the protocol envelope, including on a retry or resume.
+        if (input.ProtocolVersion != AgUiProtocolConstants.SupportedProtocolVersion ||
+            (ctx.Request.Headers.TryGetValue(AgUiProtocolConstants.ProtocolVersionHeader, out var header) &&
+             header.ToString() != AgUiProtocolConstants.SupportedProtocolVersion))
         {
-            versionRaw = fpVer.GetString()?.Trim() ?? string.Empty;
-        }
-
-        if (!string.IsNullOrEmpty(versionRaw) &&
-            !string.Equals(versionRaw, AgUiProtocolConstants.SupportedProtocolVersion, StringComparison.Ordinal))
-        {
-            await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "UNSUPPORTED_AGUI_VERSION",
-                $"不支持的 AG-UI 协议版本 `{versionRaw}`，当前仅支持 `{AgUiProtocolConstants.SupportedProtocolVersion}`（R-15）。", ct).ConfigureAwait(false);
+            await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "UNSUPPORTED_PROTOCOL_VERSION",
+                "请求须声明 AG-UI 协议版本 1.0。", ct).ConfigureAwait(false);
             return;
         }
 
@@ -100,6 +98,20 @@ public sealed class WorkerAgUiService(
         {
             await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "AGUI_MISSING_IDS",
                 "AG-UI 请求必须提供非空 threadId 与 runId（R-15）。", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (input.Messages is null || input.Messages.Any(m => m is null || string.IsNullOrWhiteSpace(m.Role)) ||
+            input.ForwardedProps is { ValueKind: not JsonValueKind.Object })
+        {
+            await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "AGUI_INVALID_INPUT",
+                "请提供消息列表并检查接入参数。", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!IsRunId(input.RunId))
+        {
+            await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请提供可用于查询回执的运行标识。", ct).ConfigureAwait(false);
             return;
         }
 
@@ -125,42 +137,59 @@ public sealed class WorkerAgUiService(
             return;
         }
 
+        var acceptBaici = false;
         long? expectedSeq = null;
         string? modelAlias = null;
-        List<string>? selectedSkillIds = null;
-        if (input.ForwardedProps is { ValueKind: JsonValueKind.Object } props)
+        if (input.ForwardedProps is { } props)
         {
-            var longeBag = props.TryGetProperty("longe", out var lEl) && lEl.ValueKind == JsonValueKind.Object ? lEl : props;
-            if (props.TryGetProperty("layer1BusinessPrompt", out _) ||
-                props.TryGetProperty("whiteLabelVariables", out _) ||
-                longeBag.TryGetProperty("layer1BusinessPrompt", out _) ||
-                longeBag.TryGetProperty("whiteLabelVariables", out _))
+            var hasNested = props.TryGetProperty("longe", out var nested);
+            var bag = hasNested ? nested : props;
+            if (bag.ValueKind != JsonValueKind.Object ||
+                (hasNested && (props.TryGetProperty("expectedSeq", out _) || props.TryGetProperty("modelAlias", out _))))
             {
-                await WriteJsonErrorAsync(ctx, StatusCodes.Status400BadRequest, "PROFILE_OVERRIDE_FORBIDDEN",
-                    "第 1 层提示词与白标变量只能由管理员在配置中发布，提交回合时不可携带（R-5）。", ct).ConfigureAwait(false);
+                await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_INPUT", "请只在一处指定接入参数。", ct).ConfigureAwait(false);
                 return;
             }
-
-            if (TryGetInt64Prop(props, "expectedSeq", out var s1) || TryGetInt64Prop(longeBag, "expectedSeq", out s1))
-                expectedSeq = s1;
-            if (TryGetStringProp(props, "modelAlias", out var a1) || TryGetStringProp(longeBag, "modelAlias", out a1))
-                modelAlias = a1;
-            JsonElement skillsEl;
-            if ((props.TryGetProperty("selectedSkillIds", out skillsEl) && skillsEl.ValueKind == JsonValueKind.Array) ||
-                (longeBag.TryGetProperty("selectedSkillIds", out skillsEl) && skillsEl.ValueKind == JsonValueKind.Array))
+            if (props.TryGetProperty("layer1BusinessPrompt", out _) || props.TryGetProperty("whiteLabelVariables", out _) ||
+                bag.TryGetProperty("layer1BusinessPrompt", out _) || bag.TryGetProperty("whiteLabelVariables", out _))
             {
-                selectedSkillIds = [];
-                foreach (var item in skillsEl.EnumerateArray())
+                await WriteJsonErrorAsync(ctx, 400, "PROFILE_OVERRIDE_FORBIDDEN", "当前会话不接受配置覆盖。", ct).ConfigureAwait(false);
+                return;
+            }
+            // Neither advertised capabilities nor activity payloads can establish trust.
+            acceptBaici = options.AllowBaiciActivity && hasNested &&
+                bag.TryGetProperty("clientCapabilities", out var caps) && caps.ValueKind == JsonValueKind.Object &&
+                caps.TryGetProperty("baici", out var commit) && commit.ValueKind == JsonValueKind.String &&
+                commit.GetString() == AgUiBaiciContract.PinnedCatalogCommit;
+            if (bag.TryGetProperty("expectedSeq", out var seq))
+            {
+                if (seq.ValueKind != JsonValueKind.Number || !seq.TryGetInt64(out var value) || value < 0)
                 {
-                    if (item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
-                        selectedSkillIds.Add(item.GetString()!.Trim());
+                    await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_INPUT", "请核对会话记录序号。", ct).ConfigureAwait(false);
+                    return;
                 }
+                expectedSeq = value;
+            }
+            if (bag.TryGetProperty("modelAlias", out var alias))
+            {
+                if (alias.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(alias.GetString()))
+                {
+                    await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_INPUT", "请核对模型名称。", ct).ConfigureAwait(false);
+                    return;
+                }
+                modelAlias = alias.GetString()!.Trim();
+            }
+            if ((bag.TryGetProperty("selectedSkillIds", out var skills) && HasNonEmptyArray(skills)) ||
+                (props.TryGetProperty("selectedSkillIds", out skills) && HasNonEmptyArray(skills)))
+            {
+                await WriteJsonErrorAsync(ctx, 400, "AGUI_UNSUPPORTED_SKILLS", "此入口不接受客户端指定技能。", ct).ConfigureAwait(false);
+                return;
             }
         }
 
-        if (input.Resume is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } resumeEl)
+        if (input.Resume is { } resumeEl)
         {
-            await HandleResumeAsync(ctx, authResult, threadId, runId, input.Messages, resumeEl, modelAlias, ct).ConfigureAwait(false);
+            await HandleResumeAsync(ctx, authResult, threadId, runId, input.Messages, resumeEl, modelAlias, expectedSeq, acceptBaici, ct).ConfigureAwait(false);
             return;
         }
 
@@ -174,7 +203,8 @@ public sealed class WorkerAgUiService(
             clientMessages: input.Messages,
             expectedSeq: expectedSeq,
             modelAlias: modelAlias,
-            selectedSkillIds: selectedSkillIds,
+            selectedSkillIds: null,
+            protocolVersion: input.ProtocolVersion!,
             ct: ct).ConfigureAwait(false);
 
         if (!submitOutcome.Succeeded || submitOutcome.Value is null)
@@ -195,7 +225,7 @@ public sealed class WorkerAgUiService(
             ? new WorkerEventCursor(eventBus.Epoch, 0)
             : preCursor;
 
-        await StreamRunSseAsync(ctx, authResult, threadId, runId, accepted, streamCursor, ct).ConfigureAwait(false);
+        await StreamRunSseAsync(ctx, authResult, threadId, runId, accepted, streamCursor, acceptBaici, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -226,6 +256,12 @@ public sealed class WorkerAgUiService(
             return;
         }
 
+        if (!IsRunId(runId))
+        {
+            await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请核对运行标识。", ct).ConfigureAwait(false);
+            return;
+        }
+
         var sessionDetail = await sessions.GetSessionAsync(authResult.Principal, threadId, ct).ConfigureAwait(false);
         if (!sessionDetail.Succeeded || sessionDetail.Value is null)
         {
@@ -238,10 +274,27 @@ public sealed class WorkerAgUiService(
             return;
         }
 
-        var turnReqId = AgUiCanonicalFingerprint.ToTurnRequestId(runId);
-        var resumeReqId = AgUiCanonicalFingerprint.ToResumeRequestId(runId);
-        var receipt = await store.LookupRequestReceiptAsync(threadId, turnReqId, ct).ConfigureAwait(false)
-            ?? await store.LookupRequestReceiptAsync(threadId, resumeReqId, ct).ConfigureAwait(false);
+        // R-15: the general cross-client read switch does not expose another client's run receipts.
+        if (!sessionDetail.Value.Session.AgUiReadOnly || sessionDetail.Value.Session.ReadOnlyCrossClient)
+        {
+            await WriteJsonErrorAsync(ctx, 404, "NOT_FOUND", "会话不存在。", ct).ConfigureAwait(false);
+            return;
+        }
+        var requestId = AgUiCanonicalFingerprint.ToTurnRequestId(runId);
+        var receipt = await store.LookupRequestReceiptAsync(threadId, requestId, ct).ConfigureAwait(false);
+        // A completion can commit between reading the snapshot and looking up the receipt.
+        // Never combine a new receipt with an older set of messages or an older sequence number.
+        if (receipt is not null && (receipt.AcceptedSeq > sessionDetail.Value.HeadSeq ||
+            ExtractInt64(receipt.ResultJson, "finalSeq") > sessionDetail.Value.HeadSeq ||
+            (sessionDetail.Value.TurnRunning && receipt.Status is not ("running" or "accepted"))))
+        {
+            sessionDetail = await sessions.GetSessionAsync(authResult.Principal, threadId, ct).ConfigureAwait(false);
+            if (sessionDetail.Value is null || !sessionDetail.Succeeded || sessionDetail.Value.Session.ReadOnlyCrossClient)
+            {
+                await WriteJsonErrorAsync(ctx, 404, "NOT_FOUND", "会话不存在。", ct).ConfigureAwait(false);
+                return;
+            }
+        }
 
         if (receipt is null)
         {
@@ -266,7 +319,7 @@ public sealed class WorkerAgUiService(
         var (agUiOutcome, errorCode, errorMessage) = ClassifyReceiptOutcome(receipt.Status, receipt.ResultJson);
         var toolSummaries = ExtractPersistedToolSummaries(sessionDetail.Value.Entries, receipt.TaskId);
         var assistantText = ExtractPersistedAssistantText(sessionDetail.Value.Entries, receipt.TaskId, receipt.Status, receipt.ResultJson);
-        var finalSeq = ExtractInt64(receipt.ResultJson, "finalSeq")
+        var finalSeq = receipt.Status is "running" or "accepted" ? (long?)null : ExtractInt64(receipt.ResultJson, "finalSeq")
             ?? sessionDetail.Value.Entries.Where(e => string.Equals(e.TaskId, receipt.TaskId, StringComparison.Ordinal)).Select(e => (long?)e.Seq).LastOrDefault();
 
         ctx.Response.StatusCode = StatusCodes.Status200OK;
@@ -320,6 +373,12 @@ public sealed class WorkerAgUiService(
             return;
         }
 
+        if (!IsRunId(runId))
+        {
+            await WriteJsonErrorAsync(ctx, 400, "AGUI_INVALID_RUN_ID", "请核对运行标识。", ct).ConfigureAwait(false);
+            return;
+        }
+
         var outcome = await sessions.StopTurnAsync(authResult.Principal, threadId, expectedTaskId: null, expectedRunId: runId, ct).ConfigureAwait(false);
         if (!outcome.Succeeded)
         {
@@ -340,6 +399,7 @@ public sealed class WorkerAgUiService(
         string runId,
         SubmitTurnResponse accepted,
         WorkerEventCursor attachCursor,
+        bool acceptBaici,
         CancellationToken ct)
     {
         var principal = authResult.Principal!;
@@ -355,7 +415,7 @@ public sealed class WorkerAgUiService(
 
         async Task<bool> MayDeliverFrameAsync()
         {
-            var tokenNotExpired = clock.GetUtcNow() <= authResult.ValidUntilUtc;
+            var tokenNotExpired = clock.GetUtcNow() < authResult.ValidUntilUtc;
             var mayRead = tokenNotExpired && await sessions.MayReadAsync(principal, threadId, ct).ConfigureAwait(false);
             return AgUiProtocolDecisions.CanDeliverStreamFrame(
                 accountActive: mayRead,
@@ -406,7 +466,7 @@ public sealed class WorkerAgUiService(
             {
                 await EmitTerminalFromReceiptAsync(
                     threadId, runId, targetTaskId, messageId, toolActivityId,
-                    accepted.Status, accepted.ResultJson, WriteAgUiEventAsync, NowMs, ct).ConfigureAwait(false);
+                    accepted.Status, accepted.ResultJson, WriteAgUiEventAsync, NowMs, acceptBaici, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -417,9 +477,11 @@ public sealed class WorkerAgUiService(
 
             var textStarted = false;
             var streamedText = new StringBuilder();
-            var pendingDelta = new StringBuilder();
-            var inInlineBaiciBlock = false;
+            // After a cursor gap the next delta may start mid-sentence. Only the committed answer is complete.
+            var waitForFullText = sub.Mode == WorkerCursorMode.SnapshotResync;
             var emittedToolSummaries = new List<object>();
+            var subagentTracker = new AgUiSubagentProgressTracker();
+            subagentTracker.RegisterRun(threadId, runId);
             var toolSnapshotEmitted = false;
             var seenToolCallIds = new HashSet<string>(StringComparer.Ordinal);
             long lastSentEventSeq = attachCursor.Seq;
@@ -487,235 +549,74 @@ public sealed class WorkerAgUiService(
                         return false;
                     }
 
-                    case "turn.delta":
+                    case "turn.subagent":
                     {
-                        var delta = ExtractString(evt.DataJson, "delta");
-                        if (!string.IsNullOrEmpty(delta) && !inInlineBaiciBlock)
+                        // R-19 (#406): Sanitized multi-agent attribution by (threadId, runId, subagentRunId);
+                        // strips unauthorized prose/tool outputs and clamps summary to <= 600 Unicode scalars.
+                        var subId = ExtractString(evt.DataJson, "subagentRunId");
+                        var statusRaw = ExtractString(evt.DataJson, "status");
+                        var parsedStatus = Enum.TryParse<AgUiSubagentStatus>(statusRaw, ignoreCase: true, out var st)
+                            ? st
+                            : AgUiSubagentStatus.Running;
+                        var outcome = subagentTracker.Apply(new AgUiSubagentEvent(
+                            ThreadId: threadId,
+                            RunId: runId,
+                            SubagentRunId: subId,
+                            Status: parsedStatus,
+                            EventSeq: evt.EventSeq,
+                            AgentName: ExtractString(evt.DataJson, "agentName"),
+                            ParentRunId: ExtractString(evt.DataJson, "parentRunId"),
+                            ParentSubagentRunId: ExtractString(evt.DataJson, "parentSubagentRunId"),
+                            CallerAuthorizedForSubthread: ExtractBool(evt.DataJson, "callerAuthorized") ?? false,
+                            ServerSupportsSubagents: true,
+                            PointerUri: ExtractString(evt.DataJson, "pointerUri"),
+                            ApprovedSummary: ExtractString(evt.DataJson, "summary"),
+                            ApprovalId: ExtractString(evt.DataJson, "approvalId"),
+                            ReceiptId: ExtractString(evt.DataJson, "receiptId"),
+                            ReceiptSummary: ExtractString(evt.DataJson, "receiptSummary")));
+                        if (outcome.Accepted && !outcome.DuplicateReplay && !outcome.FallbackPlainText)
                         {
-                            pendingDelta.Append(delta);
-                            var buf = pendingDelta.ToString();
-                            var markerIdx = buf.IndexOf(AgUiBaiciContract.InlineBlockOpen, StringComparison.Ordinal);
-                            string toEmit;
-                            if (markerIdx >= 0)
-                            {
-                                toEmit = buf[..markerIdx];
-                                pendingDelta.Clear();
-                                inInlineBaiciBlock = true;
-                            }
-                            else
-                            {
-                                var hold = LongestPrefixOverlap(buf, AgUiBaiciContract.InlineBlockOpen);
-                                toEmit = hold == 0 ? buf : buf[..^hold];
-                                pendingDelta.Clear();
-                                if (hold > 0)
-                                    pendingDelta.Append(buf[^hold..]);
-                            }
-
-                            if (!string.IsNullOrEmpty(toEmit))
-                            {
-                                if (!textStarted)
-                                {
-                                    textStarted = true;
-                                    if (!await WriteAgUiEventAsync(new
-                                    {
-                                        type = "TEXT_MESSAGE_START",
-                                        messageId,
-                                        role = "assistant",
-                                        timestamp = NowMs()
-                                    }, frameId).ConfigureAwait(false))
-                                        return true;
-                                }
-
-                                streamedText.Append(toEmit);
-                                if (!await WriteAgUiEventAsync(new
-                                {
-                                    type = "TEXT_MESSAGE_CONTENT",
-                                    messageId,
-                                    delta = toEmit,
-                                    timestamp = NowMs()
-                                }, frameId).ConfigureAwait(false))
-                                    return true;
-                            }
-                        }
-                        return false;
-                    }
-
-                    case "turn.completed":
-                    {
-                        var rawFinalText = ExtractString(evt.DataJson, "assistantText")
-                            ?? ExtractString(evt.DataJson, "text")
-                            ?? string.Empty;
-                        var (finalText, inlineBaiciJson) = AgUiBaiciContract.SplitInlineCard(rawFinalText);
-                        var already = streamedText.ToString();
-                        // R-16 §1 & R-18: Deduplicate streamed deltas vs final plain text; empty answer emits ZERO TEXT_MESSAGE_* frames!
-                        if (!string.IsNullOrEmpty(finalText))
-                        {
-                            if (!textStarted)
-                            {
-                                textStarted = true;
-                                if (!await WriteAgUiEventAsync(new
-                                {
-                                    type = "TEXT_MESSAGE_START",
-                                    messageId,
-                                    role = "assistant",
-                                    timestamp = NowMs()
-                                }, frameId).ConfigureAwait(false))
-                                    return true;
-                                if (!await WriteAgUiEventAsync(new
-                                {
-                                    type = "TEXT_MESSAGE_CONTENT",
-                                    messageId,
-                                    delta = finalText,
-                                    timestamp = NowMs()
-                                }, frameId).ConfigureAwait(false))
-                                    return true;
-                            }
-                            else if (finalText.Length > already.Length && finalText.StartsWith(already, StringComparison.Ordinal))
-                            {
-                                var suffix = finalText[already.Length..];
-                                if (!await WriteAgUiEventAsync(new
-                                {
-                                    type = "TEXT_MESSAGE_CONTENT",
-                                    messageId,
-                                    delta = suffix,
-                                    timestamp = NowMs()
-                                }, frameId).ConfigureAwait(false))
-                                    return true;
-                            }
-                        }
-
-                        if (textStarted)
-                        {
+                            using var snapDoc = JsonDocument.Parse(subagentTracker.BuildActivitySnapshotJson(threadId, runId));
                             if (!await WriteAgUiEventAsync(new
                             {
-                                type = "TEXT_MESSAGE_END",
-                                messageId,
+                                type = "ACTIVITY_SNAPSHOT",
+                                messageId = $"act_sub_{targetTaskId}",
+                                activityType = AgUiProtocolConstants.SubagentProgressActivityType,
+                                content = snapDoc.RootElement.Clone(),
+                                replace = true,
                                 timestamp = NowMs()
                             }, frameId).ConfigureAwait(false))
                                 return true;
                         }
-
-                        // R-18 (#405): Emit complete validated Baici ACTIVITY_SNAPSHOT ONLY when enabled and card validates cleanly!
-                        if (options.AllowBaiciActivity && inlineBaiciJson is { Length: > 0 } baiciJson && !string.IsNullOrWhiteSpace(baiciJson))
-                        {
-                            var validation = AgUiBaiciContract.ValidateCard(
-                                sourceTrusted: true,
-                                isCompletedTurn: true,
-                                cardJson: baiciJson,
-                                isDelta: false,
-                                declaredCommit: AgUiBaiciContract.PinnedCatalogCommit);
-                            if (validation.Valid)
-                            {
-                                using var cardDoc = JsonDocument.Parse(baiciJson);
-                                if (!await WriteAgUiEventAsync(new
-                                {
-                                    type = "ACTIVITY_SNAPSHOT",
-                                    messageId = $"act_baici_{targetTaskId}",
-                                    activityType = AgUiBaiciContract.ActivityType,
-                                    content = cardDoc.RootElement.Clone(),
-                                    replace = true,
-                                    metadata = new
-                                    {
-                                        longe = new
-                                        {
-                                            trustedSource = options.TrustedBaiciSourceId,
-                                            catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
-                                            catalogId = validation.CatalogId
-                                        }
-                                    },
-                                    timestamp = NowMs()
-                                }, frameId).ConfigureAwait(false))
-                                    return true;
-                            }
-                        }
-
-                        await WriteAgUiEventAsync(new
-                        {
-                            type = "RUN_FINISHED",
-                            threadId,
-                            runId,
-                            outcome = new { type = "success" },
-                            result = new
-                            {
-                                taskId = targetTaskId,
-                                status = "completed",
-                                finalSeq = ExtractInt64(evt.DataJson, "finalSeq")
-                            },
-                            timestamp = NowMs()
-                        }, frameId).ConfigureAwait(false);
-                        return true;
+                        return false;
                     }
 
+                    case "turn.delta":
+                    {
+                        if (waitForFullText) return false;
+                        var delta = ExtractString(evt.DataJson, "delta");
+                        if (string.IsNullOrEmpty(delta)) return false;
+                        if (!textStarted)
+                        {
+                            if (!await WriteAgUiEventAsync(new
+                                { type = "TEXT_MESSAGE_START", messageId, role = "assistant", timestamp = NowMs() }, frameId).ConfigureAwait(false))
+                                return true;
+                            textStarted = true;
+                        }
+                        streamedText.Append(delta);
+                        return !await WriteAgUiEventAsync(new
+                            { type = "TEXT_MESSAGE_CONTENT", messageId, delta, timestamp = NowMs() }, frameId).ConfigureAwait(false);
+                    }
+                    case "turn.completed":
                     case "turn.interviewRequired":
-                    {
-                        if (textStarted)
-                        {
-                            await WriteAgUiEventAsync(new { type = "TEXT_MESSAGE_END", messageId, timestamp = NowMs() }, frameId).ConfigureAwait(false);
-                        }
-                        await EmitInterviewInterruptAsync(threadId, runId, targetTaskId, evt.DataJson, frameId, WriteAgUiEventAsync, NowMs).ConfigureAwait(false);
-                        return true;
-                    }
-
                     case "turn.stopped":
-                    {
-                        if (textStarted)
-                        {
-                            await WriteAgUiEventAsync(new { type = "TEXT_MESSAGE_END", messageId, timestamp = NowMs() }, frameId).ConfigureAwait(false);
-                        }
-                        await WriteAgUiEventAsync(new
-                        {
-                            type = "RUN_FINISHED",
-                            threadId,
-                            runId,
-                            outcome = new { type = "cancelled" },
-                            result = new
-                            {
-                                taskId = targetTaskId,
-                                status = "stopped",
-                                reason = ExtractString(evt.DataJson, "reason") ?? "explicit_stop",
-                                finalSeq = ExtractInt64(evt.DataJson, "finalSeq")
-                            },
-                            timestamp = NowMs()
-                        }, frameId).ConfigureAwait(false);
-                        return true;
-                    }
-
                     case "turn.phishingBlocked":
                     case "turn.reauthRequired":
                     case "turn.confirmationRequired":
                     case "turn.failed":
-                    {
-                        if (textStarted)
-                        {
-                            await WriteAgUiEventAsync(new { type = "TEXT_MESSAGE_END", messageId, timestamp = NowMs() }, frameId).ConfigureAwait(false);
-                        }
-
-                        var rawCode = ExtractString(evt.DataJson, "code") ?? ExtractString(evt.DataJson, "errorCode");
-                        var code = evt.EventType switch
-                        {
-                            "turn.phishingBlocked" => "POLICY_BLOCKED",
-                            "turn.reauthRequired" => rawCode ?? "REAUTH_REQUIRED",
-                            "turn.confirmationRequired" => "CONFIRMATION_NOT_SUPPORTED_ON_AGUI",
-                            _ when string.Equals(rawCode, "TURN_INTERRUPTED", StringComparison.Ordinal) => "OUTCOME_UNKNOWN",
-                            _ => rawCode ?? "TURN_FAILED"
-                        };
-                        var msg = evt.EventType switch
-                        {
-                            "turn.phishingBlocked" => "回答触发安全策略已被拦截（R-14、R-16）。",
-                            "turn.confirmationRequired" => "AG-UI 入口不支持业务写确认卡（R-15、R-17）。",
-                            _ => ExtractString(evt.DataJson, "errorMessage") ?? ExtractString(evt.DataJson, "message") ?? "回合执行失败。"
-                        };
-                        await WriteAgUiEventAsync(new
-                        {
-                            type = "RUN_ERROR",
-                            code,
-                            message = msg,
-                            metadata = new { longe = new { threadId, runId, taskId = targetTaskId } },
-                            timestamp = NowMs()
-                        }, frameId).ConfigureAwait(false);
-                        return true;
-                    }
-
+                        // The event only wakes the reader. The committed receipt determines the outcome
+                        // on a live stream, a late subscription and a replay alike (R-16).
+                        return await FinishIfSettledAsync().ConfigureAwait(false);
                     default:
                         return false;
                 }
@@ -739,18 +640,18 @@ public sealed class WorkerAgUiService(
                     return;
             }
 
-            // Re-check persisted receipt in case the turn already settled before Subscribe captured live events.
-            var currentReceipt = await store.LookupRequestReceiptAsync(threadId, accepted.RequestId, ct).ConfigureAwait(false);
-            if (currentReceipt is not null && currentReceipt.Status is not ("running" or "accepted"))
+            async Task<bool> FinishIfSettledAsync()
             {
-                await EmitTerminalFromReceiptAsync(
-                    threadId, runId, targetTaskId, messageId, toolActivityId,
-                    currentReceipt.Status, currentReceipt.ResultJson, WriteAgUiEventAsync, NowMs, ct,
-                    skipToolSnapshot: toolSnapshotEmitted,
-                    alreadyStreamedText: streamedText.ToString(),
+                var receipt = await store.LookupRequestReceiptAsync(threadId, accepted.RequestId, ct).ConfigureAwait(false);
+                if (receipt is null || receipt.Status is "running" or "accepted") return false;
+                await EmitTerminalFromReceiptAsync(threadId, runId, targetTaskId, messageId, toolActivityId,
+                    receipt.Status, receipt.ResultJson, WriteAgUiEventAsync, NowMs, acceptBaici, ct,
+                    sentToolCount: emittedToolSummaries.Count, alreadyStreamedText: streamedText.ToString(),
                     textAlreadyStarted: textStarted).ConfigureAwait(false);
-                return;
+                return true;
             }
+
+            if (await FinishIfSettledAsync().ConfigureAwait(false)) return;
 
             while (true)
             {
@@ -780,7 +681,7 @@ public sealed class WorkerAgUiService(
                 if (woken == timer)
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (!await MayDeliverFrameAsync().ConfigureAwait(false))
+                    if (!await MayDeliverFrameAsync().ConfigureAwait(false) || await FinishIfSettledAsync().ConfigureAwait(false))
                         return;
                     await ctx.Response.Body.WriteAsync(": ping\n\n"u8.ToArray(), ct).ConfigureAwait(false);
                     await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
@@ -803,93 +704,68 @@ public sealed class WorkerAgUiService(
         string? resultJson,
         Func<object, string?, Task<bool>> writeEvent,
         Func<long> nowMs,
+        bool acceptBaici,
         CancellationToken ct,
-        bool skipToolSnapshot = false,
+        int sentToolCount = 0,
         string alreadyStreamedText = "",
         bool textAlreadyStarted = false)
     {
         var entries = await store.GetEntriesAsync(threadId, afterSeq: 0, ct).ConfigureAwait(false);
-        if (!skipToolSnapshot)
+        var persistedTools = ExtractPersistedToolSummaries(entries, taskId);
+        if (persistedTools.Count > sentToolCount)
         {
-            var persistedTools = ExtractPersistedToolSummaries(entries, taskId);
-            if (persistedTools.Count > 0)
+            if (!await writeEvent(new
             {
+                type = "ACTIVITY_SNAPSHOT",
+                messageId = toolActivityId,
+                activityType = AgUiProtocolConstants.ToolSummaryActivityType,
+                content = new { taskId, items = persistedTools },
+                replace = true,
+                timestamp = nowMs()
+            }, null).ConfigureAwait(false)) return;
+        }
+        if (status == "completed")
+        {
+            var text = ExtractPersistedAssistantText(entries, taskId, status, resultJson) ?? string.Empty;
+            if (!text.StartsWith(alreadyStreamedText, StringComparison.Ordinal))
+            {
+                if (textAlreadyStarted && !await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false)) return;
+                await writeEvent(new
+                {
+                    type = "RUN_ERROR", code = "AGUI_TEXT_RESYNC_REQUIRED",
+                    message = "显示的内容与已保存的回答不同，请核对原回执。", timestamp = nowMs()
+                }, null).ConfigureAwait(false);
+                return;
+            }
+            if (text.Length > alreadyStreamedText.Length)
+            {
+                if (!textAlreadyStarted && !await writeEvent(new { type = "TEXT_MESSAGE_START", messageId, role = "assistant", timestamp = nowMs() }, null).ConfigureAwait(false)) return;
+                if (!await writeEvent(new { type = "TEXT_MESSAGE_CONTENT", messageId, delta = text[alreadyStreamedText.Length..], timestamp = nowMs() }, null).ConfigureAwait(false)) return;
+            }
+            if ((text.Length > 0 || textAlreadyStarted) && !await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false)) return;
+
+            // R-18. A card travels separately from text. Source identity comes from the configured
+            // Worker, never from a marker in a model answer, a tool result, or a client activity.
+            if (acceptBaici && options.AllowBaiciActivity && !string.IsNullOrWhiteSpace(text) &&
+                ExtractString(resultJson, "baici") is { } baici && AgUiBaiciContract.ValidateCard(true, true, baici).Valid)
+            {
+                using var card = JsonDocument.Parse(baici);
                 if (!await writeEvent(new
                 {
                     type = "ACTIVITY_SNAPSHOT",
-                    messageId = toolActivityId,
-                    activityType = AgUiProtocolConstants.ToolSummaryActivityType,
-                    content = new { taskId, items = persistedTools },
+                    messageId = $"act_baici_{taskId}",
+                    activityType = AgUiBaiciContract.ActivityType,
+                    content = new
+                    {
+                        catalogId = AgUiBaiciContract.UpstreamCatalogId,
+                        catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
+                        surface = card.RootElement,
+                        fallbackText = text
+                    },
                     replace = true,
+                    metadata = new { longe = new { trustedSource = options.TrustedBaiciSourceId } },
                     timestamp = nowMs()
-                }, null).ConfigureAwait(false))
-                    return;
-            }
-        }
-
-        if (string.Equals(status, "completed", StringComparison.Ordinal))
-        {
-            var rawText = ExtractPersistedAssistantText(entries, taskId, status, resultJson) ?? string.Empty;
-            var (text, inlineBaiciJson) = AgUiBaiciContract.SplitInlineCard(rawText);
-            if (!string.IsNullOrEmpty(text))
-            {
-                if (!textAlreadyStarted)
-                {
-                    if (!await writeEvent(new { type = "TEXT_MESSAGE_START", messageId, role = "assistant", timestamp = nowMs() }, null).ConfigureAwait(false))
-                        return;
-                    if (!await writeEvent(new { type = "TEXT_MESSAGE_CONTENT", messageId, delta = text, timestamp = nowMs() }, null).ConfigureAwait(false))
-                        return;
-                    if (!await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false))
-                        return;
-                }
-                else
-                {
-                    if (text.Length > alreadyStreamedText.Length && text.StartsWith(alreadyStreamedText, StringComparison.Ordinal))
-                    {
-                        if (!await writeEvent(new { type = "TEXT_MESSAGE_CONTENT", messageId, delta = text[alreadyStreamedText.Length..], timestamp = nowMs() }, null).ConfigureAwait(false))
-                            return;
-                    }
-                    if (!await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false))
-                        return;
-                }
-            }
-            else if (textAlreadyStarted)
-            {
-                if (!await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false))
-                    return;
-            }
-
-            if (options.AllowBaiciActivity && inlineBaiciJson is { Length: > 0 } baiciJson && !string.IsNullOrWhiteSpace(baiciJson))
-            {
-                var validation = AgUiBaiciContract.ValidateCard(
-                    sourceTrusted: true,
-                    isCompletedTurn: true,
-                    cardJson: baiciJson,
-                    isDelta: false,
-                    declaredCommit: AgUiBaiciContract.PinnedCatalogCommit);
-                if (validation.Valid)
-                {
-                    using var cardDoc = JsonDocument.Parse(baiciJson);
-                    if (!await writeEvent(new
-                    {
-                        type = "ACTIVITY_SNAPSHOT",
-                        messageId = $"act_baici_{taskId}",
-                        activityType = AgUiBaiciContract.ActivityType,
-                        content = cardDoc.RootElement.Clone(),
-                        replace = true,
-                        metadata = new
-                        {
-                            longe = new
-                            {
-                                trustedSource = options.TrustedBaiciSourceId,
-                                catalogCommit = AgUiBaiciContract.PinnedCatalogCommit,
-                                catalogId = validation.CatalogId
-                            }
-                        },
-                        timestamp = nowMs()
-                    }, null).ConfigureAwait(false))
-                        return;
-                }
+                }, null).ConfigureAwait(false)) return;
             }
 
             await writeEvent(new
@@ -912,7 +788,7 @@ public sealed class WorkerAgUiService(
             return;
         }
 
-        if (string.Equals(status, "stopped", StringComparison.Ordinal))
+        if (status is "stopped" or "cancelled")
         {
             if (textAlreadyStarted)
                 await writeEvent(new { type = "TEXT_MESSAGE_END", messageId, timestamp = nowMs() }, null).ConfigureAwait(false);
@@ -922,7 +798,7 @@ public sealed class WorkerAgUiService(
                 threadId,
                 runId,
                 outcome = new { type = "cancelled" },
-                result = new { taskId, status = "stopped", reason = ExtractString(resultJson, "reason") ?? "explicit_stop", finalSeq = ExtractInt64(resultJson, "finalSeq") },
+                result = new { taskId, status, reason = ExtractString(resultJson, "reason") ?? "explicit_stop", finalSeq = ExtractInt64(resultJson, "finalSeq") },
                 timestamp = nowMs()
             }, null).ConfigureAwait(false);
             return;
@@ -1003,7 +879,7 @@ public sealed class WorkerAgUiService(
         {
             "running" or "accepted" => ("running", null, null),
             "completed" => ("completed", null, null),
-            "stopped" => ("cancelled", null, null),
+            "stopped" or "cancelled" => ("cancelled", null, null),
             "waiting_for_interview" => ("waiting_interview", null, null),
             "blocked" => ("blocked", "POLICY_BLOCKED", rawMsg ?? "回答触发安全策略已被拦截（R-14、R-16）。"),
             "waiting_for_reauth" or "reauth_required" => ("reauth_required", rawCode ?? "REAUTH_REQUIRED", rawMsg ?? "需重新授权后继续。"),
@@ -1023,6 +899,8 @@ public sealed class WorkerAgUiService(
         IReadOnlyList<AgUiMessage>? clientMessages,
         JsonElement resumeEl,
         string? modelAlias,
+        long? expectedSeq,
+        bool acceptBaici,
         CancellationToken ct)
     {
         if (!TryParseSingleResume(resumeEl, out var interruptId, out var status, out var selectedOptions, out var freeText, out var errCode, out var errMsg))
@@ -1042,7 +920,8 @@ public sealed class WorkerAgUiService(
             freeText: freeText,
             clientMessages: clientMessages,
             modelAlias: modelAlias,
-            ct: ct).ConfigureAwait(false);
+            ct: ct,
+            expectedSeq: expectedSeq).ConfigureAwait(false);
 
         if (!outcome.Succeeded || outcome.Value is null)
         {
@@ -1069,6 +948,7 @@ public sealed class WorkerAgUiService(
                 type = "RUN_STARTED",
                 threadId,
                 runId,
+                protocolVersion = AgUiProtocolConstants.SupportedProtocolVersion,
                 timestamp = nowMs
             }, CoreDigest.Json));
             var finishedFrame = AgUiSseParser.FormatEvent(JsonSerializer.Serialize(new
@@ -1089,7 +969,7 @@ public sealed class WorkerAgUiService(
         var streamCursor = turn.WasIdempotentReplay && turn.Status is "running" or "accepted"
             ? new WorkerEventCursor(eventBus.Epoch, 0)
             : preCursor;
-        await StreamRunSseAsync(ctx, authResult, threadId, runId, turn, streamCursor, ct).ConfigureAwait(false);
+        await StreamRunSseAsync(ctx, authResult, threadId, runId, turn, streamCursor, acceptBaici, ct).ConfigureAwait(false);
     }
 
     private static bool TryParseSingleResume(
@@ -1108,81 +988,44 @@ public sealed class WorkerAgUiService(
         errorCode = null;
         errorMessage = null;
 
-        JsonElement item;
-        if (resumeEl.ValueKind == JsonValueKind.Array)
+        if (resumeEl.ValueKind != JsonValueKind.Array || resumeEl.GetArrayLength() != 1)
         {
-            if (resumeEl.GetArrayLength() != 1)
-            {
-                errorCode = "AGUI_MULTI_INTERRUPT_FORBIDDEN";
-                errorMessage = "第一批 AG-UI 访谈续答仅允许单次单中断（R-17）。";
-                return false;
-            }
-            item = resumeEl[0];
+            errorCode = resumeEl.ValueKind == JsonValueKind.Array && resumeEl.GetArrayLength() > 1
+                ? "MULTI_INTERRUPT_UNSUPPORTED" : "AGUI_INVALID_RESUME";
+            errorMessage = "请提交一个待答问题的回答。";
+            return false;
         }
-        else if (resumeEl.ValueKind == JsonValueKind.Object)
-        {
-            item = resumeEl;
-        }
-        else
+        var item = resumeEl[0];
+        if (item.ValueKind != JsonValueKind.Object ||
+            !item.TryGetProperty("interruptId", out var id) || id.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(id.GetString()) || !item.TryGetProperty("status", out var st) ||
+            st.ValueKind != JsonValueKind.String || st.GetString() is not ("resolved" or "cancelled"))
         {
             errorCode = "AGUI_INVALID_RESUME";
-            errorMessage = "resume 字段格式非法（R-17）。";
+            errorMessage = "请核对待答问题和回答状态。";
             return false;
         }
-
-        if (item.ValueKind != JsonValueKind.Object)
+        interruptId = id.GetString()!;
+        status = st.GetString()!;
+        if (status == "cancelled")
+        {
+            if (!item.TryGetProperty("payload", out _)) return true;
+            errorCode = "AGUI_INVALID_RESUME";
+            errorMessage = "取消时不能同时提交回答。";
+            return false;
+        }
+        if (!item.TryGetProperty("payload", out var payloadObj) || payloadObj.ValueKind != JsonValueKind.Object ||
+            (payloadObj.TryGetProperty("selectedOptions", out var choices) &&
+                (choices.ValueKind != JsonValueKind.Array || choices.EnumerateArray().Any(o => o.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(o.GetString())))) ||
+            (payloadObj.TryGetProperty("freeText", out var supplement) && supplement.ValueKind != JsonValueKind.String))
         {
             errorCode = "AGUI_INVALID_RESUME";
-            errorMessage = "resume 项必须为 JSON 对象（R-17）。";
+            errorMessage = "请检查所选选项或手动填写的内容。";
             return false;
         }
-
-        if (item.TryGetProperty("interruptId", out var idEl) && idEl.ValueKind == JsonValueKind.String)
-            interruptId = idEl.GetString()?.Trim() ?? string.Empty;
-        else if (item.TryGetProperty("id", out var altIdEl) && altIdEl.ValueKind == JsonValueKind.String)
-            interruptId = altIdEl.GetString()?.Trim() ?? string.Empty;
-
-        if (string.IsNullOrEmpty(interruptId))
-        {
-            errorCode = "AGUI_MISSING_INTERRUPT_ID";
-            errorMessage = "访谈续答缺少 interruptId（R-17）。";
-            return false;
-        }
-
-        var payloadObj = item.TryGetProperty("payload", out var pEl) && pEl.ValueKind == JsonValueKind.Object ? pEl : item;
-
-        if (item.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.String)
-            status = stEl.GetString()!.Trim();
-        else if (payloadObj.TryGetProperty("status", out var pStEl) && pStEl.ValueKind == JsonValueKind.String)
-            status = pStEl.GetString()!.Trim();
-
-        var opts = new List<string>();
-        var ft = string.Empty;
-        void ReadOptions(JsonElement source)
-        {
-            if (source.TryGetProperty("selectedOptions", out var optsEl) && optsEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var o in optsEl.EnumerateArray())
-                {
-                    if (o.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(o.GetString()))
-                        opts.Add(o.GetString()!.Trim());
-                }
-            }
-            else if (source.TryGetProperty("selectedOption", out var singleEl) && singleEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(singleEl.GetString()))
-            {
-                opts.Add(singleEl.GetString()!.Trim());
-            }
-
-            if (source.TryGetProperty("freeText", out var ftEl) && ftEl.ValueKind == JsonValueKind.String)
-                ft = ftEl.GetString() ?? string.Empty;
-        }
-
-        ReadOptions(payloadObj);
-        if (opts.Count == 0 && string.IsNullOrEmpty(ft) && payloadObj.GetRawText() != item.GetRawText())
-            ReadOptions(item);
-
-        selectedOptions = opts;
-        freeText = ft;
+        if (choices.ValueKind == JsonValueKind.Array)
+            selectedOptions = choices.EnumerateArray().Select(o => o.GetString()!.Trim()).ToList();
+        if (supplement.ValueKind == JsonValueKind.String) freeText = supplement.GetString()!;
         return true;
     }
 
@@ -1317,27 +1160,8 @@ public sealed class WorkerAgUiService(
         return null;
     }
 
-    private static bool TryGetInt64Prop(JsonElement obj, string name, out long value)
-    {
-        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out value))
-            return true;
-        value = 0;
-        return false;
-    }
-
-    private static bool TryGetStringProp(JsonElement obj, string name, out string? value)
-    {
-        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String)
-        {
-            value = el.GetString();
-            return true;
-        }
-        value = null;
-        return false;
-    }
-
     private static bool HasNonEmptyArray(JsonElement? el) =>
-        el is { ValueKind: JsonValueKind.Array } arr && arr.GetArrayLength() > 0;
+        el is { } value && (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > 0);
 
     private static bool HasNonEmptyState(JsonElement? el)
     {
@@ -1350,17 +1174,6 @@ public sealed class WorkerAgUiService(
             JsonValueKind.String => !string.IsNullOrEmpty(el.Value.GetString()),
             _ => true
         };
-    }
-
-    private static int LongestPrefixOverlap(string text, string marker)
-    {
-        var max = Math.Min(text.Length, marker.Length - 1);
-        for (var len = max; len > 0; len--)
-        {
-            if (text.AsSpan(text.Length - len, len).SequenceEqual(marker.AsSpan(0, len)))
-                return len;
-        }
-        return 0;
     }
 
     private static async Task WriteJsonErrorAsync(

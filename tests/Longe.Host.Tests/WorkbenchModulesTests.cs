@@ -76,30 +76,25 @@ public sealed partial class CenterScenarios
     [Fact]
     public async Task A154_TerminalTakeoverIsHardRefusedBeforeConfirmation()
     {
-        // R-91, D-71 point 3. Closed to takeover regardless of developer mode or signer.
-        foreach (var devMode in new[] { false, true })
+        // R-91, D-71 point 3. Neither trusted signer can take over the terminal.
+        foreach (var signer in new[] { Signer.Bundled, Signer.Local })
         {
-            var factsHost = new HostFacts(devMode, Admission.Registered, Admission.Registry);
-            foreach (var signer in new[] { Signer.Bundled, Signer.Local, Signer.Unknown })
+            var facts = new PackageFacts(
+                Envelope: true,
+                Signer: signer,
+                Declarations: [],
+                Outdated: false,
+                Fields: true,
+                Contract: ">=1.0.0 <2.0.0",
+                Capabilities: ["data.read"],
+                Experimental: [])
             {
-                if (!Admission.Trusted(factsHost, signer)) continue;
-                var facts = new PackageFacts(
-                    Envelope: true,
-                    Signer: signer,
-                    Declarations: [],
-                    Outdated: false,
-                    Fields: true,
-                    Contract: ">=1.0.0 <2.0.0",
-                    Capabilities: ["data.read"],
-                    Experimental: [])
-                {
-                    Provides = [WbTerminal],
-                    Supersedes = [WbTerminal]
-                };
-                var verdict = Admission.Inspect(factsHost, facts);
-                Assert.Equal("TERMINAL_TAKEOVER_FORBIDDEN", verdict.Code);
-                Assert.Equal([WbTerminal], verdict.Detail);
-            }
+                Provides = [WbTerminal],
+                Supersedes = [WbTerminal]
+            };
+            var verdict = Admission.Inspect(HostFacts.Current, facts);
+            Assert.Equal("TERMINAL_TAKEOVER_FORBIDDEN", verdict.Code);
+            Assert.Equal([WbTerminal], verdict.Detail);
         }
 
         // End-to-end on ApplicationCenter: zero directory, zero record, zero receipt written.
@@ -127,7 +122,7 @@ public sealed partial class CenterScenarios
                 [PluginArtifactArchive.ManifestPath] = System.Text.Encoding.UTF8.GetBytes(badManifest),
                 ["panel.html"] = System.Text.Encoding.UTF8.GetBytes("<!doctype html><html><body>bad</body></html>")
             });
-            var packErr = Refused(() => LocalKey.Pack(home, snapshot, HostFacts.Open, owner: true));
+            var packErr = Refused(() => LocalKey.Pack(home, snapshot, HostFacts.Current, owner: true));
             Assert.Equal("TERMINAL_TAKEOVER_FORBIDDEN", packErr.Code);
 
             // Unmarked provider for terminal IS admitted, leaves workbench terminal built-in, and manual confirm is refused.

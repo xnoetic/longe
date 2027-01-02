@@ -85,7 +85,16 @@ public sealed class ExternalAgUiConsumer(
     HttpClient? httpClient = null,
     TimeProvider? timeProvider = null)
 {
-    private readonly HttpClient http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+    // R-69. A confirmation never follows a redirect or shares cookies between registrations.
+    private static readonly HttpClient LoopbackClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+    }) { Timeout = Timeout.InfiniteTimeSpan };
+    private readonly HttpClient http = httpClient ?? LoopbackClient;
+    private readonly object gate = new();
+    private readonly HashSet<(string Session, string Run)> confirmedRuns = [];
+    private readonly CancellationTokenSource lifetime = new();
+    internal void Close() => lifetime.Cancel();
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, ExternalAgUiEndpoint> endpoints = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<ExternalAgUiDisplayRecord>> transcriptsBySession = new(StringComparer.Ordinal);
@@ -104,13 +113,9 @@ public sealed class ExternalAgUiConsumer(
         parsed = null;
         if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
             return false;
-        if (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            parsed = uri;
-            return true;
-        }
-        if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            (uri.IsLoopback || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)))
+        // Public services need an independent egress decision. The current desktop pilot is loopback only.
+        if (uri.Scheme is "http" or "https" && uri.IsLoopback &&
+            string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Fragment) && string.IsNullOrEmpty(uri.Query))
         {
             parsed = uri;
             return true;
@@ -125,14 +130,20 @@ public sealed class ExternalAgUiConsumer(
             throw new DeskError("DENIED");
         if (string.IsNullOrWhiteSpace(endpoint.Id) || string.IsNullOrWhiteSpace(endpoint.Name))
             throw new DeskError("BAD_INPUT");
-        if (!IsAllowedEndpointUrl(endpoint.EndpointUrl, out _))
+        if (!IsAllowedEndpointUrl(endpoint.EndpointUrl, out var destination) ||
+            (endpoint.Capabilities.Cancel && (!IsAllowedEndpointUrl(endpoint.Capabilities.StopEndpointPath, out var stop) ||
+                stop!.GetLeftPart(UriPartial.Authority) != destination!.GetLeftPart(UriPartial.Authority) ||
+                !endpoint.Capabilities.StopEndpointPath!.Contains("{threadId}", StringComparison.Ordinal) ||
+                !endpoint.Capabilities.StopEndpointPath.Contains("{runId}", StringComparison.Ordinal))))
             throw new DeskError("UNSAFE_ENDPOINT_URL");
         if (!string.Equals(endpoint.Capabilities.ProtocolVersion, AgUiProtocolConstants.SupportedProtocolVersion, StringComparison.Ordinal))
             throw new DeskError("UNSUPPORTED_AGUI_VERSION");
 
-        endpoints[endpoint.Id] = endpoint;
-        if (endpoint.Revoked || !endpoint.Enabled)
-            CancelActiveForEndpoint(endpoint.Id);
+        lock (gate)
+        {
+            if (endpoints.ContainsKey(endpoint.Id)) CancelActiveForEndpoint(endpoint.Id);
+            endpoints[endpoint.Id] = endpoint;
+        }
         return endpoint;
     }
 
@@ -140,11 +151,13 @@ public sealed class ExternalAgUiConsumer(
     {
         if (!fromTrustedSurface)
             throw new DeskError("DENIED");
-        if (!endpoints.TryGetValue(endpointId, out var existing))
-            return false;
-        endpoints[endpointId] = existing with { Revoked = true, Enabled = false };
-        CancelActiveForEndpoint(endpointId);
-        return true;
+        lock (gate)
+        {
+            if (!endpoints.TryGetValue(endpointId, out var existing)) return false;
+            endpoints[endpointId] = existing with { Revoked = true, Enabled = false };
+            CancelActiveForEndpoint(endpointId);
+            return true;
+        }
     }
 
     public IReadOnlyList<ExternalAgUiEndpoint> ListEndpoints() =>
@@ -245,17 +258,15 @@ public sealed class ExternalAgUiConsumer(
         }
 
         var remoteThreadId = string.IsNullOrWhiteSpace(request.RemoteThreadId)
-            ? $"ext_{request.SessionId}_{request.RunId}"
+            ? $"ext_{Guid.NewGuid():N}"
             : request.RemoteThreadId.Trim();
         var runKey = $"{request.SessionId}:{request.RunId}";
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (request.Timeout.HasValue)
-            linkedCts.CancelAfter(request.Timeout.Value);
+        using var timeout = new CancellationTokenSource(request.Timeout ?? TimeSpan.FromSeconds(30));
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token, lifetime.Token);
         var inFlight = new InFlightExternalRun(endpoint!, remoteThreadId, linkedCts);
-        activeRuns[runKey] = inFlight;
 
         // Strictly ONE message containing ONLY SelectedText — ZERO history, ZERO memories, ZERO local files!
-        var textElement = JsonDocument.Parse(JsonSerializer.Serialize(request.SelectedText)).RootElement.Clone();
+        var textElement = JsonSerializer.SerializeToElement(request.SelectedText, AgentJsonContext.Strict.String);
         var agUiReq = new AgUiClientRunRequest(
             ThreadId: remoteThreadId,
             RunId: request.RunId,
@@ -288,8 +299,19 @@ public sealed class ExternalAgUiConsumer(
         try
         {
             // Strictly 1 attempt, ZERO auto-retry on timeout/disconnect/malformed frame (R-69)!
-            var result = await client.RunAsync(agUiReq, endpoint.BearerTokenHeader, ClassifyIncomingFrame, linkedCts.Token).ConfigureAwait(false);
-            if (result.HttpStatusCode != 200)
+            Task<AgUiClientRunResult> pending;
+            lock (gate)
+            {
+                // One confirmed handoff per run. Registration changes and sends are ordered at the I/O boundary.
+                if (!endpoints.TryGetValue(endpoint.Id, out var current) || !ReferenceEquals(current, endpoint) ||
+                    linkedCts.IsCancellationRequested || !confirmedRuns.Add((request.SessionId, request.RunId)))
+                    throw new DeskError("DENIED");
+                activeRuns[runKey] = inFlight;
+                pending = client.RunAsync(agUiReq, endpoint.BearerTokenHeader, ClassifyIncomingFrame, linkedCts.Token);
+            }
+            var result = await pending.ConfigureAwait(false);
+            linkedCts.Token.ThrowIfCancellationRequested();
+            if (result.HttpStatusCode != 200 || result.HttpErrorCode is not null)
             {
                 record = new ExternalAgUiDisplayRecord(
                     SessionId: request.SessionId,
@@ -309,7 +331,7 @@ public sealed class ExternalAgUiConsumer(
                     OutboundAttempts: 1,
                     AutoRetried: false,
                     ErrorCode: result.HttpErrorCode ?? $"HTTP_{result.HttpStatusCode}",
-                    ErrorMessage: result.HttpErrorMessage ?? "外部 AG-UI 服务返回非成功状态。",
+                    ErrorMessage: "外部服务未返回可用的事件流。",
                     CompletedAtUtc: clock.GetUtcNow());
             }
             else if (result.IsRunError)
@@ -326,13 +348,13 @@ public sealed class ExternalAgUiConsumer(
                     StopStatus: "completed_error",
                     RemoteStopConfirmed: false,
                     TextContent: result.TextContent,
-                    Activities: result.Activities,
+                    Activities: [],
                     IgnoredUnsafeEvents: ignoredUnsafe,
                     LocalSideEffects: totalEffects,
                     OutboundAttempts: 1,
                     AutoRetried: false,
                     ErrorCode: result.ErrorCode,
-                    ErrorMessage: result.ErrorMessage,
+                    ErrorMessage: "外部服务未能完成回答，或未能核实结束回执。",
                     CompletedAtUtc: clock.GetUtcNow());
             }
             else
@@ -346,10 +368,10 @@ public sealed class ExternalAgUiConsumer(
                         continue;
                     // R-70 (#405): Only trusted Longe sources on completed runs with pinned valid Baici cards mount;
                     // untrusted third-party services, deltas, wrong catalogs, or incomplete runs fall back to plain text!
-                    var v = AgUiBaiciContract.ValidateCard(
+                    var v = AgUiBaiciContract.ValidateActivityContent(
                         sourceTrusted: endpoint.TrustedLongeSource,
                         isCompletedTurn: result.IsProtocolSuccess,
-                        cardJson: act.ContentJson,
+                        contentJson: act.ContentJson,
                         isDelta: act.IsDelta);
                     if (v.Valid)
                         validBaici.Add(act.ContentJson);
@@ -369,7 +391,7 @@ public sealed class ExternalAgUiConsumer(
                     StopStatus: result.IsCancelled ? "remote_confirmed_stopped" : "completed",
                     RemoteStopConfirmed: result.IsCancelled,
                     TextContent: result.TextContent,
-                    Activities: result.Activities,
+                    Activities: [],
                     IgnoredUnsafeEvents: ignoredUnsafe,
                     LocalSideEffects: totalEffects,
                     OutboundAttempts: 1,
@@ -383,7 +405,7 @@ public sealed class ExternalAgUiConsumer(
         }
         catch (OperationCanceledException)
         {
-            var timedOut = request.Timeout.HasValue && !ct.IsCancellationRequested && linkedCts.IsCancellationRequested;
+            var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
             record = new ExternalAgUiDisplayRecord(
                 SessionId: request.SessionId,
                 RunId: request.RunId,
@@ -427,12 +449,12 @@ public sealed class ExternalAgUiConsumer(
                 OutboundAttempts: 1,
                 AutoRetried: false,
                 ErrorCode: "EXTERNAL_DISCONNECTED",
-                ErrorMessage: $"外部 AG-UI 连接中断（未自动重试）：{ex.Message}",
+                ErrorMessage: "外部服务连接中断，未自动重试。",
                 CompletedAtUtc: clock.GetUtcNow());
         }
         finally
         {
-            activeRuns.TryRemove(runKey, out _);
+            activeRuns.TryRemove(new KeyValuePair<string, InFlightExternalRun>(runKey, inFlight));
         }
 
         var list = transcriptsBySession.GetOrAdd(request.SessionId, _ => []);
@@ -461,7 +483,8 @@ public sealed class ExternalAgUiConsumer(
                 sessionId, runId, "idle", LocalStopped: false, RemoteStopConfirmed: false, "当前无进行中的外部 AG-UI 接收。");
         }
 
-        await inFlight.Cts.CancelAsync().ConfigureAwait(false);
+        try { await inFlight.Cts.CancelAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) { return new(sessionId, runId, "idle", false, false, "接收已经结束。"); }
 
         if (inFlight.Endpoint.Capabilities.Cancel && !string.IsNullOrWhiteSpace(inFlight.Endpoint.Capabilities.StopEndpointPath))
         {
@@ -473,15 +496,26 @@ public sealed class ExternalAgUiConsumer(
                 using var stopReq = new HttpRequestMessage(HttpMethod.Post, stopUrl);
                 if (!string.IsNullOrWhiteSpace(inFlight.Endpoint.BearerTokenHeader))
                     stopReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", inFlight.Endpoint.BearerTokenHeader);
-                using var resp = await http.SendAsync(stopReq, ct).ConfigureAwait(false);
-                if (resp.IsSuccessStatusCode)
+                stopReq.Headers.TryAddWithoutValidation(AgUiProtocolConstants.ProtocolVersionHeader, inFlight.Endpoint.Capabilities.ProtocolVersion);
+                using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token);
+                cancel.CancelAfter(TimeSpan.FromSeconds(5));
+                Task<HttpResponseMessage> pending;
+                lock (gate)
+                {
+                    if (!endpoints.TryGetValue(inFlight.Endpoint.Id, out var current) || !ReferenceEquals(current, inFlight.Endpoint))
+                        return new(sessionId, runId, "local_reception_stopped", true, false, "已停止本机接收，外部服务已撤回。");
+                    pending = http.SendAsync(stopReq, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
+                }
+                using var resp = await pending.ConfigureAwait(false);
+                if (resp.StatusCode == System.Net.HttpStatusCode.OK &&
+                    await ConfirmsStopAsync(resp, inFlight.RemoteThreadId, runId, cancel.Token).ConfigureAwait(false))
                 {
                     return new ExternalAgUiStopOutcome(
                         sessionId, runId, "remote_confirmed_stopped", LocalStopped: true, RemoteStopConfirmed: true,
                         "已停止本机接收，且外部 AG-UI 服务确认已停止。");
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException)
             {
                 // Fall through cleanly to local_reception_stopped — never claim remote confirmed!
             }
@@ -490,6 +524,18 @@ public sealed class ExternalAgUiConsumer(
         return new ExternalAgUiStopOutcome(
             sessionId, runId, "local_reception_stopped", LocalStopped: true, RemoteStopConfirmed: false,
             "已停止本机接收；外部服务未支持或未确认远端停止（R-69）。");
+    }
+
+    private static async Task<bool> ConfirmsStopAsync(HttpResponseMessage response, string threadId, string runId, CancellationToken ct)
+    {
+        await response.Content.LoadIntoBufferAsync(64 * 1024, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false));
+        var e = doc.RootElement;
+        bool Equal(string key, string value) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() == value;
+        return e.ValueKind == JsonValueKind.Object && e.TryGetProperty("stopped", out var flag) && flag.ValueKind == JsonValueKind.True &&
+            Equal("status", "stopped") && (Equal("sessionId", threadId) || Equal("threadId", threadId)) &&
+            (e.TryGetProperty("runId", out _) ? Equal("runId", runId) :
+                e.TryGetProperty("taskId", out var task) && task.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(task.GetString()));
     }
 
     private void CancelActiveForEndpoint(string endpointId)

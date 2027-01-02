@@ -1,5 +1,8 @@
-/* S-10, S-17. Three tracks, a compact ledger and an independent inspector. */
-#trace{display:flex;flex-direction:column;flex:1;min-height:0;background:var(--paper);border-bottom:1px solid var(--hair);font-size:var(--text-sm)}
+/* S-10, S-17, D-142 (#459). Companion trajectory drawer for detached session windows without Host #projectPanel. */
+#trace{display:flex;flex-direction:column;flex:none;width:clamp(320px,42%,520px);min-height:0;background:var(--paper);border-left:1px solid var(--line);font-size:var(--text-sm);container:tracedrawer / inline-size}
+#traceDrawerHead{min-height:38px;padding:4px 8px 4px 12px;border-bottom:1px solid var(--hair);background:var(--sunken);flex:none}
+#traceDrawerHead b{font-size:var(--text-sm);font-weight:var(--weight-semibold)}
+#closeTraceDrawer{margin-left:auto;min-height:28px;width:28px;padding:0;color:var(--muted)}
 #traceTools{min-height:36px;border-bottom:1px solid var(--hair);padding:4px 10px;gap:2px;background:var(--paper)}
 #traceTools button{border-radius:6px;min-height:26px;gap:4px;padding:0 7px;font-size:var(--text-xs);color:var(--muted);flex:none}
 #traceTools button[aria-pressed=true]:not(:disabled){background:var(--hover);color:var(--ink)}
@@ -87,12 +90,17 @@ mark{background:#ffdf96;color:#472607;border-radius:2px}
 .fieldValue{color:var(--positive);user-select:text}
 .codebox .fieldSwitch{width:auto;min-height:26px;padding:0 8px;border-radius:6px;font-size:var(--text-xs)}
 .fieldSwitch[aria-pressed=true]{color:var(--accent);background:var(--tint)}
-@container desk (max-width:760px){
+@container tracedrawer (max-width:760px){
   #inspect{position:absolute;inset:0 0 0 auto;width:min(100%,375px);box-shadow:var(--shadow);z-index:2}
   #traceTools button{padding-inline:4px}
   #detailTabs{flex-wrap:wrap;row-gap:0;column-gap:12px;max-height:70px}
+  /* With enough height the records stay in reach, as in the Host panel. */
+  @media (min-height:520px){
+    #ledger{flex-direction:column}
+    #inspect{position:static;width:auto;height:58%;border-left:0;border-top:1px solid var(--line);box-shadow:none}
+  }
 }
-@container desk (max-width:475px){
+@container tracedrawer (max-width:475px){
   #traceTools button svg{display:none}
   #traceTools #prevHit svg,#traceTools #nextHit svg{display:block}
   #traceTools{padding-inline:4px}
@@ -102,4 +110,7 @@ mark{background:#ffdf96;color:#472607;border-radius:2px}
   #rows td:last-child{font-size:var(--text-xs)}
   #detailTabs{gap:11px}
   .toolSummary{grid-template-columns:minmax(0,1fr) 10px minmax(0,1fr)}
+}
+@media (max-width:760px){
+  #trace{position:absolute;inset:0 0 0 auto;width:min(100%,420px);box-shadow:var(--shadow);z-index:5}
 }

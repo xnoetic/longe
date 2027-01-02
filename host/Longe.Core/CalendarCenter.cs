@@ -112,13 +112,15 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    public bool IsCalendarJournalReadWired(string userKey)
+    // R-67. Reminder wiring transports the search, but is not a grant to read the journal.
+    public ResourceProviderInfo? CalendarJournalReader(string userKey)
     {
         var calId = BundledCalendarIdentity();
-        if (calId == null || !IsKey(userKey)) return false;
-        var calKey = Key(calId);
-        return ResourceProviders(userKey).Any(p => p.AppKey == calKey && p.Usable);
+        if (calId == null || !IsKey(userKey)) return null;
+        return ResourceProviders(userKey).FirstOrDefault(p => p.AppIdentity == calId && p.Usable && p.DefaultReadEnabled);
     }
+
+    public bool IsCalendarJournalReadWired(string userKey) => CalendarJournalReader(userKey) != null;
 
     public async Task<JsonElement> CallCalendarWiringAsync(
         string userKey,
