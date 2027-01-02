@@ -77,6 +77,11 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
         lock (gate) return new(Load().Select(x => x.Summary()).ToArray());
     }
 
+    internal KeptSurface[] ListRecords()
+    {
+        lock (gate) return Load();
+    }
+
     internal SurfaceDetail Read(string? id)
     {
         var item = ReadRecord(id);
@@ -108,7 +113,9 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
         }
     }
 
-    internal SurfaceSummary DismissPrompt(SurfaceRequest input)
+    internal SurfaceSummary DismissPrompt(SurfaceRequest input) => DismissPromptRecord(input).Summary();
+
+    internal KeptSurface DismissPromptRecord(SurfaceRequest input)
     {
         lock (gate)
         {
@@ -123,11 +130,13 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
                 items[index] = item with { PromptDismissed = true };
                 Commit(items);
             }
-            return items[index].Summary();
+            return items[index];
         }
     }
 
-    internal SurfaceSummary Keep(SurfaceRequest input, string ui)
+    internal SurfaceSummary Keep(SurfaceRequest input, string ui) => KeepRecord(input, ui).Summary();
+
+    internal KeptSurface KeepRecord(SurfaceRequest input, string ui)
     {
         if (!ValidTitle(input.Title) || !ValidRequestId(input.RequestId)) throw new HostError("BAD_INPUT",400);
         lock (gate)
@@ -136,14 +145,16 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
             var items = Load();
             var title = input.Title!.Trim();
             if (items.FirstOrDefault(x => x.RequestId == input.RequestId) is { } prior)
-                return prior.Title == title && prior.Ui == ui ? prior.Summary() : throw new HostError("STALE");
+                return prior.Title == title && prior.Ui == ui ? prior : throw new HostError("STALE");
             var item = new KeptSurface(Guid.NewGuid().ToString("N"),title,1,ui,input.RequestId!);
             Commit([item, ..items]);
-            return item.Summary();
+            return item;
         }
     }
 
-    internal SurfaceSummary Update(SurfaceRequest input)
+    internal SurfaceSummary Update(SurfaceRequest input) => UpdateRecord(input).Summary();
+
+    internal KeptSurface UpdateRecord(SurfaceRequest input)
     {
         lock (gate)
         {
@@ -155,13 +166,13 @@ internal sealed class SurfaceStore(string home, StorageHealth health)
             if (input.Action == "remove")
             {
                 Commit(items.Where(x => x.Id != input.Id).ToArray());
-                return item.Summary();
+                return item;
             }
             if (input.Action != "save" || input.State == null) throw new HostError("BAD_INPUT",400);
             var updated = GeneratedUiValidator.CopyWithValues(item.Ui,input.State);
             items[index] = item with { Revision = item.Revision + 1, Ui = updated };
             Commit(items);
-            return items[index].Summary();
+            return items[index];
         }
     }
 }

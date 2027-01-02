@@ -6,7 +6,7 @@ namespace Longe.Whiteboard.Worker;
 
 internal sealed partial class WhiteboardStore
 {
-    // R-14, R-104. Only the Host can attach this verified workbench identity and proxy flag.
+    // R-14, R-104, D-150. Only the Host can attach this verified workbench identity and proxy flag.
     // TransferSurface runs under the same gate as page edits and deletion.
     private object TransferSurface(WorkerRequest request)
     {
@@ -18,13 +18,47 @@ internal sealed partial class WhiteboardStore
             return new { boards = Live(files.Index).Where(b => b.Revision > 0).Select(b => new { b.Id, b.Name, b.Revision }) };
 
         var input = request.Input;
-        var target = Live(Text(input, "boardId"));
         var requestId = Text(input, "requestId");
         var title = Text(input, "title").Trim();
+        var createBoard = Flag(input, "createBoard");
         if (requestId.Length is 0 or > 96 || requestId.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_')) ||
-            Number(input, "base") is not > 0 || title.Length is 0 or > 512 || title.Any(char.IsControl))
+            title.Length is 0 or > 512 || title.Any(char.IsControl))
             throw new Refused("bad_input");
         var ui = DecodeSurface(input);
+
+        if (createBoard)
+        {
+            if (Text(input, "boardId").Length > 0 || Number(input, "base") != null)
+                throw new Refused("bad_input");
+            var boardName = Name(input, "boardName");
+            // Deterministic id from requestId guarantees idempotent replay without creating a duplicate board.
+            var newBoardId = "b-" + Digest("board", requestId)[..12];
+            var newCardId = "c-" + Digest(newBoardId, requestId)[..32];
+            var newReceipt = Digest(newCardId, Text(input, "title"), ui);
+            if (files.Index.Boards.FirstOrDefault(b => b.Id == newBoardId) is { } existingBoard)
+            {
+                if (existingBoard.DeletedAt != null || existingBoard.Name != boardName) throw new Refused("conflict");
+                using var existingDoc = JsonDocument.Parse(Content(existingBoard));
+                foreach (var cardItem in existingDoc.RootElement.GetProperty("cards").EnumerateArray())
+                {
+                    if (Text(cardItem, "id") == newCardId && Text(cardItem, "kind") == "surface" &&
+                        Text(cardItem, "receipt") == newReceipt)
+                        return new { boardId = existingBoard.Id, revision = existingBoard.Revision, cardId = newCardId };
+                }
+                throw new Refused("conflict");
+            }
+            Room();
+            var newCard = JsonSerializer.SerializeToUtf8Bytes(
+                new { id = newCardId, kind = "surface", title, ui, receipt = newReceipt, x = -220, y = -208, w = 440, h = 416 }, Wire);
+            var newContent = AppendCard(Blank, newCard, false);
+            var now = Stamp(DateTimeOffset.Now);
+            Store(new() { Id = newBoardId, Name = boardName, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = 1, Surfaces = 1, Sensitivity = "public" }, newContent);
+            return new { boardId = newBoardId, revision = 1, cardId = newCardId };
+        }
+
+        if (Text(input, "boardName").Length > 0 || Number(input, "base") is not > 0)
+            throw new Refused("bad_input");
+        var target = Live(Text(input, "boardId"));
         var current = Content(target);
         using var doc = JsonDocument.Parse(current);
         var cards = doc.RootElement.GetProperty("cards");

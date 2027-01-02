@@ -22,7 +22,7 @@
     "entry": "Longe.Whiteboard.Worker.dll",
     "operations": [
       { "name": "surfaceBoards", "effect": "read", "input": [], "output": ["boards", "refused"] },
-      { "name": "receiveSurface", "effect": "write", "input": ["boardId", "base", "requestId", "title", "payload"], "output": ["boardId", "revision", "cardId", "refused"] },
+      { "name": "receiveSurface", "effect": "write", "input": ["boardId", "base", "createBoard", "boardName", "requestId", "title", "payload"], "output": ["boardId", "revision", "cardId", "refused"] },
       { "name": "validateSurface", "effect": "read", "input": ["payload"], "output": ["valid", "refused"] },
       { "name": "state", "effect": "read", "input": [], "output": ["boards", "deleted", "active", "prefs", "repaired", "refused"] },
       { "name": "readBoard", "effect": "read", "input": ["boardId", "revision", "offset"], "output": ["board", "chunk", "total", "next", "refused"] },

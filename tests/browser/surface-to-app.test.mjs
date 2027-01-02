@@ -66,11 +66,10 @@ async function keepSurface(page,section,title){
 
 async function openKeptItem(page,title){
   await expandDesk(page)
-  await page.locator('#keptSurfaces').click()
+  const card=page.locator('#deskband .deskTiles .deskSurfaceTile').filter({hasText:title})
+  await card.waitFor()
+  await card.locator('.deskOpen').click()
   const modal=hostModal(page)
-  const item=modal.locator('.keptOpen').filter({hasText:title})
-  await item.waitFor()
-  await item.click()
   const frame=modal.frameLocator('iframe#keptFrame')
   await frame.locator('.slab').waitFor()
   return {modal,frame}
@@ -197,7 +196,7 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   await page.locator('#list .row',{hasText:'方案与待办'}).waitFor({timeout:20000})
   await page.locator('#opened button',{hasText:'Agent 工作台'}).click()
   await expandDesk(page)
-  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
+  await page.locator('#deskband .deskTiles .deskTile:not(.deskSurfaceTile) .deskOpen').filter({hasText:'方案与待办'}).click()
   const installedFrame=app(page)
   await installedFrame.locator('main#v .slab').waitFor({timeout:20000})
   await settled(page)
@@ -221,7 +220,7 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   }
 
   // A-207: the last edit is not lost when the whole window goes away right after it.
-  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
+  await page.locator('#deskband .deskTiles .deskTile:not(.deskSurfaceTile) .deskOpen').filter({hasText:'方案与待办'}).click()
   await installedFrame.locator('main#v .slab').waitFor()
   await settled(page)
   await installedFrame.locator('.chk label').filter({hasText:'预约办理'}).click()
@@ -230,7 +229,7 @@ test('D-140 / S-117 S-118: 3-open prompt, read-only exclusion, mechanical pack, 
   down()
   const reopened=await launch()
   await expandDesk(reopened)
-  await reopened.locator('#deskband .deskTiles .deskOpen').filter({hasText:'方案与待办'}).click()
+  await reopened.locator('#deskband .deskTiles .deskTile:not(.deskSurfaceTile) .deskOpen').filter({hasText:'方案与待办'}).click()
   const againFrame=app(reopened)
   await againFrame.locator('main#v .slab').waitFor({timeout:20000})
   assert.equal(await againFrame.locator('.chk input').first().isChecked(),true,'checklist edit must persist across cold restart')
@@ -268,7 +267,7 @@ test('A-207: saved content that cannot be drawn opens with the packed values and
   })
   await page.locator('#opened button',{hasText:'Agent 工作台'}).click()
   await expandDesk(page)
-  await page.locator('#deskband .deskTiles .deskOpen').filter({hasText:'月供'}).click()
+  await page.locator('#deskband .deskTiles .deskTile:not(.deskSurfaceTile) .deskOpen').filter({hasText:'月供'}).click()
   const frame=app(page)
   await frame.locator('main#v .slab input[type=range]').waitFor()
   await waitText(frame.locator('#s'),'改动不会保存')

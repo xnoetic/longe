@@ -1010,6 +1010,111 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
+    // R-14, R-104, D-150, A-18. Creating a board directly from "送到白板" is atomic and idempotent on retry.
+    [Fact]
+    public async Task A18_D150_ReceiveSurfaceCreatesNewBoardAtomicallyAndReplaysIdempotently()
+    {
+        await using var host = await StartHostAsync(withWorkbench: true);
+        var wbKey = AppKey(host.Center, "ai.longe.workbench");
+        var wbIdentity = host.Center.BundledWorkbenchIdentity()!;
+        var wbOpen = await host.Center.OpenAsync(wbKey);
+        const string validUi = """
+            {"version":"1.0","createSurface":{
+              "surfaceId":"loan-new-board",
+              "catalogId":"https://raw.githubusercontent.com/xnoetic/longe-ui/main/catalog/catalog.json",
+              "dataModel":{"w":90},
+              "components":[{"id":"root","component":"Column","children":["amount"]},
+                {"id":"amount","component":"Slider","label":"贷款金额","unit":"万元","min":20,"max":300,"step":5,"value":{"@path":"/w"}}]}}
+            """;
+        var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(validUi));
+
+        // Starts with zero boards; surfaceBoards returns an empty array cleanly.
+        var initialBoards = await host.Center.SurfaceBoardAsync(null, null, false, JsonSerializer.SerializeToElement(new { }, Relaxed), CancellationToken.None);
+        AssertNotRefused(initialBoards);
+        Assert.Empty(initialBoards.GetProperty("boards").EnumerateArray());
+
+        // Reject mutually exclusive or invalid inputs without creating any board.
+        var badBoth = await host.Center.SurfaceBoardAsync(wbIdentity, wbOpen.Generation, true, JsonSerializer.SerializeToElement(new
+        {
+            boardId = "b-0123456789ab",
+            @base = 1,
+            createBoard = true,
+            boardName = "冲突",
+            requestId = "req-bad-both",
+            title = "月供试算",
+            payload
+        }, Relaxed), CancellationToken.None);
+        Assert.Equal("bad_input", RefusedBy(badBoth));
+
+        var badName = await host.Center.SurfaceBoardAsync(wbIdentity, wbOpen.Generation, true, JsonSerializer.SerializeToElement(new
+        {
+            createBoard = true,
+            boardName = "   ",
+            requestId = "req-bad-name",
+            title = "月供试算",
+            payload
+        }, Relaxed), CancellationToken.None);
+        Assert.Equal("bad_name", RefusedBy(badName));
+
+        // Atomic createBoard + receiveSurface succeeds with zero prior boards.
+        var delivered = await host.Center.SurfaceBoardAsync(wbIdentity, wbOpen.Generation, true, JsonSerializer.SerializeToElement(new
+        {
+            createBoard = true,
+            boardName = "家装预算",
+            requestId = "req-create-1",
+            title = "月供试算",
+            payload
+        }, Relaxed), CancellationToken.None);
+        AssertNotRefused(delivered);
+        var createdBoardId = delivered.GetProperty("boardId").GetString()!;
+        var createdCardId = delivered.GetProperty("cardId").GetString()!;
+        Assert.StartsWith("b-", createdBoardId);
+        Assert.Equal(1, delivered.GetProperty("revision").GetInt32());
+
+        // Idempotent retry with the same requestId returns the exact same board and card without creating a second board.
+        var replay = await host.Center.SurfaceBoardAsync(wbIdentity, wbOpen.Generation, true, JsonSerializer.SerializeToElement(new
+        {
+            createBoard = true,
+            boardName = "家装预算",
+            requestId = "req-create-1",
+            title = "月供试算",
+            payload
+        }, Relaxed), CancellationToken.None);
+        AssertNotRefused(replay);
+        Assert.Equal(createdBoardId, replay.GetProperty("boardId").GetString());
+        Assert.Equal(createdCardId, replay.GetProperty("cardId").GetString());
+        Assert.Equal(1, replay.GetProperty("revision").GetInt32());
+
+        // Conflicting replay (same requestId, different boardName) is refused.
+        var conflict = await host.Center.SurfaceBoardAsync(wbIdentity, wbOpen.Generation, true, JsonSerializer.SerializeToElement(new
+        {
+            createBoard = true,
+            boardName = "另一块板",
+            requestId = "req-create-1",
+            title = "月供试算",
+            payload
+        }, Relaxed), CancellationToken.None);
+        Assert.Equal("conflict", RefusedBy(conflict));
+
+        // Verify exactly one board exists and contains the centered surface card.
+        var boardsAfter = await host.Center.SurfaceBoardAsync(null, null, false, JsonSerializer.SerializeToElement(new { }, Relaxed), CancellationToken.None);
+        var only = Assert.Single(boardsAfter.GetProperty("boards").EnumerateArray());
+        Assert.Equal(createdBoardId, only.GetProperty("id").GetString());
+        Assert.Equal("家装预算", only.GetProperty("name").GetString());
+        Assert.Equal(1, only.GetProperty("revision").GetInt32());
+
+        var page = await OpenBoardPageAsync(host.Center);
+        var (content, _) = await ReadBoardAsync(host.Center, page, createdBoardId);
+        using var doc = JsonDocument.Parse(content);
+        var card = Assert.Single(doc.RootElement.GetProperty("cards").EnumerateArray());
+        Assert.Equal(createdCardId, card.GetProperty("id").GetString());
+        Assert.Equal("surface", card.GetProperty("kind").GetString());
+        Assert.Equal("月供试算", card.GetProperty("title").GetString());
+        Assert.Equal(-220, card.GetProperty("x").GetInt32());
+        Assert.Equal(-208, card.GetProperty("y").GetInt32());
+        host.Center.LeaveWiring(page);
+    }
+
     private string PrivateDir => Path.Combine(home, "bundled-ai.longe.baiban-v1", "private");
 
     private sealed class Host(HostRuntime runtime, BuiltinServices services, ApplicationCenter center) : IAsyncDisposable
