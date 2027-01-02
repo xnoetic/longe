@@ -3272,12 +3272,13 @@ function askPageFlush(page, { closing = false } = {}) {
     if (!page.flushWaiters) page.flushWaiters = new Map()
     let settled = false, acknowledged = false, waitedForWrite = false
     const onTimeout = () => {
-      // A-190, A-192. Once the page answered, a pending Host write is not a
-      // failed handshake. Wait for this one bounded API call and its message.
+      // A-190, A-192. A pending Host write is bounded by api() timeout, not a
+      // failed handshake (even if debounce started it before flushAck arrived).
+      // Wait for this one bounded API call and allow activeTimeoutMs for flushReply.
       // Native shutdown has a separate deadline and must get our result first.
-      if (closing && acknowledged && !waitedForWrite && page.draftWrite && !page.expired) {
+      if (closing && !waitedForWrite && page.draftWrite && !page.expired) {
         waitedForWrite = true
-        const delivered = () => { if (!settled) timer = setTimeout(onTimeout, timeoutMs) }
+        const delivered = () => { if (!settled) timer = setTimeout(onTimeout, activeTimeoutMs) }
         page.draftWrite.then(delivered, delivered)
         return
       }

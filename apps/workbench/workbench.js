@@ -530,21 +530,24 @@ async function list() {
   if(!aborted&&sessions.some(r=>r.busy&&r.session!==session))watching=setTimeout(()=>list().catch(()=>{}),2000)
   return sessions
 }
+let closingFlush=false
 async function ensureSession(closing=false) {
+  if(closing)closingFlush=true
   if(creating)return creating
   if(session)return
   creating=(async()=>{
     const target=id(),before=edits
-    const initialDraft=closing&&dirty&&!state?.memory?.incognito?input.value:undefined
+    const initialDraft=dirty&&!state?.memory?.incognito&&!spacePaused()?input.value:undefined
     const receipt=await call('create',{session:target,agent:preferredAgent,initialDraft})
     session=target
     if(initialDraft!==undefined&&Number.isSafeInteger(receipt.draftVersion)){
       version=receipt.draftVersion
       if(edits===before)dirty=false
-      reportDraftState()
+      actions()
     }
-    // A-192. Share the creation slot on rapid close, without waiting for a UI round-trip.
-    if(closing)schedule()
+    // A-192. Share the creation slot on rapid close (even when debounce started create first),
+    // without waiting for an extra snapshot round-trip.
+    if(closing||closingFlush)schedule()
     else await fresh()
   })().finally(()=>{creating=null})
   await creating
@@ -1284,17 +1287,20 @@ bindTaskBoard()
 if(!Longe.checking)Longe.provide({'ai.longe.workbench.ask@1':{offer:offerMaterial}})
 // D-127, R-103. Flush any pending composer draft before page close (bounded by shell).
 Longe.draft?.onFlush(async()=>{
-  if(dirty&&!state?.memory?.incognito&&!conflict&&!pending&&!aborted&&!spacePaused()){
-    try{
-      const before=edits
-      await flush(false,true)
-      // One more write if the user typed again while the previous revision was in flight.
-      if(dirty&&before!==edits)await flush(false,true)
-    }catch(e){if(e?.message==='STORAGE_PAUSED')spaceRefused()}
-  }
-  // A-190. A pending send or a conflict prevents autosaving, not editing the next message.
-  if(reportDraftState())return {saved:false,hasUnsaved:true,reason:spacePaused()?'STORAGE_PAUSED':aborted?'OFFLINE':'UNAVAILABLE'}
-  return {saved:true,hasUnsaved:false,reason:null}
+  closingFlush=true
+  try{
+    if(dirty&&!state?.memory?.incognito&&!conflict&&!pending&&!aborted&&!spacePaused()){
+      try{
+        const before=edits
+        await flush(false,true)
+        // One more write if the user typed again while the previous revision was in flight.
+        if(dirty&&before!==edits)await flush(false,true)
+      }catch(e){if(e?.message==='STORAGE_PAUSED')spaceRefused()}
+    }
+    // A-190. A pending send or a conflict prevents autosaving, not editing the next message.
+    if(reportDraftState())return {saved:false,hasUnsaved:true,reason:spacePaused()?'STORAGE_PAUSED':aborted?'OFFLINE':'UNAVAILABLE'}
+    return {saved:true,hasUnsaved:false,reason:null}
+  }finally{closingFlush=false}
 })
 Longe.ready()
 if(!Longe.checking)guard(boot)()
