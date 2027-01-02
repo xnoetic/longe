@@ -353,7 +353,7 @@ public sealed partial class AgentDesk
             if (!input.All) throw new DeskError("CAPACITY");
             try
             {
-                var condensed=ContextView.Compact(s,rows,effectiveMaxInputTokens:RetainWindowTokensOf(trialSnapshot));
+                var condensed=ContextView.Compact(s,rows,effectiveMaxInputTokens:RetainWindowTokensOf(trialSnapshot),projectRoot:PresentRoot(s));
                 SetHistory(trial,[new(s.Seq+1,"summary",condensed.Text),..rows[^condensed.RetainedCount..]],compacted:true);
             }
             catch (DeskError) { throw new DeskError("CAPACITY"); }
@@ -884,6 +884,7 @@ public sealed partial class AgentDesk
     {
         if (!active.TryGetValue(input.Session,out var job) || job.Id!=input.Task) throw new DeskError("STALE");
         Cancel(job,"USER_STOP");
+        StopLeadWithTurnLocked(job.Session);
         return new PhaseView(job.Session.Phase);
     }
 
