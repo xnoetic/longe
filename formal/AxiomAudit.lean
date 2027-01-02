@@ -1041,6 +1041,11 @@ import Formal
 #print axioms Formal.Workbench.MaterialCard.exact_segment
 #print axioms Formal.Workbench.MaterialCard.no_click
 #print axioms Formal.Workbench.MaterialCard.invalid
+#print axioms Formal.Workbench.GeneratedUi.offered_iff
+#print axioms Formal.Workbench.GeneratedUi.draw_iff
+#print axioms Formal.Workbench.GeneratedUi.stopped
+#print axioms Formal.Workbench.GeneratedUi.once_only
+#print axioms Formal.Workbench.GeneratedUi.fallback
 
 -- M15-11 (#339 Part 2) Manuscript Typeset Consent, File-Based Relay Gate, Agent Write-Grant & Publish Separation (Host R-94, Shiye R-21, Workbench R-65)
 #print axioms Formal.ManuscriptTypeset.validateStagedFile_eq_admit_iff

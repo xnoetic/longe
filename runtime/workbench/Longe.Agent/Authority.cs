@@ -333,14 +333,14 @@ public sealed partial class AgentDesk
         var references=input.All ? ContextView.Candidates(s).Select(x=>x.Seq).ToArray() : input.References;
         var rows=input.All ? ContextView.Authorized(s,s.Seq,references) : ContextView.Select(s,input.References);
         var editor=ReadEditor();
-        var snapshot=ResolveSnapshot(model,grant,false,editor);
+        var snapshot=ResolveSnapshot(model,grant,false,editor,executor:s.Executor,uiSession:s);
         ValidateModel(model,snapshot,grant,false,s.Id);
         // A group is measured on its roomiest currently available source; the one a task starts on is checked again then.
         var trialModel=model is GroupModel bundle ?
             bundle.Active.Where(x=>providers?.BlockOf(x)==null).MaxBy(x=>x.Profile.Capacity) ??
             bundle.Active.MaxBy(x=>x.Profile.Capacity) ?? model : model;
-        var trialSnapshot=ReferenceEquals(trialModel,model) ? snapshot : ResolveSnapshot(trialModel,grant,false,editor);
-        var trial=new Job(s,Wire.Id(),grant,trialModel,trialSnapshot,s.Draft,false,"");
+        var trialSnapshot=ReferenceEquals(trialModel,model) ? snapshot : ResolveSnapshot(trialModel,grant,false,editor,executor:s.Executor,uiSession:s);
+        var trial=new Job(s,Wire.Id(),grant,trialModel,trialSnapshot,s.Draft,false,"") { DesktopUi=DesktopUi && s.Executor=="longe" };
         SetHistory(trial,rows);
         if (!Fits(trial,trial.NextTurn()))
         {
@@ -597,7 +597,7 @@ public sealed partial class AgentDesk
                 ?? throw new DeskError("FOLDER");
             var execWeb=WebFor(s,execModel,"longe",null);
             var execBundledReadApps=BundledReadProvidersFor(s,execModel,"longe");
-            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps);
+            var execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps,uiSession:s);
             ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
             acceptedPlanRecord=new ProjectPlanRecord(wait.Id,wait.ProjectPlanDigest!,wait.PlanSeq,
                 planDraft.Goal,planDraft.Criteria,planDraft.OutOfScope,planDraft.PlannedFiles,
@@ -615,15 +615,16 @@ public sealed partial class AgentDesk
             {
                 var dialogue=group.Profile.Dialogue && execSnapshot.Capabilities.ToolCalling.Availability!=CapabilityAvailability.Unavailable;
                 var activeProject=dialogue ? execProject : null;
-                var instruction=Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord,webTools:execWeb!=null,bundledReadApps:execBundledReadApps);
+                var generatedUi=GeneratedUiTools.Offered(DesktopUi,group,s,"longe",false,null,activeProject);
+                var instruction=Contracts.Instruction(Stage.Answer,job.Grant,null,null,dialogue,activeProject,null,"longe",acceptedPlanRecord,webTools:execWeb!=null,bundledReadApps:execBundledReadApps,generatedUi:generatedUi);
                 if (execPinned is { PinnedBlock.Length:>0 }) instruction+="\n\n"+execPinned.PinnedBlock;
                 var estimate=AdmissionMeter(s,group,instruction,
-                    Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps),
+                    Contracts.Tools(Stage.Answer,job.Grant,null,dialogue,activeProject,false,"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps,generatedUi:generatedUi),
                     History(s,view),execText,out execClock);
                 execModel=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                     0,s.Effort,estimate:estimate);
                 execBundledReadApps=BundledReadProvidersFor(s,execModel,"longe");
-                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps);
+                execSnapshot=ResolveSnapshot(execModel,job.Grant,write:false,editor,project:execProject,executor:"longe",hasActivePlan:true,webTools:execWeb!=null,bundledReadApps:execBundledReadApps,uiSession:s);
                 ValidateModel(execModel,execSnapshot,job.Grant,write:false,s.Id);
                 var resolvedMaxIn=EffectiveMaxInputOf(execSnapshot);
                 execPinned=!s.Tutorial && execModel.Profile.Dialogue
@@ -634,7 +635,7 @@ public sealed partial class AgentDesk
             execFingerprint=Wire.Digest(new PlanExecFingerprintPayload(s.Id,execReqId,wait.Id,wait.ProjectPlanDigest,nextMode,s.Model));
             execJob=new Job(s,Wire.Id(),job.Grant,execModel,execSnapshot,execText,write:false,editor.Revision,
                 project:execProject,executor:"longe",pinnedInstructions:execPinned,activePlan:acceptedPlanRecord,
-                guardSettings:binding.GuardSettings?.Invoke(),bundledReadApps:execBundledReadApps) { Web=execWeb, Clock=execClock };
+                guardSettings:binding.GuardSettings?.Invoke(),bundledReadApps:execBundledReadApps) { Web=execWeb, Clock=execClock, DesktopUi=DesktopUi };
             execSummary=Prepare(execJob,view,ignoreBusy:true);
             execModel.Preflight(execJob.NextTurn());
         }
