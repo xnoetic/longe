@@ -561,14 +561,14 @@ public sealed partial class ApplicationCenter
             if (string.IsNullOrWhiteSpace(OfficialGitHubClientId) ||
                 string.Equals(declaredSlot.ClientId, WellKnownAccountProviders.UnconfiguredClientIdPlaceholder, StringComparison.Ordinal))
                 throw new HostError("GITHUB_APP_UNCONFIGURED", 503);
+            // R-112: one client id for the whole life of the login. Asking with one id and polling or refreshing
+            // with another would leave a credential that can never be renewed.
+            if (!string.Equals(declaredSlot.ClientId, OfficialGitHubClientId, StringComparison.Ordinal))
+                throw new HostError("ACCOUNT_PROVIDER_APP_FORBIDDEN", 403);
         }
 
-        var effectiveClientId = isProdGitHub && !devMapped && !string.IsNullOrWhiteSpace(OfficialGitHubClientId)
-            ? OfficialGitHubClientId
-            : declaredSlot.ClientId;
-
         var exchange = TokenExchange();
-        var device = await exchange.StartDeviceAuthorizationAsync(provider, effectiveClientId, cancellationToken)
+        var device = await exchange.StartDeviceAuthorizationAsync(provider, declaredSlot.ClientId, cancellationToken)
             .ConfigureAwait(false);
 
         var now = NetworkClock.GetUtcNow();
