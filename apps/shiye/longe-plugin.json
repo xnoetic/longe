@@ -97,7 +97,9 @@
       { "name": "typesetResult", "effect": "read", "input": ["manuscriptId", "volumeId", "from"], "output": ["revision", "hasResult", "ok", "stale", "manuscriptDigest", "currentDigest", "formatVersion", "checkedAt", "destinationId", "destinationOrigin", "accountDisplayName", "issues", "issueCount", "previews", "previewVolumeId", "previewHtml", "next", "totalLength", "refused", "detail"] },
       { "name": "stageManuscriptPublish", "effect": "write", "input": ["manuscriptId"], "output": ["file", "digest", "bytes", "manuscriptDigest", "refused", "detail"] },
       { "name": "manuscriptPublishDigest", "effect": "read", "input": ["manuscriptId"], "output": ["manuscriptId", "title", "author", "manuscriptDigest", "volumeCount", "typesetOk", "typesetDigest", "publishReceipt", "refused", "detail"] },
-      { "name": "savePublishReceipt", "effect": "write", "input": ["manuscriptId", "clear", "receipt", "updateLastPublished"], "output": ["ok", "revision", "publishReceipt", "refused", "detail"] }
+      { "name": "savePublishReceipt", "effect": "write", "input": ["manuscriptId", "clear", "receipt", "updateLastPublished"], "output": ["ok", "revision", "publishReceipt", "refused", "detail"] },
+      { "name": "saveNoteSuban", "effect": "write", "input": ["bookId", "noteId", "chunk", "offset", "total", "uploadId", "commit"], "output": ["ok", "revision", "uploadId", "stale", "refused", "detail"] },
+      { "name": "noteSuban", "effect": "read", "input": ["bookId", "noteId", "script", "from"], "output": ["revision", "hasResult", "stale", "currentDigest", "noteDigest", "agentId", "agentLabel", "profile", "profileLabel", "bodyClass", "sourceChars", "renderedChars", "exactTextPreserved", "features", "typesetAt", "html", "markdown", "next", "totalLength", "refused", "detail"] }
     ]
   }
 }

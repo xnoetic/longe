@@ -1,14 +1,23 @@
 // S-1, S-2, S-11, S-12. Secondary inspector and composer commands share
 // the same trusted operations as the corresponding visible buttons.
-// D-42. The project right sidebar (Terminal, Files, Session Details, Deliverables) lives in the
-// trusted Host shell. This page forwards panel open requests ('files' | 'info' | 'results') and
-// pushes a read-only summary snapshot for the active session.
+// D-42, D-142 (#459). The project right sidebar (Terminal, Files, Trace, Session Details, Deliverables) lives in the
+// trusted Host shell. This page forwards panel open requests ('files' | 'trace' | 'info' | 'results') and
+// pushes read-only summary and trace snapshots for the active session.
 let sideVersion='',stopPress
-function openPanel(which='info'){
-  if(!['files','info','results'].includes(which))which='info'
+function openPanel(which='info',options){
+  if(!['files','trace','info','results'].includes(which))which='info'
+  if(which==='trace'){
+    if(useHostTrace()){
+      syncHostTrace(true)
+      Longe.panel?.('trace',options)
+    }else{
+      showView('trace',options?.focus!==false)
+    }
+    return
+  }
   sideVersion=''
   renderPanel()
-  Longe.panel?.(which)
+  Longe.panel?.(which,options)
 }
 function closePanel(){}
 function initPanel(){}
@@ -263,6 +272,7 @@ function addOptions(){
     null,
     {label:'会话详情',icon:'panel',action:()=>openPanel()},
     {label:'查看文件',icon:'folder',action:()=>openPanel('files')},
+    {label:'查看轨迹',icon:'trace',action:()=>openPanel('trace')},
     {label:'查看交付物',icon:'check',action:()=>openPanel('results')}
   ])
 }
@@ -558,8 +568,8 @@ function initControls(){
       e.preventDefault();$('organizer').close();return
     }
     if(document.querySelector('dialog[open],:popover-open'))return
-    if(e.key==='Escape'&&!$('inspect').hidden&&view==='trace'){e.preventDefault();collapseDetail();return}
-    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='f'&&view==='trace'&&e.target!==input){
+    if(e.key==='Escape'&&!useHostTrace()&&!$('inspect').hidden&&view==='trace'){e.preventDefault();collapseDetail();return}
+    if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='f'&&!useHostTrace()&&view==='trace'&&e.target!==input){
       e.preventDefault();$('searchTrace').focus();$('searchTrace').select();return
     }
     if(command){e.preventDefault();guard(runCommand)(command);return}

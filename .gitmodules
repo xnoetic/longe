@@ -1,0 +1,3 @@
+[submodule "vendor/suban"]
+	path = vendor/suban
+	url = https://github.com/xnoetic/suban.git

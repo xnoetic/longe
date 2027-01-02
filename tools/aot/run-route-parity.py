@@ -51,9 +51,11 @@ SECURITY_HEADERS = (
 POST_SAMPLES = {
     200: ("layout", "layout/restore", "windows/register", "windows/close",
           "ticket", "terminal/model", "terminal/sources", "preferences", "rail", "rail/groups",
-          "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void"),
+          "references/resolve", "storage/audit", "storage/recheck", "storage/scan", "void",
+          "shiye/suban/agent-preference"),
     400: ("developer", "developer/pack", "preview", "surfaces", "shiye/migrate", "shiye/capture/prepare", "shiye/capture",
           "shiye/typeset", "shiye/typeset/consent", "shiye/typeset/revoke", "shiye/typeset/status",
+          "shiye/suban/typeset",
           "publish/preflight", "publish/execute", "publish/reconcile", "publish/cancel",
           "publish/groups/prepare", "publish/groups/execute",
           "publish/withdraw/prepare", "publish/withdraw/execute",

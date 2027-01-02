@@ -18,6 +18,7 @@
 | 技能库 | 随附签名包和它的后台程序（`apps/skills-program.zip`），本机文件夹 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44）。页面只和自己的后台程序说话。后台程序只读 `~/.claude/skills` 等本机各 Agent 的技能文件夹和用户粘贴的路径，收进来的复制到自己的私有目录，不写别处，也不联网。 |
 | 日历 | 随附签名包和它的后台程序（`apps/calendar-program.zip`），本机私有目录与桌面记忆库桥接 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44、D-121）。完全离线提供公农历/节气/节假日与昼夜岁时画景、每日日志与闪念、提醒及 `.ics` 导出；通过默认接线提供 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1`，支持经宿主受信弹窗将日志存入桌面记忆及由用户确认 Agent 提议的提醒。 |
 | 思维白板 | 随附签名包和它的后台程序（`apps/whiteboard-program.zip`），本机私有目录 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44、D-128）。白板、每日副本、图片和文件只存在自己的私有目录里，不联网，也不读别处的文件。默认只接 `longe.resource.read@1`，Agent 只能读，密级一律按秘密算（白板 R-10）。 |
+| 账本 | 随附签名包和它的后台程序（`apps/ledger-program.zip`），本机私有目录 | 工作台打开以后由 Longe 安静地装上一次，停用、卸载后不自动恢复（宿主 R-44、D-143）。纯桌面离线记账，账户、流水、预算、每日副本与导出 CSV/Markdown 只存在私有目录里，不联网也不连真实发卡行。默认只接 `longe.resource.read@1`，Agent 只能读，密级一律按秘密算（账本 R-8）。 |
 | Agent 工作台 | 随附签名包、受限消息通道、按安装身份分隔的会话与材料授权、随包白瓷绘制器 | Longe 入口预装，使用与其他应用相同的核验与运行机制。停用、卸载后不自动恢复。管理页可启用或确认重装。 |
 | Longe Agent | 工作台装配的本机任务循环、模型适配器、文档服务与用量账本，桌面回答按需提供 `ui_guide`、`draw_ui`（R-68） | 登录后通过 `/api/service` 请求任务。受信窗口通过 `/api/authority` 作出决定，`/api/picker` 只打开系统选择器（macOS 的 osascript 或 Linux 的 Zenity）。 |
 | 项目命令 | 与当前宿主同架构的 `longe-command`、系统 bash，受限命令使用 macOS Seatbelt 或 Linux Landlock | 宿主启动时锁定搜索路径。受信设置页只读查询 `/api/command-environment`，受信窗口经 `agent@1` 查看和停止本轮后台命令。缺少本机管理程序时不提供命令，缺少沙箱时不提供受限命令。 |
