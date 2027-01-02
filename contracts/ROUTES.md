@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 259 |
-| 已配 `// route:` 契约注解 | 259 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 261 |
+| 已配 `// route:` 契约注解 | 261 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -268,6 +268,8 @@
 | `GET` | `/team.js` | Static Asset | `covered` |
 | `GET` | `/terminal.css` | Static Asset | `covered` |
 | `GET` | `/terminal.js` | Static Asset | `covered` |
+| `GET` | `/tracepanel.css` | Static Asset | `covered` |
+| `GET` | `/tracepanel.js` | Static Asset | `covered` |
 | `GET` | `/usage.css` | Static Asset | `covered` |
 | `GET` | `/usage.js` | Static Asset | `covered` |
 | `GET` | `/vendor/xterm/addon-fit.mjs` | Static Asset | `covered` |

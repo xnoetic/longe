@@ -189,7 +189,7 @@ function resize(){
 }
 const nearBottom=()=>reading.scrollHeight-reading.scrollTop-reading.clientHeight<36
 function syncScrollPin(){
-  if(view!=='chat'||pinForced||!reading.clientHeight)return
+  if(pinForced||!reading.clientHeight)return
   // #147: scroll events fire asynchronously after scrollTop changes; sync before mutating or auto-scrolling.
   if(pinned&&!nearBottom()){
     pinned=false
@@ -199,13 +199,11 @@ function syncScrollPin(){
 function pinToBottom(){pinned=true;pinForced=true}
 function latest(){
   pinForced=false
-  if(view!=='chat'){pinned=true;return}
   reading.scrollTop=reading.scrollHeight
   pinned=true
   $('latest').hidden=true
 }
 reading.addEventListener('scroll',()=>{
-  if(view!=='chat')return
   if(!posRaf)posRaf=requestAnimationFrame(()=>{posRaf=0;updatePosition()})
   pinned=nearBottom()
   if(!pinned)pinForced=false
@@ -214,7 +212,7 @@ reading.addEventListener('scroll',()=>{
 // S-91..94. The group bar and composer can shrink the reading area without
 // appending a new message. Preserve a reader's position unless already at the end.
 new ResizeObserver(()=>{
-  if(view!=='chat'||!reading.clientHeight)return
+  if(!reading.clientHeight)return
   if(pinned)latest()
   else $('latest').hidden=reading.scrollHeight-reading.clientHeight-reading.scrollTop<36
 }).observe(reading)
@@ -375,7 +373,6 @@ function render(){
   renderResourceWriteChip()
   if(first&&!s.tutorial&&!s.readOnly&&!catalog)loadSkills().then(()=>{if(!aborted)renderSkillSuggestions()}).catch(()=>{})
   $('intro').hidden=$('scope').hidden=has||!!pending
-  $('tabs').hidden=first
   $('thread').hidden=first&&!pending
   document.body.classList.toggle('newSession',first&&!pending)
   updatePlaceholder()
@@ -450,7 +447,7 @@ function render(){
   renderMode()
   syncMemoryHeader()
   if(typeof syncCollabHeader==='function')syncCollabHeader()
-  if(pinned&&view==='chat')latest()
+  if(pinned)latest()
 }
 // The choice belongs to this conversation. After a restart or a changed provider it must be confirmed again.
 function nameModel(s){
@@ -1184,6 +1181,7 @@ window.addEventListener('longe:workspace',({detail:{selection,preferences,storag
   if(preferences){
     if(preferences.theme)document.documentElement.dataset.theme=preferences.theme
     if(preferences.chrome!=null)document.documentElement.style.setProperty('--host-space',preferences.chrome+'px')
+    if(preferences.sidebar!=null)setHostSidebar(preferences.sidebar)
     if(preferences.chatWidth)document.documentElement.dataset.chatWidth=preferences.chatWidth==='wide'?'wide':'standard'
     if(preferences.sendShortcut){sendShortcut=preferences.sendShortcut==='mod-enter'?'mod-enter':'enter';syncSendHint()}
     if(preferences.steward&&preferences.steward!==steward)await list()
@@ -1232,6 +1230,7 @@ Longe.signal.addEventListener('abort',()=>{
   clearTimeout(saveTimer)
   if(typeof tbPollTimer!=='undefined')clearInterval(tbPollTimer)
   if(posRaf){cancelAnimationFrame(posRaf);posRaf=0}
+  if(linkedPulseTimer){clearTimeout(linkedPulseTimer);linkedPulseTimer=0}
   hideToast()
   cancelFocusWait()
   closeTransientOverlays(true)
