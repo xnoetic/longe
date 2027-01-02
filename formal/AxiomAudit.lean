@@ -844,6 +844,15 @@ import Formal
 #print axioms Formal.LeadLegion.objective_pass_implies_clean_and_host_zero
 #print axioms Formal.LeadLegion.auto_exec_blocks_every_remote_push
 #print axioms Formal.LeadLegion.rev_strips_history_and_differs_from_blind_tester
+#print axioms Formal.LeadLegion.dependency_cycle_always_denied
+#print axioms Formal.LeadLegion.speculative_dispatch_before_upstream_done_denied
+#print axioms Formal.LeadLegion.dependency_dispatch_allow_iff
+#print axioms Formal.LeadLegion.rework_invalidates_dependent_done_child
+#print axioms Formal.LeadLegion.rework_preserves_independent_done_branch
+#print axioms Formal.LeadLegion.stale_upstream_is_not_done_and_not_inflight
+#print axioms Formal.LeadLegion.stale_candidate_or_upstream_never_passes
+#print axioms Formal.LeadLegion.version_bound_tamper_always_manual_review
+#print axioms Formal.LeadLegion.version_bound_pass_requires_fresh_and_clean_host_zero
 #print axioms Formal.TurnSteering.countId_nil
 #print axioms Formal.TurnSteering.countId_append
 #print axioms Formal.TurnSteering.countId_singleton
