@@ -424,6 +424,24 @@ public sealed class LegionSquadTests : IDisposable
         Assert.Equal(LeadChildState.StaleUpstream, pincer.GetLane("rev-merge")!.Status);
         Assert.Equal(LeadChildState.Done, pincer.GetLane("eng-2")!.Status);
 
+        // A lane that is not done has nothing to verify, and its late report does not count.
+        Assert.Equal("LANE_NOT_DONE", (await Assert.ThrowsAsync<DeskError>(() =>
+            pincer.VerifyLaneAsync("rev-merge", svc, confirmed.Orders, baseCommit))).Code);
+        Assert.Equal("LANE_NOT_WORKING", Assert.Throws<DeskError>(() => pincer.CompleteLane("rev-merge", sha1, "late")).Code);
+        Assert.Equal("LANE_ACTIVE", pincer.StartLane("eng-2").Code);
+
+        // A lane that was running while its upstream changed keeps the inputs it really used, so its check is stale.
+        pincer.CompleteLane("eng-1", sha1, "dig-eng-1-v2");
+        Assert.True(pincer.StartLane("rev-merge").Accepted);
+        pincer.ReworkLane("eng-1");
+        pincer.CompleteLane("eng-1", sha1, "dig-eng-1-v3");
+        if (pincer.GetLane("rev-merge")!.Status == LeadChildState.Working)
+        {
+            Assert.Equal("dig-eng-1-v2", pincer.CompleteLane("rev-merge", sha1, "dig-merge-v2").ConsumedUpstreamDigests!["eng-1"]);
+            Assert.Equal(GateVerifyVerdict.StaleVersion,
+                (await pincer.VerifyLaneAsync("rev-merge", svc, confirmed.Orders, baseCommit)).Verdict);
+        }
+
         // 4. Version-bound verification catches BOTH drifted candidate SHA and drifted upstream digests as StaleVersion!
         var staleUpstreamVerdict = await svc.RunHostFrozenVerifyAsync(
             confirmed.Orders, wt1, baseCommit,

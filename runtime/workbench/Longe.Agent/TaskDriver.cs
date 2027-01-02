@@ -152,6 +152,9 @@ public sealed partial class AgentDesk
         internal readonly bool CalendarReminderToolEnabled=calendarReminderToolEnabled;
         internal readonly bool CalendarJournalToolEnabled=calendarJournalToolEnabled;
         internal bool LeadMode { get; init; }
+        // CR-31. What the owner's grant leaves this child, over every turn its Lead started.
+        internal (int Requests,long Tokens)? LeadCap { get; init; }
+        internal string[] LeadTasks { get; init; }=[];
         internal int TurnCalendarReminderProposals;
         // D-108, R-9 (#273): spans the entire task including post-#64 checkpoint continuation and Full access mode.
         internal readonly Longe.Agent.Core.RepeatedCallGuard RepeatedCalls=
@@ -1258,6 +1261,7 @@ public sealed partial class AgentDesk
             lock (sync)
             {
                 Check(job);
+                if (LeadBudgetSpent(job)) throw new DeskError("BUDGET");
                 if (isolatedTurn==null) RefreshClock(job);
                 Turn probe;
                 List<Line>? steerCandidate=null;

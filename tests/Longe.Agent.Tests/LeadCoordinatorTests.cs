@@ -322,17 +322,18 @@ public sealed class LeadCoordinatorTests : IDisposable
             maxBudgetTokens = 10000,
             confirmedByOwner = true
         }, TestWire.Json), true);
+        // No model is chosen here, so nothing can start. The owner sees an error, not a child that hangs.
         var childId = Wire.Id();
-        desk.Invoke("leadDispatch", JsonSerializer.SerializeToElement(new
+        Assert.Equal("MODEL", Assert.Throws<DeskError>(() => desk.Invoke("leadDispatch", JsonSerializer.SerializeToElement(new
         {
             session = sessionId,
             childSession = childId,
             brief = MakeBrief("dogfood")
-        }, TestWire.Json), true);
+        }, TestWire.Json), true)).Code);
         var state = (JsonElement)desk.Invoke("leadState", JsonSerializer.SerializeToElement(new { session = sessionId }, TestWire.Json), false);
-        Assert.Single(state.GetProperty("children").EnumerateArray());
+        Assert.Equal("Error", Assert.Single(state.GetProperty("children").EnumerateArray()).GetProperty("status").GetString());
         var stopRes = (JsonElement)desk.Invoke("leadStop", JsonSerializer.SerializeToElement(new { session = sessionId, trigger = "watchdog_halt", reason = "STALL" }, TestWire.Json), true);
-        Assert.Single(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
+        Assert.Empty(stopRes.GetProperty("receipt").GetProperty("cascadeCancelled").EnumerateArray());
     }
 
     private sealed class ScriptedLeadModel(Func<Turn, Completion> handler) : IModel
@@ -614,5 +615,261 @@ public sealed class LeadCoordinatorTests : IDisposable
 
         Assert.False(childSnap.GetProperty("busy").GetBoolean());
         Assert.False(childSnap.TryGetProperty("ask", out var askAfter) && askAfter.ValueKind != JsonValueKind.Null);
+    }
+
+    private static LeadCoordinatorService Service(ManualClock clock, string id = "wi")
+    {
+        var svc = new LeadCoordinatorService(Wire.Id(), id, clock);
+        svc.ConfigurePreGrant(new LeadPreGrant(AccessMode.AcceptEdits, ["longe"], 20, 20000, true, clock.Now), true);
+        return svc;
+    }
+
+    [Fact]
+    public void CA50_FollowUp_RechecksBusyUpstreamAndWriters_AndRunningWorkIsComparedWhenItEnds()
+    {
+        var svc = Service(new ManualClock(DateTimeOffset.UtcNow));
+        string a = Wire.Id(), b = Wire.Id(), w1 = Wire.Id(), w2 = Wire.Id();
+        Assert.Equal(AccessMode.Plan, svc.Dispatch(a, MakeBrief("A", mode: AccessMode.AcceptEdits, isWrite: false)).EffectiveMode);
+        Assert.Equal("CHILD_BUSY", svc.FollowUp(a, "再来").Code);
+        Assert.Equal(0, svc.GetChild(a)!.Revision);
+        svc.VerifyCompletionReport(a, "t", "ok", 0);
+
+        // B runs on A's first output. A is reworked meanwhile, so B's result is already out of date.
+        Assert.True(svc.Dispatch(b, MakeBrief("B", isWrite: false) with { DependsOnChildIds = [a] }).Accepted);
+        Assert.True(svc.FollowUp(a, "改字段", invalidateOutput: false).Accepted);
+        svc.VerifyCompletionReport(a, "t", "ok 2", 0);
+        Assert.Equal("UPSTREAM_CHANGED", svc.VerifyCompletionReport(b, "t", "ok", 0).Code);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(b)!.Status);
+
+        // A stale child starts again only on a finished upstream, and takes its new output.
+        Assert.True(svc.FollowUp(a, "再改").Accepted);
+        Assert.Equal("UPSTREAM_NOT_DONE", svc.FollowUp(b, "重验").Code);
+        svc.VerifyCompletionReport(a, "t", "ok 3", 0);
+        Assert.Equal(svc.GetChild(a)!.ArtifactDigest, svc.FollowUp(b, "重验").Child!.ConsumedUpstreamDigests![a]);
+        Assert.True(svc.VerifyCompletionReport(b, "t", "ok", 0).Verified);
+
+        // Changed output reaches finished work even when the Lead said nothing would change.
+        Assert.True(svc.FollowUp(a, "只问一句", invalidateOutput: false).Accepted);
+        Assert.Equal(LeadChildState.Done, svc.GetChild(b)!.Status);
+        svc.VerifyCompletionReport(a, "t", "ok 4", 0);
+        Assert.Equal(LeadChildState.StaleUpstream, svc.GetChild(b)!.Status);
+
+        var two = Service(new ManualClock(DateTimeOffset.UtcNow), "wi-2");
+        Assert.True(two.Dispatch(w1, MakeBrief("W1")).Accepted);
+        two.VerifyCompletionReport(w1, "t", "ok", 0);
+        Assert.True(two.Dispatch(w2, MakeBrief("W2")).Accepted);
+        Assert.Equal("PARALLEL_WRITE_UNISOLATED", two.FollowUp(w1, "再改").Code);
+    }
+
+    [Fact]
+    public void CA41_FailedLaunchIsAnErrorAndGivesItsBudgetBack_AndOldOrHiddenFailuresAreNotProof()
+    {
+        var svc = Service(new ManualClock(DateTimeOffset.UtcNow));
+        for (var i = 0; i < 6; i++)
+        {
+            var id = Wire.Id();
+            Assert.True(svc.Dispatch(id, MakeBrief()).Accepted);
+            Assert.Equal(LeadChildState.Error, svc.FailLaunch(id, "MODEL").Status);
+        }
+
+        TurnCheckCommand Ran(string command, int exit, long seq, bool after) =>
+            new(command, exit, false, false, exit != 0, "1s", after, seq, seq.ToString());
+        TurnCheckSummary Check(params TurnCheckCommand[] commands) =>
+            new("t", 1, 1, 9, JobState.Completed, "", "", "", "", 0, 0, 0, null, null, false, [], commands, [], [], 0, []);
+        Assert.Null(AgentDesk.LeadEvidence(Check(Ran("npm test", 0, 2, after: false))));
+        Assert.Equal("npm test", AgentDesk.LeadEvidence(Check(Ran("npm test", 1, 2, true), Ran("ls", 0, 3, true)))!.Command);
+        Assert.Equal(0, AgentDesk.LeadEvidence(Check(Ran("npm test", 1, 2, true), Ran("npm test", 0, 3, true)))!.ExitCode);
+    }
+
+    private sealed class LiveLead : IAsyncDisposable
+    {
+        internal readonly string Id = Wire.Id(), Repo, Tree, Store;
+        private readonly DeskBinding binding;
+        private readonly IModel model;
+        private AgentDesk desk;
+
+        internal LiveLead(string root, Func<Turn, Completion> handler)
+        {
+            Repo = Path.Combine(root, "repo");
+            Tree = Path.Combine(root, "tree");
+            Store = Path.Combine(root, "live-store");
+            Directory.CreateDirectory(Repo);
+            Directory.CreateDirectory(Store);
+            Git(Repo, "init", "-b", "main");
+            Git(Repo, "config", "user.email", "t@example.com");
+            Git(Repo, "config", "user.name", "t");
+            File.WriteAllText(Path.Combine(Repo, "app.txt"), "hello\n");
+            Git(Repo, "add", ".");
+            Git(Repo, "commit", "-m", "initial");
+            Git(Repo, "worktree", "add", "-b", "lane", Tree, "HEAD");
+            var parent = WorktreeAutoCleanup.Normalize(Repo);
+            var tree = WorktreeAutoCleanup.Normalize(Tree);
+            var target = WorktreeAutoCleanup.ComputeWorkspaceId(tree);
+            new ManagedWorktreeStore(Store).Upsert(new ManagedWorktreeEntry(target, tree,
+                WorktreeAutoCleanup.ComputeWorkspaceId(parent), parent, "lane", DateTimeOffset.UtcNow,
+                EffectiveWorkspaceId: target, EffectiveRootPath: tree));
+            binding = new DeskBinding("signed@live", Store, 1, "pkg-hash",
+                ["sessions@1", "agent@1", "materials@1", "documents@1", "models@1"], "doc-v1",
+                (run, ct) => { ct.ThrowIfCancellationRequested(); run(); return Task.CompletedTask; });
+            model = new ScriptedLeadModel(handler);
+            desk = Open();
+            Call("create", new { session = Id });
+            Call("project", new { session = Id, expected = Seq(Id), root = Repo }, true);
+            Call("leadConfigure", new
+            {
+                session = Id, maxChildAccessMode = "acceptEdits", allowedDestinations = new[] { "longe" },
+                maxBudgetRequests = 40, maxBudgetTokens = 90000, confirmedByOwner = true
+            }, true);
+            Call("route", new RouteInput(Id, Seq(Id), model.Profile.Id, [], External: false), true);
+        }
+
+        private AgentDesk Open() => new(binding, [model], TimeProvider.System, journal: new Journal(Store, binding.Identity, TimeProvider.System));
+        internal async Task Reopen() { await desk.DisposeAsync(); desk = Open(); }
+        internal JsonElement Call(string op, object value, bool owner = false) =>
+            (JsonElement)desk.Invoke(op, JsonSerializer.SerializeToElement(value, TestWire.Json), owner);
+        internal long Seq(string id) => Call("snapshot", new { session = id }).GetProperty("seq").GetInt64();
+        internal JsonElement Child(string id) => Call("leadState", new { session = Id }).GetProperty("children")
+            .EnumerateArray().Single(c => c.GetProperty("childSessionId").GetString() == id);
+        internal string Dispatch(LeadBrief brief)
+        {
+            var id = Wire.Id();
+            Call("leadDispatch", new { session = Id, childSession = id, brief }, true);
+            return id;
+        }
+        internal string Submit(string text)
+        {
+            var snap = Call("snapshot", new { session = Id });
+            Call("draft", new { session = Id, version = snap.GetProperty("draftVersion").GetInt64(), text });
+            snap = Call("snapshot", new { session = Id });
+            Call("submit", new Submission(Id, Wire.Id(), snap.GetProperty("seq").GetInt64(), snap.GetProperty("draftVersion").GetInt64(),
+                snap.GetProperty("revision").GetString()!, model.Profile.Id, text));
+            return Call("snapshot", new { session = Id }).GetProperty("task").GetString()!;
+        }
+        internal async Task<JsonElement> Until(Func<JsonElement> read, Func<JsonElement, bool> done)
+        {
+            for (var i = 0; i < 400; i++)
+            {
+                var now = read();
+                if (done(now)) return now;
+                await Task.Delay(25);
+            }
+            throw new TimeoutException(read().ToString());
+        }
+        internal Task<JsonElement> Settled(string id) => Until(() => Child(id),
+            c => c.GetProperty("status").GetString() is not ("Starting" or "Working" or "NeedsYou"));
+        internal Task Idle() => Until(() => Call("snapshot", new { session = Id }), s => !s.GetProperty("busy").GetBoolean());
+        public ValueTask DisposeAsync() => desk.DisposeAsync();
+
+        private static void Git(string cwd, params string[] args)
+        {
+            var start = new ProcessStartInfo("git") { WorkingDirectory = cwd, RedirectStandardError = true, RedirectStandardOutput = true };
+            foreach (var arg in args) start.ArgumentList.Add(arg);
+            using var p = Process.Start(start)!;
+            var error = p.StandardError.ReadToEndAsync();
+            p.StandardOutput.ReadToEnd();
+            p.WaitForExit();
+            Assert.True(p.ExitCode == 0, error.Result);
+        }
+    }
+
+    private static Completion Say(string text, params ToolCall[] calls) => new(text, calls, new Usage(10, 10));
+
+    [Fact]
+    public async Task CA40_WriteChildWorksInItsOwnTree_UnprovenWorkIsNotDone_AndExistingSessionsAreLeftAlone()
+    {
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var live = new LiveLead(root, turn =>
+        {
+            seen.Enqueue(string.Join("\n", turn.Messages.Select(m => m.Content)));
+            return turn.Messages.Any(m => m.Role == "tool") ? Say("改好了，测试全过。")
+                : Say("", new ToolCall("w", "write_file", JsonSerializer.Serialize(new { path = "new.txt", content = "x\n" })));
+        });
+        var brief = MakeBrief(mode: AccessMode.AcceptEdits, worktree: live.Tree) with { Instruction = "先写 new.txt" };
+        var child = live.Dispatch(brief);
+        var end = await live.Settled(child);
+        Assert.Equal("Idle", end.GetProperty("status").GetString());
+        Assert.Equal("MISSING_VERIFICATION_EVIDENCE", end.GetProperty("terminalReason").GetString());
+        Assert.True(File.Exists(Path.Combine(live.Tree, "new.txt")));
+        Assert.False(File.Exists(Path.Combine(live.Repo, "new.txt")));
+        Assert.Contains(seen, text => text.Contains("formal/") && text.Contains("单元测试全部通过") && text.Contains("先写 new.txt"));
+
+        var mine = Wire.Id();
+        live.Call("create", new { session = mine });
+        var before = live.Seq(mine);
+        Assert.Equal("INVALID_CHILD_SESSION", Assert.Throws<DeskError>(() =>
+            live.Call("leadDispatch", new { session = live.Id, childSession = mine, brief }, true)).Code);
+        Assert.Equal(before, live.Seq(mine));
+        Assert.Equal("WORKTREE_NOT_FOUND", Assert.Throws<DeskError>(() =>
+            live.Dispatch(brief with { WorktreePath = Path.Combine(root, "elsewhere") })).Code);
+    }
+
+    [Fact]
+    public async Task CA39_ChildStopsAtItsOwnBudget()
+    {
+        await using var live = new LiveLead(root, turn => Say("", new ToolCall("r" + turn.Messages.Length, "read_file",
+            JsonSerializer.Serialize(new { path = "app.txt", start = turn.Messages.Length }))));
+        var child = live.Dispatch(MakeBrief(isWrite: false) with { BudgetCapRequests = 2 });
+        var end = await live.Settled(child);
+        Assert.Equal("Error", end.GetProperty("status").GetString());
+        Assert.Equal("BUDGET", end.GetProperty("terminalReason").GetString());
+        Assert.Equal(2, live.Call("snapshot", new { session = child }).GetProperty("history").EnumerateArray()
+            .Count(e => e.GetProperty("item").GetProperty("kind").GetString() == "dispatch"));
+    }
+
+    [Fact]
+    public async Task CA50_FollowUpRunsANewTurn_StalesDownstream_AndReopeningRestoresTheSameState()
+    {
+        string? target = null, leadId = null;
+        var asked = 0;
+        await using var live = new LiveLead(root, turn =>
+        {
+            if (turn.Session != leadId) return Say("结论 " + Interlocked.Increment(ref asked));
+            return turn.Messages.Any(m => m.Role == "tool") ? Say("已追问。")
+                : Say("", new ToolCall("f", "follow_up", JsonSerializer.Serialize(new { childSessionId = target, instruction = "换个角度" })));
+        });
+        leadId = live.Id;
+        var a = live.Dispatch(MakeBrief("A", isWrite: false));
+        target = a;
+        Assert.Equal("Done", (await live.Settled(a)).GetProperty("status").GetString());
+        await live.Reopen();
+        Assert.Equal("Done", live.Child(a).GetProperty("status").GetString());
+        var b = live.Dispatch(MakeBrief("B", isWrite: false) with { DependsOnChildIds = [a] });
+        Assert.Equal("Done", (await live.Settled(b)).GetProperty("status").GetString());
+
+        live.Submit("追问 A");
+        await live.Idle();
+        var end = await live.Settled(a);
+        Assert.Equal("Done", end.GetProperty("status").GetString());
+        Assert.Equal("结论 3", end.GetProperty("lastReplySummary").GetString());
+        Assert.Equal("StaleUpstream", live.Child(b).GetProperty("status").GetString());
+
+        var before = live.Call("leadState", new { session = live.Id }).GetProperty("children").ToString();
+        await live.Reopen();
+        var after = live.Call("leadState", new { session = live.Id }).GetProperty("children");
+        Assert.Equal(["Done", "StaleUpstream"], after.EnumerateArray().Select(c => c.GetProperty("status").GetString()!).Order());
+        Assert.Equal(live.Child(a).GetProperty("artifactDigest").GetString(), end.GetProperty("artifactDigest").GetString());
+        Assert.NotEmpty(before);
+    }
+
+    [Fact]
+    public async Task CA42_StoppingTheLeadsOwnTurnStopsItsChildren()
+    {
+        string? leadId = null;
+        var ask = JsonSerializer.Serialize(new { questions = new[] { new { question = "选哪种？", options = new[] {
+            new { label = "甲", detail = "a" }, new { label = "乙", detail = "b" } } } } });
+        await using var live = new LiveLead(root, turn => turn.Session == leadId
+            ? Say("", new ToolCall("s" + turn.Messages.Length, "read_child_status", "{}"))
+            : Say("请选择", new ToolCall("q", "ask_user", ask)));
+        leadId = live.Id;
+        var child = live.Dispatch(MakeBrief(isWrite: false));
+        await live.Until(() => live.Child(child), c => c.GetProperty("status").GetString() == "NeedsYou");
+        // The turn may already have ended by its own step limit. Only a stop that was accepted must cascade.
+        var task = live.Submit("看进度");
+        live.Call("stop", new { session = live.Id, task });
+        Assert.Equal("CascadeCancelled", live.Child(child).GetProperty("status").GetString());
+        await live.Until(() => live.Call("snapshot", new { session = child }), s => !s.GetProperty("busy").GetBoolean());
+        await live.Idle();
+        await live.Reopen();
+        Assert.Equal("CascadeCancelled", live.Child(child).GetProperty("status").GetString());
     }
 }

@@ -1035,6 +1035,9 @@ internal sealed class LegionFormationCoordinator
         }
     }
 
+    private Dictionary<string, string>? Upstreams(LegionFormationLane lane) => lane.DependsOnLaneIds.Length == 0 ? null
+        : lane.DependsOnLaneIds.ToDictionary(id => id, id => lanes[id].ArtifactDigest ?? "", StringComparer.Ordinal);
+
     internal (bool Accepted, string Code, LegionFormationLane? Lane) StartLane(string laneId)
     {
         lock (sync)
@@ -1042,9 +1045,9 @@ internal sealed class LegionFormationCoordinator
             var (ready, code) = CanStartLane(laneId);
             if (!ready) return (false, code, lanes.GetValueOrDefault(laneId));
             var lane = lanes[laneId];
-            var consumed = lane.DependsOnLaneIds.Length > 0
-                ? lane.DependsOnLaneIds.ToDictionary(id => id, id => lanes[id].ArtifactDigest!, StringComparer.Ordinal)
-                : null;
+            // Restarting a running or finished lane would swap its inputs without invalidating what follows it.
+            if (lane.Status is LeadChildState.Working or LeadChildState.Done) return (false, "LANE_ACTIVE", lane);
+            var consumed = Upstreams(lane);
             var updated = lane with { Status = LeadChildState.Working, ConsumedUpstreamDigests = consumed };
             lanes[laneId] = updated;
             return (true, "OK", updated);
@@ -1056,15 +1059,14 @@ internal sealed class LegionFormationCoordinator
         lock (sync)
         {
             if (!lanes.TryGetValue(laneId, out var lane)) throw new DeskError("NOT_FOUND");
-            var consumed = lane.DependsOnLaneIds.Length > 0
-                ? lane.DependsOnLaneIds.ToDictionary(id => id, id => lanes[id].ArtifactDigest ?? "", StringComparer.Ordinal)
-                : lane.ConsumedUpstreamDigests;
+            if (lane.Status != LeadChildState.Working) throw new DeskError("LANE_NOT_WORKING");
+            // The digests taken at the start stay: the lane worked on those, not on what its upstream became since.
             var updated = lane with
             {
                 Status = LeadChildState.Done,
                 CandidateCommitSha = candidateCommitSha.Trim(),
                 ArtifactDigest = artifactDigest.Trim(),
-                ConsumedUpstreamDigests = consumed
+                VerifyVerdict = null
             };
             lanes[laneId] = updated;
             return updated;
@@ -1082,7 +1084,9 @@ internal sealed class LegionFormationCoordinator
             {
                 Status = LeadChildState.Working,
                 Revision = lane.Revision + 1,
+                CandidateCommitSha = null,
                 ArtifactDigest = null,
+                ConsumedUpstreamDigests = CanStartLane(laneId).Ready ? Upstreams(lane) : lane.ConsumedUpstreamDigests,
                 VerifyVerdict = null
             };
             lanes[laneId] = updated;
@@ -1128,12 +1132,8 @@ internal sealed class LegionFormationCoordinator
         lock (sync)
         {
             if (!lanes.TryGetValue(laneId, out lane!)) throw new DeskError("NOT_FOUND");
-            if (lane.DependsOnLaneIds.Length > 0)
-            {
-                liveUpstreams = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (var depId in lane.DependsOnLaneIds)
-                    liveUpstreams[depId] = lanes[depId].ArtifactDigest ?? "";
-            }
+            if (lane.Status != LeadChildState.Done) throw new DeskError("LANE_NOT_DONE");
+            liveUpstreams = Upstreams(lane);
         }
         var verdict = await service.RunHostFrozenVerifyAsync(
             orders,
@@ -1147,7 +1147,10 @@ internal sealed class LegionFormationCoordinator
             ct: ct).ConfigureAwait(false);
         lock (sync)
         {
-            if (lanes.TryGetValue(laneId, out var cur))
+            // Work that changed while the command ran keeps no verdict; the caller still sees what this run found.
+            if (lanes.TryGetValue(laneId, out var cur) && cur.Status == LeadChildState.Done && cur.Revision == lane.Revision
+                && cur.ArtifactDigest == lane.ArtifactDigest
+                && (Upstreams(cur) ?? []).All(u => liveUpstreams!.GetValueOrDefault(u.Key) == u.Value))
                 lanes[laneId] = cur with { VerifyVerdict = verdict };
         }
         return verdict;

@@ -230,7 +230,7 @@ internal static class LeadTools
                 "按宿主预授上限与允许目的地派发一个带完整可见简报的子线程（支持 dependsOnChildIds 显式上游依赖；未完工上游禁止投机派发）。",
                 new JsonObject
                 {
-                    ["childSessionId"] = Str("可选子会话编号，留空由宿主生成"),
+                    ["childSessionId"] = Str("可选的新会话编号，已存在的会话会被拒绝；留空由宿主生成"),
                     ["goal"] = Str("子任务目标"),
                     ["acceptanceCriteria"] = StrArr("客观验收标准"),
                     ["forbiddenPaths"] = StrArr("禁碰路径"),
@@ -247,7 +247,7 @@ internal static class LeadTools
                     ["worktreePath"] = Str("并行写时的独立托管 worktree 路径"),
                     ["leasePaths"] = StrArr("同目录并行写时的互不相交租约路径"),
                     ["dependsOnChildIds"] = StrArr("显式依赖的上游子会话编号（必须已通过证据核验完工）"),
-                    ["prompt"] = Str("发给子线程的初始指令")
+                    ["prompt"] = Str("随简报一起发给子线程的补充说明")
                 }, "goal", "acceptanceCriteria", "forbiddenPaths", "budgetCapRequests", "budgetCapTokens",
                 "seamInvariants", "destination", "requestedAccessMode", "isWrite"),
 
@@ -264,7 +264,7 @@ internal static class LeadTools
                 {
                     ["childSessionId"] = Str("目标子会话编号"),
                     ["instruction"] = Str("追问或返工指令"),
-                    ["invalidateOutput"] = new JsonObject { ["type"] = "boolean", ["description"] = "默认 true，作废旧产物并失效依赖下游" }
+                    ["invalidateOutput"] = new JsonObject { ["type"] = "boolean", ["description"] = "默认 true，作废旧产物并失效依赖下游；false 用于只问不改，子线程仍有改动时下游照样失效" }
                 }, "childSessionId", "instruction"),
 
             Summarize => Fn(Summarize,
