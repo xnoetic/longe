@@ -995,6 +995,9 @@ async function cancelAccountLogin(loginId) {
   await readAccounts()
   return res
 }
+async function openAccountLoginBrowser(loginId) {
+  return api('accounts/login/' + encodeURIComponent(loginId) + '/open-browser', {})
+}
 async function revokeAppAccount(appKey, slotId) {
   const view = await api('accounts/revoke-app', { appKey, slotId })
   if (view && Array.isArray(view.groups)) accountsState = view
@@ -1549,6 +1552,7 @@ const settingsPage=createSettingsPage({
   connectAccount,
   pollAccountLogin,
   cancelAccountLogin,
+  openAccountLoginBrowser,
   revokeAppAccount,
   signOutAccount,
   notifyPagesAccountChanged,
@@ -2886,9 +2890,9 @@ async function reconfirm(key) {
     [node('p','原请求没有被受理，已作废。'+label+'尚未安装。')],
     [button('取消',close,'secondary'),button('选择安装包',() => { close(); choose(key) },'primary')])
 }
-// R-79..R-81, R-85. Proxied page network request helper shared by main shell and detached window.
+// R-79..R-81, R-85, R-113. Proxied page network request helper shared by main shell and detached window.
 const forbiddenNetworkKeys = new Set(['url','headers','origin','host','proxy','credentials','redirect'])
-const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account'])
+const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account','ifNoneMatch','queryId','variables'])
 async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   const destination = data.text
   const opts = data.revision ?? {}
@@ -2897,11 +2901,14 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   for (const k of Object.keys(opts)) {
     if (forbiddenNetworkKeys.has(k) || !allowedNetworkKeys.has(k)) throw failure('BAD_INPUT')
   }
-  const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+  const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
   if (typeof path !== 'string' || !path || typeof method !== 'string' ||
       (body !== null && typeof body !== 'string') ||
       (contentType !== null && typeof contentType !== 'string') ||
       (account !== null && (typeof account !== 'string' || !account)) ||
+      (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+      (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+      (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
       (query !== null && (typeof query !== 'object' || Array.isArray(query))))
     throw failure('BAD_INPUT')
   const payload = { key, generation, token: leaseToken, destination, path, method }
@@ -2909,6 +2916,9 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   if (body !== null) payload.body = body
   if (contentType !== null) payload.contentType = contentType
   if (account !== null) payload.account = account
+  if (ifNoneMatch !== null) payload.ifNoneMatch = ifNoneMatch
+  if (queryId !== null) payload.queryId = queryId
+  if (variables !== null) payload.variables = variables
   if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui', 'Content-Type':'application/json' }
   if (token) headers.Authorization = 'Bearer ' + token

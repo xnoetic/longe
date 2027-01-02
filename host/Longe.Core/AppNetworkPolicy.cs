@@ -9,14 +9,15 @@ namespace Longe.Core;
 /// trusted user confirmation (refused on ordinary <c>window.Longe.request</c>).</summary>
 public sealed record ConfirmRule(string Path, string[] Methods);
 
-/// <summary>R-77, R-95. One network destination declared in an application manifest.</summary>
+/// <summary>R-77, R-95, R-113. One network destination declared in an application manifest.</summary>
 public sealed record NetworkDestination(
     string Id,
     string Origin,
     string[] Paths,
     string[] Methods,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmRule[]? RequiresConfirmation = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ConfirmNotice = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ConfirmNotice = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManifestGraphQlQuery[]? Queries = null);
 
 /// <summary>R-78. Path prefixes widened on an existing destination during upgrade or replace.</summary>
 public sealed record WidenedPathItem(string DestinationId, string Origin, string[] AddedPaths);
@@ -35,7 +36,7 @@ public sealed record NetworkWidening(
     WidenedMethodItem[] AddedMethods,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WeakenedConfirmItem[]? WeakenedConfirmations = null);
 
-/// <summary>R-79, R-85. Page request forwarded by the shell over the host proxy endpoint.
+/// <summary>R-79, R-85, R-113. Page request forwarded by the shell over the host proxy endpoint.
 /// Unknown properties such as <c>url</c> or <c>headers</c> are rejected by strict JSON deserialization.</summary>
 public sealed record AppNetworkRequest(
     string Key,
@@ -47,7 +48,10 @@ public sealed record AppNetworkRequest(
     string Method = "GET",
     string? Body = null,
     string? ContentType = null,
-    string? Account = null);
+    string? Account = null,
+    string? IfNoneMatch = null,
+    string? QueryId = null,
+    JsonElement? Variables = null);
 
 /// <summary>R-80. Sanitized single-hop response returned to the application page.</summary>
 public sealed record AppNetworkResponse(int Status, string Body, Dictionary<string, string> Headers);
@@ -178,7 +182,8 @@ public static class AppNetworkPolicy
         ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
 
     public static readonly IReadOnlyList<string> AllowedResponseHeaders =
-        ["content-type", "content-length", "etag", "last-modified", "cache-control", "retry-after", "date", "x-request-id"];
+        ["content-type", "content-length", "etag", "last-modified", "cache-control", "retry-after", "date", "x-request-id",
+         "link", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset", "x-ratelimit-used", "x-ratelimit-resource"];
 
     private static readonly HashSet<string> AllowedMethodSet = new(AllowedMethods, StringComparer.Ordinal);
     private static readonly HashSet<string> AllowedResponseHeaderSet = new(AllowedResponseHeaders, StringComparer.Ordinal);
@@ -370,7 +375,7 @@ public static class AppNetworkPolicy
         d.RequiresConfirmation is { Length: > 0 } rules &&
         rules.Any(r => r.Methods.Contains(method, StringComparer.Ordinal) && ConfirmPathMatches(r.Path, path));
 
-    /// <summary>R-77, R-95 (validDest).</summary>
+    /// <summary>R-77, R-95, R-113 (validDest).</summary>
     public static bool IsValidDestination(NetworkDestination? d)
     {
         if (d == null || !IsValidDestId(d.Id) || !IsValidOrigin(d.Origin)) return false;
@@ -384,6 +389,7 @@ public static class AppNetworkPolicy
         if (rules.Length > MaxConfirmRulesPerDestination) return false;
         if (rules.Select(r => r?.Path).Distinct(StringComparer.Ordinal).Count() != rules.Length) return false;
         if (!rules.All(r => IsValidConfirmRule(d.Paths, d.Methods, r))) return false;
+        if (!GraphQlPolicy.AdmitManifestQueries(d.Queries)) return false;
         return IsValidConfirmNotice(d.ConfirmNotice);
     }
 
@@ -396,14 +402,18 @@ public static class AppNetworkPolicy
         return ns.All(IsValidDestination);
     }
 
-    /// <summary>R-78, R-95 (destCoveredBy).</summary>
+    /// <summary>R-78, R-95, R-113 (destCoveredBy).</summary>
     public static bool DestCoveredBy(NetworkDestination oldD, NetworkDestination newD) =>
         string.Equals(oldD.Id, newD.Id, StringComparison.Ordinal) &&
         string.Equals(oldD.Origin, newD.Origin, StringComparison.Ordinal) &&
         newD.Paths.All(np => oldD.Paths.Any(op => PathCovers(op, np))) &&
         newD.Methods.All(m => oldD.Methods.Contains(m, StringComparer.Ordinal)) &&
         (oldD.RequiresConfirmation ?? []).All(or =>
-            (newD.RequiresConfirmation ?? []).Any(nr => ConfirmRuleCoveredBy(or, nr)));
+            (newD.RequiresConfirmation ?? []).Any(nr => ConfirmRuleCoveredBy(or, nr))) &&
+        (newD.Queries ?? []).All(nq =>
+            (oldD.Queries ?? []).Any(oq =>
+                string.Equals(oq.Id, nq.Id, StringComparison.Ordinal) &&
+                string.Equals(oq.Document, nq.Document, StringComparison.Ordinal)));
 
     /// <summary>R-78, R-95 (networkWidened). True if upgrade/replace adds a destination, changes an origin,
     /// widens a path prefix, adds a method, or removes/weakens a confirmation rule.</summary>
@@ -615,12 +625,32 @@ public static class AppNetworkPolicy
         return (semi >= 0 ? contentType[..semi] : contentType).Trim().ToLowerInvariant();
     }
 
-    /// <summary>R-80 (allowedContentType). Closed JSON and text media types plus empty 204.
-    /// Mapping: Formal.AppNetwork.allowedContentType.</summary>
-    public static bool AllowedContentType(int status, long bodyBytes, string? rawMediaType)
+    /// <summary>R-113 (validEtag). Strict RFC 9110 entity-tag validation (1..256 chars, optional W/,
+    /// double-quoted visible ASCII 0x21..0x7E excluding '"' and '\', zero CR/LF/whitespace/control chars).</summary>
+    public static bool IsValidEtag(string? s)
+    {
+        if (string.IsNullOrEmpty(s) || s.Length > 256) return false;
+        var span = s.StartsWith("W/", StringComparison.Ordinal) ? s.AsSpan(2) : s.AsSpan();
+        if (span.Length < 2 || span[0] != '"' || span[^1] != '"') return false;
+        for (var i = 1; i < span.Length - 1; i++)
+        {
+            var c = span[i];
+            if (c < 0x21 || c > 0x7E || c == '"' || c == '\\') return false;
+        }
+        return true;
+    }
+
+    /// <summary>R-113 (admitIfNoneMatch). Only GET/HEAD may carry a valid RFC 9110 If-None-Match header.</summary>
+    public static bool AdmitIfNoneMatch(string method, string? ifNoneMatch) =>
+        ifNoneMatch == null || ((method is "GET" or "HEAD") && IsValidEtag(ifNoneMatch));
+
+    /// <summary>R-80, R-113 (allowedContentType). Closed JSON and text media types plus empty 204
+    /// (and empty 304 when explicitly allowed for conditional If-None-Match requests).</summary>
+    public static bool AllowedContentType(int status, long bodyBytes, string? rawMediaType, bool hadIfNoneMatch = false)
     {
         var mediaType = NormalizeMediaType(rawMediaType);
         return (status == 204 && bodyBytes == 0) ||
+            (status == 304 && hadIfNoneMatch && bodyBytes == 0) ||
             mediaType == "application/json" ||
             (mediaType.StartsWith("application/", StringComparison.Ordinal) && mediaType.EndsWith("+json", StringComparison.Ordinal)) ||
             mediaType is "text/plain" or "text/html" or "text/css" or "text/csv" or "text/markdown" or "text/xml";
@@ -643,22 +673,38 @@ public static class AppNetworkPolicy
         return result;
     }
 
-    /// <summary>R-80 (evaluateResponse). Mapping: Formal.AppNetwork.evaluateResponse.</summary>
+    /// <summary>R-80, R-113 (evaluateResponse). Mapping: Formal.AppNetwork.evaluateResponse and Formal.GitHubApp.evaluateConditionalResponse.</summary>
     public static NetworkResponseVerdict EvaluateResponse(
         NetworkLimits limits,
         int status,
         bool hasLocation,
         string mediaType,
         long bodyBytes,
-        bool timedOut)
+        bool timedOut,
+        bool hadIfNoneMatch = false)
     {
         if (timedOut) return NetworkResponseVerdict.Reject("NETWORK_TIMEOUT");
         if (IsRedirectStatus(status, hasLocation)) return NetworkResponseVerdict.Reject("NETWORK_REDIRECT_REFUSED");
-        if (!AllowedContentType(status, bodyBytes, mediaType))
+        if (!AllowedContentType(status, bodyBytes, mediaType, hadIfNoneMatch))
             return NetworkResponseVerdict.Reject("NETWORK_CONTENT_TYPE_REFUSED");
         if (bodyBytes > limits.MaxResponseBytes)
             return NetworkResponseVerdict.Reject("NETWORK_RESPONSE_TOO_LARGE");
         return NetworkResponseVerdict.Deliver(status);
+    }
+
+    /// <summary>R-113. Pure replay helper mirroring Formal.GitHubApp.evaluateConditionalResponse.</summary>
+    public static string EvaluateConditionalResponse(
+        bool appActive, bool genMatch, bool hadIfNoneMatch,
+        int status, long bodyBytes, string mediaType,
+        bool containsAccessToken, bool containsRefreshToken)
+    {
+        if (!appActive || !genMatch) return "reject:NETWORK_CANCELLED";
+        if (containsAccessToken || containsRefreshToken) return "reject:ACCOUNT_TOKEN_ECHO_REFUSED";
+        if (status == 304)
+            return !hadIfNoneMatch || bodyBytes != 0 ? "reject:NETWORK_CONTENT_TYPE_REFUSED" : "deliver:304";
+        return AllowedContentType(status, bodyBytes, mediaType, hadIfNoneMatch)
+            ? $"deliver:{status}"
+            : "reject:NETWORK_CONTENT_TYPE_REFUSED";
     }
 
     /// <summary>R-81 (step). Lifecycle and generation cancellation transition replayed against Formal.AppNetwork.</summary>

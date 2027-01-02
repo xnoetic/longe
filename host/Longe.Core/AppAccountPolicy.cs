@@ -76,7 +76,7 @@ public sealed record AccountStatusView(bool Available, string? DisplayName, stri
 /// <summary>R-85. Application page query for one declared account slot's minimal status.</summary>
 public sealed record AccountStatusRequest(string Key, long Generation, string Token, string Slot);
 
-/// <summary>R-83, D-119 #5. Trusted UI consent preview before connecting an app to an account slot.
+/// <summary>R-83, R-111, D-119 #5. Trusted UI consent preview before connecting an app to an account slot.
 /// Explicitly discloses when borrowing an already signed-in <c>(issuer, clientId)</c> master credential.</summary>
 public sealed record AccountConsentPromptView(
     string AppKey,
@@ -97,7 +97,9 @@ public sealed record AccountConsentPromptView(
     string? AccountSubject,
     bool NeedsBrowserConsent,
     string[] MissingAudiences,
-    string[] MissingScopes);
+    string[] MissingScopes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AuthFlow = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ScopesNotice = null);
 
 /// <summary>Trusted UI view of one application slot belonging to an <c>(issuer, clientId)</c> group.</summary>
 public sealed record AccountAppGrantView(
@@ -135,7 +137,7 @@ public sealed record AccountGroupView(
 /// <summary>R-84. Local identifiers and display metadata only. No tokens leave the Host.</summary>
 public sealed record SavedAccountView(string Id, string? Subject, string? DisplayName, bool Current);
 
-/// <summary>Sanitized in-progress browser login / incremental consent state (never exposes PKCE verifier, state or tokens).</summary>
+/// <summary>Sanitized in-progress browser login / Device Flow state (never exposes PKCE verifier, state, device_code or tokens).</summary>
 public sealed record AccountLoginStatusView(
     string LoginId,
     string Phase,
@@ -144,7 +146,13 @@ public sealed record AccountLoginStatusView(
     string AppKey,
     string SlotId,
     bool ReusedSession,
-    string? ErrorCode = null);
+    string? ErrorCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AuthFlow = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? UserCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VerificationUri = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? IntervalSec = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SlowedDown = false);
 
 /// <summary>Trusted UI snapshot of all remote account groups and active login flows.</summary>
 public sealed record AccountsStateView(
@@ -160,16 +168,42 @@ public sealed record AccountTargetRequest(string AppKey, string SlotId, bool Cho
 /// <summary>Trusted UI request to sign out one <c>(issuer, clientId)</c> triple.</summary>
 public sealed record AccountSignOutRequest(string Issuer, string ClientId, string? AccountId = null);
 
-/// <summary>Result of initiating app consent/login from trusted UI.</summary>
+/// <summary>Result of initiating app consent/login from trusted UI (never exposes device_code).</summary>
 public sealed record AccountLoginStartResponse(
     string? LoginId,
     string Phase,
     bool ReusedSession,
     bool BrowserOpened,
-    string? ErrorCode = null);
+    string? ErrorCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AuthFlow = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? UserCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? VerificationUri = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExpiresAt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? IntervalSec = null);
 
-/// <summary>R-86. Result of signing out one <c>(issuer, clientId)</c> triple.</summary>
-public sealed record AccountSignOutResult(bool LocalCleared, bool RemoteRevoked, string? RemoteNote = null);
+/// <summary>R-86, R-112. Result of signing out one <c>(issuer, clientId)</c> triple.</summary>
+public sealed record AccountSignOutResult(
+    bool LocalCleared,
+    bool RemoteRevoked,
+    string? RemoteNote = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RevokeUrl = null);
+
+/// <summary>R-111. Read-only GitHub App installation summary for the active GitHub account.</summary>
+public sealed record GitHubInstallationSummary(
+    long Id,
+    string AccountLogin,
+    string RepositorySelection,
+    Dictionary<string, string> Permissions);
+
+/// <summary>R-111. Result of checking <c>/user/installations</c> for an active GitHub account.</summary>
+public sealed record GitHubInstallationsView(
+    bool Available,
+    int InstallationCount,
+    bool SamlSsoRequired,
+    string? SamlSsoUrl,
+    GitHubInstallationSummary[] Installations,
+    string? InstallUrl = null,
+    string? Warning = null);
 
 // ---- Pure Formal.AppAccounts replay types ----
 

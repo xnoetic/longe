@@ -91,6 +91,8 @@ public sealed record HostFacts(bool Mode, IReadOnlyCollection<string> Registered
 public sealed record PackageFacts(bool Envelope, Signer Signer, IReadOnlyList<Declaration> Declarations,
     bool Outdated, bool Fields, string Contract, IReadOnlyList<string> Capabilities, IReadOnlyList<string> Experimental)
 {
+    /// <summary>R-111. Declared packageId from the strict manifest (empty when manifest could not be parsed).</summary>
+    public string PackageId { get; init; } = "";
     // R-29. The interface names in the three optional fields.
     public IReadOnlyList<string> Provides { get; init; } = [];
     public IReadOnlyList<string> Consumes { get; init; } = [];
@@ -209,6 +211,27 @@ public static class Admission
     /// <summary>R-91, D-71 third point. Terminal replacement is closed until workbench R-23 is revised.</summary>
     public static bool TerminalTakeoverAllowed(PackageFacts p) => !p.Supersedes.Contains(WorkbenchTerminalInterface);
 
+    /// <summary>R-111, D-144 Q2. Built-in account providers (https://github.com) are strictly bound to
+    /// the official bundled package (ai.longe.github signed by the bundled trust root).</summary>
+    public static bool BuiltInAccountProviderAllowed(PackageFacts p)
+    {
+        foreach (var slot in p.Accounts)
+        {
+            if (WellKnownAccountProviders.TryGet(slot.Issuer) is { } builtIn)
+            {
+                if (p.Signer != Signer.Bundled ||
+                    !string.Equals(p.PackageId, builtIn.AllowedPackageId, StringComparison.Ordinal))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool HasForbiddenGraphQlMutation(PackageFacts p) =>
+        p.Network.Any(d => d.Queries is { Length: > 0 } queries &&
+            queries.Any(q => GraphQlPolicy.ClassifyDocument(q?.Document) is
+                GraphQlOpKind.Mutation or GraphQlOpKind.Subscription or GraphQlOpKind.MultiOp));
+
     private static bool Distinct(IReadOnlyList<string> names) =>
         names.Distinct(StringComparer.Ordinal).Count() == names.Count;
 
@@ -229,6 +252,7 @@ public static class Admission
         if (p.Declarations.Count > 0)
             return AdmissionVerdict.Reject("UNSUPPORTED_DECLARATION", Listed(p.Declarations).Select(Name).ToArray());
         if (p.Outdated) return AdmissionVerdict.Reject("OUTDATED_MANIFEST");
+        if (HasForbiddenGraphQlMutation(p)) return AdmissionVerdict.Reject("GRAPHQL_MUTATION_FORBIDDEN");
         if (VersionRange.ParseContract(p.Contract) is not { } range || !p.Fields || !Formed(p) ||
             !AppNetworkPolicy.NetworkFormed(p.Network) || !AppAccountPolicy.AccountsFormed(p.Network, p.Accounts))
             return AdmissionVerdict.Reject("BAD_PACKAGE");
@@ -238,7 +262,7 @@ public static class Admission
     }
 
     /// <summary>R-11 (inspect). Envelope, signature, the mode-independent middle, then experimental
-    /// interfaces, then the worker, then loopback destinations. Answers the first check that fails.</summary>
+    /// interfaces, then the worker, then built-in account provider binding, then loopback destinations. Answers the first check that fails.</summary>
     public static AdmissionVerdict Inspect(HostFacts host, PackageFacts p)
     {
         if (!p.Envelope) return AdmissionVerdict.Reject("BAD_PACKAGE");
@@ -248,6 +272,7 @@ public static class Admission
         if (!ExperimentalAllowed(host, p.Experimental)) return AdmissionVerdict.Reject("UNSUPPORTED_PERMISSION");
         if (!WorkerAllowed(p)) return AdmissionVerdict.Reject("WORKER_NOT_ALLOWED");
         if (!TerminalTakeoverAllowed(p)) return AdmissionVerdict.Reject("TERMINAL_TAKEOVER_FORBIDDEN", [WorkbenchTerminalInterface]);
+        if (!BuiltInAccountProviderAllowed(p)) return AdmissionVerdict.Reject("ACCOUNT_PROVIDER_APP_FORBIDDEN");
         return LoopbackAllowed(host, p) ? middle :
             AdmissionVerdict.Reject("NETWORK_LOOPBACK_NOT_ALLOWED", DisallowedLoopbackOrigins(host, p));
     }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Longe.Core;
 
@@ -196,11 +197,20 @@ public sealed partial class ApplicationCenter
         var appId = slot.Label.Identity.Split('@')[0];
         var appName = slot.Label.Name;
 
-        // Validate structured query & optional body content-type before admitting.
+        // Validate structured query, controlled If-None-Match, & optional body content-type before admitting.
+        string method = input.Method ?? "GET";
         if (!AppNetworkPolicy.TryBuildQueryString(input.Query, out var encodedQuery))
         {
-            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                 "BAD_INPUT", "none", "invalid_query");
+            throw new HostError("BAD_INPUT", 400);
+        }
+
+        // R-113: Controlled If-None-Match (GET/HEAD only, strict RFC 9110 ETag, zero CRLF/control/space).
+        if (!AppNetworkPolicy.AdmitIfNoneMatch(method, input.IfNoneMatch))
+        {
+            RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
+                "BAD_INPUT", "none", "invalid_if_none_match");
             throw new HostError("BAD_INPUT", 400);
         }
 
@@ -208,9 +218,9 @@ public sealed partial class ApplicationCenter
         byte[]? bodyBytes = null;
         if (input.Body != null)
         {
-            if (input.Method is "GET" or "HEAD")
+            if (method is "GET" or "HEAD")
             {
-                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                     "BAD_INPUT", "none", "body_not_allowed_for_method");
                 throw new HostError("BAD_INPUT", 400);
             }
@@ -219,7 +229,7 @@ public sealed partial class ApplicationCenter
                 : AppNetworkPolicy.NormalizeMediaType(input.ContentType);
             if (normalizedReqType is not ("application/json" or "text/plain"))
             {
-                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, input.Method,
+                RecordNetworkDiagnostic(input.Key, appId, appName, input.Destination, null, input.Path, method,
                     "BAD_INPUT", "none", "unsupported_request_content_type");
                 throw new HostError("BAD_INPUT", 400);
             }
@@ -233,9 +243,9 @@ public sealed partial class ApplicationCenter
         NetworkFlight flight;
         CancellationTokenSource linkedCts;
         string rawPath = input.Path;
-        string method = input.Method ?? "GET";
         AccountTriple? authTriple = null;
         PersistedAccountConsent? authConsent = null;
+        bool isGitHubApiDest = false;
 
         await slot.Gate.WaitAsync(callerToken).ConfigureAwait(false);
         try
@@ -306,6 +316,50 @@ public sealed partial class ApplicationCenter
                 throw new HostError(verdict.Code, StatusForNetworkError(verdict.Code));
             }
             dest = admitted;
+            isGitHubApiDest = WellKnownAccountProviders.IsBuiltInApiOrigin(dest.Origin) ||
+                              ResolveBuiltInProviderByApiOrigin(dest.Origin) != null;
+
+            // R-113: Manifest read-only GraphQL query registry enforcement.
+            // Any request supplying queryId/variables OR posting to a destination with declared GraphQL queries
+            // on /graphql MUST resolve a declared SingleQuery by queryId and assemble the JSON body in Host.
+            var hasDeclaredQueries = dest.Queries is { Length: > 0 };
+            var isGraphQlCall = input.QueryId != null || input.Variables != null ||
+                                (hasDeclaredQueries && string.Equals(method, "POST", StringComparison.Ordinal) &&
+                                 string.Equals(rawPath, "/graphql", StringComparison.Ordinal));
+            if (isGraphQlCall)
+            {
+                if (!hasDeclaredQueries ||
+                    !string.Equals(method, "POST", StringComparison.Ordinal) ||
+                    input.Body != null ||
+                    string.IsNullOrEmpty(input.QueryId))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "GRAPHQL_QUERY_UNDECLARED", "none", "graphql_query_required_or_raw_body_forbidden");
+                    throw new HostError("GRAPHQL_QUERY_UNDECLARED", 400);
+                }
+                if (input.Variables is { } vars && vars.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null or JsonValueKind.Undefined))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "BAD_INPUT", "none", "graphql_variables_not_object");
+                    throw new HostError("BAD_INPUT", 400);
+                }
+                var declaredKinds = dest.Queries!.Select(q => (q.Id, GraphQlPolicy.ClassifyDocument(q.Document))).ToArray();
+                if (!GraphQlPolicy.AdmitRuntimeRequest(declaredKinds, input.QueryId, hasRawQueryText: false, hasRawPostBody: input.Body != null))
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "GRAPHQL_QUERY_UNDECLARED", "none", "graphql_query_id_not_declared");
+                    throw new HostError("GRAPHQL_QUERY_UNDECLARED", 400);
+                }
+                var matchedQuery = dest.Queries!.First(q => string.Equals(q.Id, input.QueryId, StringComparison.Ordinal));
+                bodyBytes = BuildGraphQlBody(matchedQuery.Document, input.Variables);
+                bodyContentType = "application/json";
+                if (bodyBytes.Length > NetworkCaps.MaxRequestBytes)
+                {
+                    RecordNetworkDiagnostic(input.Key, appId, appName, dest.Id, dest.Origin, rawPath, method,
+                        "NETWORK_REQUEST_TOO_LARGE", "none", "graphql_body_too_large");
+                    throw new HostError("NETWORK_REQUEST_TOO_LARGE", 413);
+                }
+            }
 
             // R-85: When `account` slot is specified, verify consent, audience==dest.origin, and slot path/method subset BEFORE rate-limit/send.
             if (!string.IsNullOrEmpty(input.Account))
@@ -380,10 +434,12 @@ public sealed partial class ApplicationCenter
                     NetworkCaps, NetworkTimeout, linkedCts.Token,
                     authorizationBearer: currentToken,
                     echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, currentToken, body, rawHeaders),
-                    intercept401ForRefresh: true)
+                    intercept401ForRefresh: true,
+                    ifNoneMatch: input.IfNoneMatch,
+                    isGitHubApiDestination: isGitHubApiDest)
                     .ConfigureAwait(false);
 
-                // R-86: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
+                // R-86, R-112: On business 401, perform one single-flight refresh and distinguish invalid_target/invalid_scope/invalid_grant/networkError!
                 if (sent.Response.Status == 401)
                 {
                     var refreshed = await exchange.AcquireAccessTokenAsync(
@@ -404,7 +460,9 @@ public sealed partial class ApplicationCenter
                         dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
                         NetworkCaps, NetworkTimeout, linkedCts.Token,
                         authorizationBearer: retryToken,
-                        echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, retryToken, body, rawHeaders))
+                        echoGuard: (body, rawHeaders) => exchange.ContainsMasterOrAccessEcho(triple, retryToken, body, rawHeaders),
+                        ifNoneMatch: input.IfNoneMatch,
+                        isGitHubApiDestination: isGitHubApiDest)
                         .ConfigureAwait(false);
                 }
             }
@@ -412,7 +470,9 @@ public sealed partial class ApplicationCenter
             {
                 sent = await client.SendAsync(
                     dest, rawPath, encodedQuery, method, bodyBytes, bodyContentType,
-                    NetworkCaps, NetworkTimeout, linkedCts.Token).ConfigureAwait(false);
+                    NetworkCaps, NetworkTimeout, linkedCts.Token,
+                    ifNoneMatch: input.IfNoneMatch,
+                    isGitHubApiDestination: isGitHubApiDest).ConfigureAwait(false);
             }
 
             if (authConsent != null) RequireCurrentConsent(authConsent);
@@ -470,22 +530,41 @@ public sealed partial class ApplicationCenter
         }
     }
 
+    private static byte[] BuildGraphQlBody(string document, JsonElement? variables)
+    {
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("query", document);
+            if (variables is { ValueKind: JsonValueKind.Object } obj)
+            {
+                writer.WritePropertyName("variables");
+                obj.WriteTo(writer);
+            }
+            writer.WriteEndObject();
+        }
+        return ms.ToArray();
+    }
+
     private static int StatusForNetworkError(string code) => code switch
     {
         "DENIED" => 403,
         "NETWORK_DESTINATION_UNDECLARED" or "NETWORK_PATH_REFUSED" or "NETWORK_METHOD_REFUSED"
             or "NETWORK_CONFIRMATION_REQUIRED" or "NETWORK_ADDRESS_REFUSED"
             or "ACCOUNT_SLOT_UNDECLARED" or "ACCOUNT_AUDIENCE_MISMATCH"
-            or "ACCOUNT_CONSENT_REQUIRED" => 403,
+            or "ACCOUNT_CONSENT_REQUIRED" or "ACCOUNT_PROVIDER_APP_FORBIDDEN"
+            or "GITHUB_CONFIRMATION_REQUIRED" => 403,
         "ACCOUNT_SIGNIN_REQUIRED" => 401,
         "NETWORK_REQUEST_TOO_LARGE" => 413,
         "NETWORK_RATE_LIMITED" => 429,
         "NETWORK_TIMEOUT" => 504,
-        "NETWORK_CANCELLED" => 409,
+        "NETWORK_CANCELLED" or "GITHUB_CONFIRMATION_INVALID" or "GITHUB_CACHE_ERASING" => 409,
         "NETWORK_REDIRECT_REFUSED" or "NETWORK_CONTENT_TYPE_REFUSED" or "NETWORK_RESPONSE_TOO_LARGE"
             or "NETWORK_CERT_INVALID" or "NETWORK_PROXY_FAILED" or "NETWORK_UNREACHABLE"
-            or "ACCOUNT_TOKEN_ECHO_REFUSED" or "ACCOUNT_DISCOVERY_INVALID" or "ACCOUNT_LOGIN_FAILED" => 502,
-        "ACCOUNT_VAULT_UNAVAILABLE" => 503,
+            or "ACCOUNT_TOKEN_ECHO_REFUSED" or "ACCOUNT_DISCOVERY_INVALID" or "ACCOUNT_LOGIN_FAILED"
+            or "GITHUB_WRITE_OUTCOME_UNKNOWN" => 502,
+        "ACCOUNT_VAULT_UNAVAILABLE" or "GITHUB_APP_UNCONFIGURED" => 503,
         _ => 400
     };
 }

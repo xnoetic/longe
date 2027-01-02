@@ -122,15 +122,16 @@ internal class AppEgressNetwork
 
 internal sealed record AppNetworkSendResult(AppNetworkResponse Response, string Route);
 
-internal sealed record IssuerHttpResult(int Status, string Body, string Route);
+internal sealed record IssuerHttpResult(int Status, string Body, string Route, string? SsoHeader = null);
 
-/// <summary>R-79, R-80. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
+/// <summary>R-79, R-80, R-113. Isolated, cookieless, non-redirecting single-hop HTTP/HTTPS client for Longe-proxied
 /// application requests and trusted issuer token exchange.</summary>
 internal sealed class AppNetworkClient(
     AppEgressPolicy policy,
     AppEgressNetwork network,
     Func<string, string?>? devOriginRewrite = null)
 {
+    internal const string FixedUserAgent = "Longe-AppProxy/1.0";
     internal static readonly AppNetworkClient Default = new(AppEgressPolicy.SystemDefault(), new AppEgressNetwork());
 
     internal async Task<AppNetworkSendResult> SendAsync(
@@ -145,7 +146,9 @@ internal sealed class AppNetworkClient(
         CancellationToken lifecycleToken,
         string? authorizationBearer = null,
         Func<string, IReadOnlyList<(string Name, string Value)>, bool>? echoGuard = null,
-        bool intercept401ForRefresh = false)
+        bool intercept401ForRefresh = false,
+        string? ifNoneMatch = null,
+        bool isGitHubApiDestination = false)
     {
         var wireOrigin = devOriginRewrite?.Invoke(destination.Origin) ?? destination.Origin;
         var isLoopback = AppNetworkPolicy.IsLoopbackOrigin(wireOrigin);
@@ -193,10 +196,23 @@ internal sealed class AppNetworkClient(
                 Version = HttpVersion.Version11,
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
             };
-            // R-80: isolated, cookieless, identity-free outbound request; no custom app headers.
+            // R-80, R-113: isolated, cookieless, identity-free outbound request with fixed User-Agent; no custom app headers.
             // R-85: when an account slot is active, Longe blind-injects ONLY the audience-scoped access token.
             outbound.Headers.Clear();
-            outbound.Headers.TryAddWithoutValidation("Accept", "application/json, text/*;q=0.9");
+            outbound.Headers.TryAddWithoutValidation("User-Agent", FixedUserAgent);
+            if (isGitHubApiDestination)
+            {
+                outbound.Headers.TryAddWithoutValidation("Accept", WellKnownAccountProviders.GitHubAcceptHeader);
+                outbound.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", WellKnownAccountProviders.GitHubApiVersion);
+            }
+            else
+            {
+                outbound.Headers.TryAddWithoutValidation("Accept", "application/json, text/*;q=0.9");
+            }
+            if (!string.IsNullOrEmpty(ifNoneMatch))
+            {
+                outbound.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
+            }
             if (!string.IsNullOrEmpty(authorizationBearer))
             {
                 outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authorizationBearer);
@@ -229,10 +245,13 @@ internal sealed class AppNetworkClient(
                 return new AppNetworkSendResult(new AppNetworkResponse(401, "", new Dictionary<string, string>()), route.Name);
             }
 
+            var hadIfNoneMatch = !string.IsNullOrEmpty(ifNoneMatch);
             var rawContentType = response.Content.Headers.ContentType?.ToString();
             var mediaType = AppNetworkPolicy.NormalizeMediaType(rawContentType);
-            // Reject obviously disallowed non-204 media types before streaming body bytes.
-            if (status != 204 && !AppNetworkPolicy.AllowedContentType(status, 1, mediaType))
+            // R-80, R-113: Reject disallowed non-204 media types before streaming body bytes; allow 304 pre-check
+            // ONLY when the request actually sent If-None-Match (non-empty 304 is still rejected below).
+            if (status != 204 && !(status == 304 && hadIfNoneMatch) &&
+                !AppNetworkPolicy.AllowedContentType(status, 1, mediaType, hadIfNoneMatch))
             {
                 throw new AppNetworkTransportException("NETWORK_CONTENT_TYPE_REFUSED", route.Name,
                     string.IsNullOrEmpty(mediaType) ? "missing_content_type" : mediaType);
@@ -245,7 +264,7 @@ internal sealed class AppNetworkClient(
             var responseBytes = await ReadBoundedAsync(response.Content, limits.MaxResponseBytes, route.Name, token)
                 .ConfigureAwait(false);
 
-            var verdict = AppNetworkPolicy.EvaluateResponse(limits, status, hasLocation, mediaType, responseBytes.Length, timedOut: false);
+            var verdict = AppNetworkPolicy.EvaluateResponse(limits, status, hasLocation, mediaType, responseBytes.Length, timedOut: false, hadIfNoneMatch);
             if (verdict.Status is null)
             {
                 throw new AppNetworkTransportException(verdict.Code, route.Name, verdict.Code);
@@ -253,7 +272,7 @@ internal sealed class AppNetworkClient(
 
             var rawHeaders = CollectRawHeaders(response);
             var text = Encoding.UTF8.GetString(responseBytes);
-            // R-85: discard entire response if current access token or master refresh token echoes in body OR ANY response header!
+            // R-85, R-113: discard entire response (including 304) if current access token or master refresh token echoes in body OR ANY response header!
             if (echoGuard != null && echoGuard(text, rawHeaders))
             {
                 throw new AppNetworkTransportException("ACCOUNT_TOKEN_ECHO_REFUSED", route.Name, "token_echo_detected");
@@ -402,8 +421,8 @@ internal sealed class AppNetworkClient(
         }
     }
 
-    /// <summary>R-83, R-84. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
-    /// for <see cref="TokenExchangeClient"/> calls to an <c>issuer</c> (discovery, token, userinfo, revocation).</summary>
+    /// <summary>R-83, R-84, R-111. Single-hop, non-redirecting, pinned-DNS / fixed-proxy HTTP client strictly
+    /// for <see cref="TokenExchangeClient"/> calls to an <c>issuer</c> (discovery, device auth, token, userinfo, revocation).</summary>
     internal async Task<IssuerHttpResult> SendIssuerHttpAsync(
         Uri uri,
         bool isLoopback,
@@ -411,7 +430,8 @@ internal sealed class AppNetworkClient(
         IReadOnlyList<KeyValuePair<string, string>>? formFields,
         string? bearerToken,
         TimeSpan timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<(string Name, string Value)>? extraHeaders = null)
     {
         if (devOriginRewrite != null)
         {
@@ -456,7 +476,14 @@ internal sealed class AppNetworkClient(
                 VersionPolicy = HttpVersionPolicy.RequestVersionExact,
             };
             outbound.Headers.Clear();
-            outbound.Headers.TryAddWithoutValidation("Accept", "application/json");
+            outbound.Headers.TryAddWithoutValidation("User-Agent", FixedUserAgent);
+            var hasAccept = extraHeaders != null && extraHeaders.Any(h => string.Equals(h.Name, "Accept", StringComparison.OrdinalIgnoreCase));
+            if (!hasAccept) outbound.Headers.TryAddWithoutValidation("Accept", "application/json");
+            if (extraHeaders != null)
+            {
+                foreach (var (name, value) in extraHeaders)
+                    outbound.Headers.TryAddWithoutValidation(name, value);
+            }
             if (!string.IsNullOrEmpty(bearerToken))
                 outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
             if (formFields != null)
@@ -468,9 +495,11 @@ internal sealed class AppNetworkClient(
             if (AppNetworkPolicy.IsRedirectStatus(status, hasLocation))
                 throw new AppNetworkTransportException("NETWORK_REDIRECT_REFUSED", route.Name, $"status_{status}");
 
+            var ssoHeader = response.Headers.TryGetValues("X-GitHub-SSO", out var ssoVals)
+                ? string.Join(", ", ssoVals) : null;
             var bytes = await ReadBoundedAsync(response.Content, AppNetworkPolicy.DefaultMaxResponseBytes, route.Name, token)
                 .ConfigureAwait(false);
-            return new IssuerHttpResult(status, Encoding.UTF8.GetString(bytes), route.Name);
+            return new IssuerHttpResult(status, Encoding.UTF8.GetString(bytes), route.Name, ssoHeader);
         }
         catch (AppNetworkTransportException)
         {

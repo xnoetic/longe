@@ -526,6 +526,8 @@ def sample_body(path: str) -> bytes:
                                  "destination": "missing", "path": "/open/v1/books", "method": "GET"},
         "/api/accounts/consent-preview": {"appKey": "0" * 64, "slotId": "missing"},
         "/api/accounts/connect": {"appKey": "0" * 64, "slotId": "missing"},
+        "/api/accounts/login/{loginId}/open-browser": {},
+        "/api/accounts/github/installations": {"appKey": "0" * 64, "slotId": "missing"},
         "/api/accounts/revoke-app": {"appKey": "not-a-key", "slotId": "missing"},
         "/api/accounts/sign-out": {"issuer": "not-an-origin", "clientId": "missing"},
         "/api/accounts/status": {"key": "0" * 64, "generation": 1, "token": "0" * 64, "slot": "missing"},

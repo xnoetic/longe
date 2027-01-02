@@ -42,6 +42,22 @@ internal static class AppAccountRoutes
                 HostJsonContext.Strict.AccountLoginStatusView);
         });
 
+        // R-111. Trusted UI re-opens the host-validated verification_uri in the system browser during Device Flow.
+        app.MapPost("/api/accounts/login/{loginId}/open-browser", async (string loginId, HttpRequest request, CancellationToken token) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            await center.OpenAccountLoginBrowserAsync(loginId, token).ConfigureAwait(false);
+            return Results.Json(center.GetAccountLoginStatus(loginId), HostJsonContext.Strict.AccountLoginStatusView);
+        });
+
+        // R-111. Trusted UI / onboarding query for the signed-in account's GitHub App installations (0-install & SSO guidance).
+        app.MapPost("/api/accounts/github/installations", async (AccountTargetRequest input, HttpRequest request, CancellationToken token) =>
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+            return Results.Json(await center.GetGitHubInstallationsAsync(input, token).ConfigureAwait(false),
+                HostJsonContext.Strict.GitHubInstallationsView);
+        });
+
         // R-86. Trusted UI revokes one app slot's consent without affecting other apps on the same (issuer, clientId).
         app.MapPost("/api/accounts/revoke-app", (AccountTargetRequest input, HttpRequest request) =>
         {

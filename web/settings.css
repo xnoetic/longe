@@ -1018,3 +1018,5 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spAccountAppInfo { display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 }
 .spAccountAppInfo small { font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);word-break:break-word }
 .spAccountWaiting { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium) }
+.spDeviceFlowBox { display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid var(--hair);border-radius:var(--radius-sm, 6px);background:var(--surface-subtle, transparent) }
+.spDeviceUserCode { font-size:var(--text-base);font-weight:var(--weight-semibold);letter-spacing:0.08em;color:var(--ink);user-select:all }

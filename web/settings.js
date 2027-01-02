@@ -2187,6 +2187,7 @@ export function createSettingsPage(ctx) {
     accountsPollTimer = setInterval(async () => {
       if (ctx.isEnded()) { stopAccountsPolling(); return }
       let anyTerminal = false
+      let anyUpdated = false
       for (const loginId of [...accountsActiveLogins.keys()]) {
         try {
           const st = await ctx.pollAccountLogin(loginId)
@@ -2207,6 +2208,8 @@ export function createSettingsPage(ctx) {
               accountsNotice = ctx.message?.(st.errorCode || 'ACCOUNT_LOGIN_FAILED') || '登录未完成，请重试。'
               accountsNoticeBad = true
             }
+          } else if (st.authFlow === 'github_device_code') {
+            anyUpdated = true
           }
         } catch {
           accountsActiveLogins.delete(loginId)
@@ -2214,7 +2217,7 @@ export function createSettingsPage(ctx) {
         }
       }
       if (!accountsActiveLogins.size) stopAccountsPolling()
-      if (anyTerminal) {
+      if (anyTerminal || anyUpdated) {
         await ctx.readAccounts?.().catch(() => {})
         if (isOpen && activeTab === 'accounts') renderAccounts()
       }
@@ -2261,13 +2264,17 @@ export function createSettingsPage(ctx) {
         dl.append(node('dt', k), node('dd', v, ['身份提供方', '客户端标识', '槽位与目的地', '申请范围', '允许路径', '允许方法'].includes(k) ? 'mono' : ''))
       }
       body.push(dl)
+      if (preview.scopesNotice) {
+        body.push(node('p', preview.scopesNotice, 'note'))
+      }
       if (preview.borrowingExistingLogin && preview.needsBrowserConsent) {
         body.push(node('p', '该应用需要的受众或范围尚未全部同意，确认后将在系统浏览器打开免密增量同意页面。', 'note'))
       }
+      const isDeviceFlow = preview.authFlow === 'github_device_code'
       const confirmText = !preview.borrowingExistingLogin
-        ? '确认并打开浏览器登录'
+        ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器登录')
         : preview.needsBrowserConsent
-          ? '确认并打开浏览器补充同意'
+          ? (isDeviceFlow ? '确认并获取 GitHub 验证码' : '确认并打开浏览器补充同意')
           : '确认授权使用'
       const cancelBtn = actionBtn('取消', () => ctx.closeModal?.(), 'secondary')
       const okBtn = actionBtn(confirmText, async () => {
@@ -2279,9 +2286,11 @@ export function createSettingsPage(ctx) {
             accountsNoticeBad = false
           } else if (started.loginId) {
             accountsActiveLogins.set(started.loginId, { appKey, slotId })
-            accountsNotice = preview.borrowingExistingLogin
-              ? '已在系统浏览器打开增量同意页面，请在浏览器中完成确认。'
-              : '已在系统浏览器打开登录页面，请在浏览器中完成登录。'
+            accountsNotice = started.authFlow === 'github_device_code'
+              ? `已获取 GitHub 验证码 ${started.userCode || ''}，请在浏览器输入验证码完成授权。`
+              : preview.borrowingExistingLogin
+                ? '已在系统浏览器打开增量同意页面，请在浏览器中完成确认。'
+                : '已在系统浏览器打开登录页面，请在浏览器中完成登录。'
             accountsNoticeBad = false
             ensureAccountsPolling()
           }
@@ -2379,7 +2388,9 @@ export function createSettingsPage(ctx) {
         const res = await ctx.signOutAccount(group.issuer, group.clientId, saved?.id)
         accountsNotice = res.remoteRevoked
           ? '已从本机移除「' + label + '」。'
-          : '已清除本机凭据，远端未确认退出。'
+          : res.revokeUrl
+            ? (res.remoteNote || '已清除本机凭据，GitHub 需手动撤销远端授权。') + ' 授权页：' + res.revokeUrl
+            : (res.remoteNote || '已清除本机凭据，远端未确认退出。')
         accountsNoticeBad = false
       } catch (err) {
         accountsNotice = ctx.message?.(err?.code || 'UNAVAILABLE') || '退出登录失败。'
@@ -2496,14 +2507,57 @@ export function createSettingsPage(ctx) {
             p.phase === 'pending' && p.appKey === app.appKey && p.slotId === app.slotId)
           const acts = node('div', null, 'spAppActions')
           if (pendingLogin) {
-            acts.append(node('span', '等待浏览器授权…', 'spAccountWaiting'))
-            const cancelBtn = actionBtn('取消', async () => {
-              await ctx.cancelAccountLogin(pendingLogin.loginId)
-              accountsActiveLogins.delete(pendingLogin.loginId)
-              if (isOpen && activeTab === 'accounts') renderAccounts()
-            }, 'secondary')
-            cancelBtn.dataset.accountCancel = pendingLogin.loginId
-            acts.append(cancelBtn)
+            if (pendingLogin.authFlow === 'github_device_code' && pendingLogin.userCode) {
+              const deviceBox = node('div', null, 'spDeviceFlowBox')
+              deviceBox.dataset.deviceLoginId = pendingLogin.loginId
+              const codeEl = node('code', pendingLogin.userCode, 'spDeviceUserCode mono')
+              codeEl.dataset.deviceUserCode = pendingLogin.userCode
+              const remSec = pendingLogin.expiresAt
+                ? Math.max(0, Math.ceil((Date.parse(pendingLogin.expiresAt) - Date.now()) / 1000))
+                : null
+              const remLabel = remSec !== null
+                ? `剩余 ${Math.floor(remSec / 60)} 分 ${String(remSec % 60).padStart(2, '0')} 秒`
+                : '等待授权…'
+              const metaText = pendingLogin.slowedDown
+                ? `${remLabel} · 已按远端要求放慢轮询（每 ${pendingLogin.intervalSec || 10} 秒）`
+                : remLabel
+              deviceBox.append(codeEl, node('span', metaText, 'spAccountWaiting'))
+              const copyBtn = actionBtn('复制验证码', async () => {
+                try {
+                  await navigator.clipboard?.writeText(pendingLogin.userCode)
+                  accountsNotice = `已复制验证码 ${pendingLogin.userCode}`
+                  accountsNoticeBad = false
+                  if (isOpen && activeTab === 'accounts') renderAccounts()
+                } catch {}
+              }, 'secondary')
+              copyBtn.dataset.deviceCopy = pendingLogin.loginId
+              const openBtn = actionBtn('打开 GitHub 输入验证码', async () => {
+                try {
+                  await ctx.openAccountLoginBrowser?.(pendingLogin.loginId)
+                } catch (err) {
+                  accountsNotice = ctx.message?.(err?.code || 'ACCOUNT_LOGIN_FAILED') || '无法打开系统浏览器。'
+                  accountsNoticeBad = true
+                  if (isOpen && activeTab === 'accounts') renderAccounts()
+                }
+              }, 'primary')
+              openBtn.dataset.deviceOpen = pendingLogin.loginId
+              const cancelBtn = actionBtn('取消', async () => {
+                await ctx.cancelAccountLogin(pendingLogin.loginId)
+                accountsActiveLogins.delete(pendingLogin.loginId)
+                if (isOpen && activeTab === 'accounts') renderAccounts()
+              }, 'secondary')
+              cancelBtn.dataset.accountCancel = pendingLogin.loginId
+              acts.append(deviceBox, copyBtn, openBtn, cancelBtn)
+            } else {
+              acts.append(node('span', '等待浏览器授权…', 'spAccountWaiting'))
+              const cancelBtn = actionBtn('取消', async () => {
+                await ctx.cancelAccountLogin(pendingLogin.loginId)
+                accountsActiveLogins.delete(pendingLogin.loginId)
+                if (isOpen && activeTab === 'accounts') renderAccounts()
+              }, 'secondary')
+              cancelBtn.dataset.accountCancel = pendingLogin.loginId
+              acts.append(cancelBtn)
+            }
           } else {
             if (!app.consented || !g.signedIn || app.needsIncrementalConsent) {
               const btnLabel = !g.signedIn ? '登录并授权'
