@@ -3,9 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Longe.Agent.Core.References;
-using Longe.AppWorker;
 using Longe.Core;
-using Longe.GitHub.Worker;
 using Longe.Host;
 using Longe.LocalStorage;
 using Microsoft.AspNetCore.Builder;
@@ -71,13 +69,11 @@ public sealed class GitHubEcosystemTests : IDisposable
     public async Task CalendarVibe_FallbackToClosedWindowGitHubAppCache_SkipsErasingPartitions_AndDeduplicatesDualSource()
     {
         var workerHome = Path.Combine(home, "gh-worker-private");
-        var store = new GitHubCacheStore(workerHome);
+        await using var store = await GitHubWorkerFixture.StartAsync(workerHome);
         var partActive = ApplicationCenter.ComputeGitHubPartitionId("p1", "https://github.com", "cid", "1001");
         var partErasing = ApplicationCenter.ComputeGitHubPartitionId("p1", "https://github.com", "cid", "2002");
 
-        static JsonElement J(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o)).RootElement.Clone();
-
-        await store.AnswerAsync(new WorkerRequest(null, "saveActivitySnapshot", J(new
+        await store.AskAsync(null, "saveActivitySnapshot", new
         {
             partitionId = partActive,
             fetchedAt = "2027-01-02T06:00:00Z",
@@ -95,9 +91,9 @@ public sealed class GitHubEcosystemTests : IDisposable
                     }
                 }
             }
-        })), CancellationToken.None);
+        });
 
-        await store.AnswerAsync(new WorkerRequest(null, "saveActivitySnapshot", J(new
+        await store.AskAsync(null, "saveActivitySnapshot", new
         {
             partitionId = partErasing,
             fetchedAt = "2027-01-02T06:05:00Z",
@@ -113,7 +109,7 @@ public sealed class GitHubEcosystemTests : IDisposable
                     }
                 }
             }
-        })), CancellationToken.None);
+        });
 
         // Place erase marker on partErasing -> MUST be skipped even without opening GitHub app!
         File.WriteAllText(Path.Combine(workerHome, "erase-markers", partErasing + ".erasing"), "erasing");
