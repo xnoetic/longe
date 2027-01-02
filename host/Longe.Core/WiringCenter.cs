@@ -38,10 +38,11 @@ public sealed record WiringRequest(long Id, string Interface, string Operation, 
 /// <summary>R-36, T-45. For a user of several providers: an opaque handle, never who is behind it.</summary>
 public sealed record WiringConnection(string Connection, bool Usable);
 
-/// <summary>M6 #136, R-4, D-105, M15 #332, #336. Wired provider snapshot for <c>longe.resource.read@1</c> on the Host side.</summary>
+/// <summary>M6 #136, R-4, D-105, M15 #332, #336, D-130. Wired provider snapshot for <c>longe.resource.read@1</c> on the Host side.</summary>
 public sealed record ResourceProviderInfo(string AppKey, string AppIdentity, string AppName, string Publisher,
     long AppGeneration, string ProviderDigest, string InterfaceId, string StatusCode, bool Usable, bool ProviderUp,
-    bool HasWorker = false, bool IsBundled = false, bool SupportsSearch = false, bool SupportsRange = false);
+    bool HasWorker = false, bool IsBundled = false, bool SupportsSearch = false, bool SupportsRange = false,
+    bool DefaultReadEnabled = false);
 
 /// <summary>M5 #135, R-90..R-93, D-71. Current ownership snapshot for one of the three workbench modules.</summary>
 public sealed record WorkbenchModuleStatus(string Interface, string Kind, string Label, bool Replaceable, bool Own,
@@ -603,6 +604,9 @@ public sealed partial class ApplicationCenter
         var receipt = RearviewSlotEvent.ObserveUnknown;
         try
         {
+            string caller;
+            lock (crossApp) caller = Caller(page).Id;
+            input = await GradeGitHubOfferAsync(caller,name,operation,input);
             Flight flight;
             lock (crossApp) flight = Accept(page,name,operation,input,connection);
             var result = await LandAsync(flight);
@@ -759,16 +763,16 @@ public sealed partial class ApplicationCenter
     }
 
     /// <summary>M15 #332, Shiye T-11 / R-8. Deterministic provider priority independent of startup or consent order:
-    /// bundled <c>ai.longe.shiye</c> first, then other bundled providers, then external <c>ai.longe.shiye</c>,
+    /// bundled <c>ai.longe.biji</c> first, then other bundled providers, then external <c>ai.longe.biji</c> / legacy <c>ai.longe.shiye</c>,
     /// then other external providers, tie-broken by ordinal <c>AppIdentity</c>.</summary>
     public static int CompareResourceProviders(ResourceProviderInfo a, ResourceProviderInfo b)
     {
         static int Rank(ResourceProviderInfo p)
         {
             var pkg = p.AppIdentity.Split('@')[0];
-            if (p.IsBundled && pkg == "ai.longe.shiye") return 0;
+            if (p.IsBundled && pkg == "ai.longe.biji") return 0;
             if (p.IsBundled) return 1;
-            if (pkg == "ai.longe.shiye") return 2;
+            if (pkg is "ai.longe.biji" or "ai.longe.shiye") return 2;
             return 3;
         }
         var cmp = Rank(a).CompareTo(Rank(b));
@@ -817,6 +821,10 @@ public sealed partial class ApplicationCenter
                 var hasWorker = slots.TryGetValue(providerKey,out var providerSlot) &&
                     providerSlot.Worker.Current(provider.Generation) != null;
                 var isBundled = Included(c.Provider) != null;
+                // R-98. A user can independently restore a wiring on the application page.
+                // It never undoes an explicit Agent read denial, including manual grants.
+                var mode = interfaceId == Admission.ResourceReadInterface
+                    ? ReadModeFor(isBundled ? PackageOf(c.Provider) : c.Provider, isBundled) : "on";
                 var provided = interfaceId == Admission.ResourceReadInterface && slots.TryGetValue(providerKey, out var capSlot)
                     ? capSlot.Service.Provided(interfaceId)
                     : null;
@@ -835,13 +843,14 @@ public sealed partial class ApplicationCenter
                     Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
                         c.Digest + ":" + c.Serial.ToString(System.Globalization.CultureInfo.InvariantCulture)))),
                     c.Interface,
-                    Refusal(status,provider),
-                    status == WiringStatus.Usable,
+                    mode == "off" ? "WIRING_MISSING" : Refusal(status,provider),
+                    mode != "off" && status == WiringStatus.Usable,
                     provider.Up,
                     hasWorker,
                     isBundled,
                     supportsSearch,
-                    supportsRange));
+                    supportsRange,
+                    mode == "default" && isBundled && status == WiringStatus.Usable));
             }
             list.Sort(CompareResourceProviders);
             return list.ToArray();

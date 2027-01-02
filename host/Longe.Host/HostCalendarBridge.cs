@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Longe.Agent;
 using Longe.Core;
@@ -28,6 +29,8 @@ internal sealed class HostCalendarBridge(ApplicationCenter center, string userKe
             if (status == "refused")
                 return new(false, "refused", null, Str(reply, "refused", "REFUSED"), Str(reply, "detail", "日历未接受该提议。"));
             var rem = reply.TryGetProperty("reminder", out var remEl) ? ParseReminder(remEl) : null;
+            if (rem != null && center.BundledCalendarIdentity() is { } identity)
+                center.RecordAgentTouch(identity, Longe.Core.Admission.CalendarReminderInterface);
             return new(rem != null, status, rem, rem == null ? "PROVIDER_FAILED" : null, rem == null ? "日历返回数据不完整。" : null);
         }
         catch (HostError err)
@@ -62,44 +65,72 @@ internal sealed class HostCalendarBridge(ApplicationCenter center, string userKe
     {
         try
         {
-            if (!center.IsCalendarJournalReadWired(userKey))
+            var reader = center.CalendarJournalReader(userKey);
+            if (reader == null)
                 return new(false, [], 0, "WIRING_MISSING", "未接通日历日志读取权限。");
-            var payload = new CalendarSearchJournalWire(
-                query,
-                string.IsNullOrWhiteSpace(fromDate) ? null : fromDate,
-                string.IsNullOrWhiteSpace(toDate) ? null : toDate,
-                limit,
-                maxSensitivity);
-            var json = JsonSerializer.SerializeToElement(payload, HostJsonContext.Compact.CalendarSearchJournalWire);
-            var reply = await center.CallCalendarWiringAsync(
-                userKey, userGeneration, "searchJournal", json, callerTrustedProxy: true, incognito: false, token)
-                .ConfigureAwait(false);
+            var revision = center.AgentReadRevision(reader.AppIdentity);
+            var blocked = center.BlockedAgentContainers(reader.AppIdentity);
+            bool StillAllowed() => center.CalendarJournalReader(userKey) == reader &&
+                center.AgentReadRevision(reader.AppIdentity) == revision;
             var hits = new List<CalendarJournalHit>();
-            if (reply.TryGetProperty("hits", out var hitsEl) && hitsEl.ValueKind == JsonValueKind.Array)
+            var skipped = 0;
+            limit = Math.Clamp(limit, 1, 10);
+            foreach (var (from, to) in AllowedRanges(fromDate, toDate, blocked))
             {
-                foreach (var h in hitsEl.EnumerateArray())
+                if (!StillAllowed()) throw new HostError("REVOKED", 403);
+                var payload = new CalendarSearchJournalWire(query, from, to, limit - hits.Count, maxSensitivity);
+                var json = JsonSerializer.SerializeToElement(payload, HostJsonContext.Compact.CalendarSearchJournalWire);
+                var reply = await center.CallCalendarWiringAsync(
+                    userKey, userGeneration, "searchJournal", json, callerTrustedProxy: true, incognito: false, token)
+                    .ConfigureAwait(false);
+                if (reply.TryGetProperty("skippedSecret", out var sk) && sk.TryGetInt32(out var count)) skipped += count;
+                if (!reply.TryGetProperty("hits", out var rows) || rows.ValueKind != JsonValueKind.Array) continue;
+                foreach (var h in rows.EnumerateArray())
                 {
-                    if (h.ValueKind != JsonValueKind.Object) continue;
+                    var date = Str(h, "date");
+                    if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) continue;
+                    var sensitivity = Str(h, "sensitivity") == "public" ? "public" : "secret";
+                    if (sensitivity != "public" && maxSensitivity != "secret") { skipped++; continue; }
                     var tags = h.TryGetProperty("tags", out var tEl) && tEl.ValueKind == JsonValueKind.Array
                         ? tEl.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray()
                         : [];
-                    hits.Add(new CalendarJournalHit(
-                        Str(h, "date"),
-                        Str(h, "title"),
-                        Str(h, "mood"),
-                        tags,
-                        Str(h, "sensitivity", "public"),
-                        Str(h, "snippet"),
-                        Str(h, "digest")));
+                    hits.Add(new(date, Str(h, "title"), Str(h, "mood"), tags, sensitivity, Str(h, "snippet"), Str(h, "digest")));
+                    if (hits.Count == limit) break;
                 }
+                if (hits.Count == limit) break;
             }
-            var skipped = reply.TryGetProperty("skippedSecret", out var skEl) && skEl.TryGetInt32(out var sk) ? sk : 0;
+            var months = hits.Select(h => "month_" + h.Date[..7]).Distinct(StringComparer.Ordinal).ToArray();
+            if (!StillAllowed() || months.Any(id => center.IsContainerBlocked(reader.AppIdentity, id)))
+                throw new HostError("REVOKED", 403);
+            center.RecordAgentRead(reader.AppIdentity, Longe.Core.Admission.ResourceReadInterface, months);
             return new(true, [.. hits], skipped);
         }
         catch (HostError err)
         {
             return new(false, [], 0, err.Code, err.Code);
         }
+    }
+
+    // Calendar A-7, R-67. Search allowed intervals newest first so hidden months never consume
+    // the result limit or contribute to the count of skipped local-only days. Keep the worker contract.
+    private static IEnumerable<(string From, string To)> AllowedRanges(string? fromDate, string? toDate, string[] blocked)
+    {
+        var culture = CultureInfo.InvariantCulture;
+        var first = new DateOnly(2000, 1, 1);
+        var last = new DateOnly(2099, 12, 31);
+        if (!string.IsNullOrWhiteSpace(fromDate) && !DateOnly.TryParseExact(fromDate, "yyyy-MM-dd", culture, DateTimeStyles.None, out first)) yield break;
+        if (!string.IsNullOrWhiteSpace(toDate) && !DateOnly.TryParseExact(toDate, "yyyy-MM-dd", culture, DateTimeStyles.None, out last)) yield break;
+        static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        foreach (var id in blocked.OrderDescending(StringComparer.Ordinal))
+        {
+            if (!DateOnly.TryParseExact(id + "-01", "'month_'yyyy-MM-dd", culture, DateTimeStyles.None, out var start) || start > last) continue;
+            var end = start.AddDays(DateTime.DaysInMonth(start.Year, start.Month) - 1);
+            if (end < first) break;
+            if (end < last) yield return (Iso(end.AddDays(1)), Iso(last));
+            if (start <= first) yield break;
+            last = start.AddDays(-1);
+        }
+        if (first <= last) yield return (Iso(first), Iso(last));
     }
 
     private static string Str(JsonElement obj, string prop, string fallback = "") =>

@@ -102,5 +102,9 @@ import Formal.ManuscriptTypeset
 import Formal.ManuscriptTypesetVectors
 import Formal.ExternalPublish
 import Formal.ExternalPublishVectors
+import Formal.AgUiProtocol
+import Formal.AgUiProtocolVectors
 import Formal.CapabilityEconomy
 import Formal.CapabilityEconomyVectors
+import Formal.GitHubApp
+import Formal.GitHubAppVectors

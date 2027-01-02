@@ -6,13 +6,13 @@
 
 ## R-1 随附身份、默认安装与私有目录保留
 
-1. 日历以 `ai.longe.calendar` 随 Longe 附带，带独立后台工作进程 `Longe.Calendar.Worker.dll` 与私有目录（`bundled-ai.longe.calendar-v1/private/`），遵守宿主 R-37 至 R-45。
+1. 日历以 `ai.longe.rili` 随 Longe 附带，带独立后台工作进程 `Longe.Calendar.Worker.dll` 与私有目录（`bundled-ai.longe.rili-v1/private/`），遵守宿主 R-37 至 R-45。
 2. 工作台首次打开后安静自动安装一次并默认接通工作台的 `longe.resource.read@1`、`longe.resource.write@1` 与 `longe.calendar.reminder@1`（宿主 R-35、R-44）；用户停用或卸载后绝不自动装回。
 3. 随附包体（清单 + 内联单页 HTML）严格不超过 512 KiB；日历页面与 `Longe.Calendar.Worker` 保持零外部网络请求（`network` 为空）。「Vibe Coding 痕迹」涉及的 GitHub 查询仅由宿主在用户主动触发时通过本机 `gh` CLI 代为执行（R-8）。
 
 ## R-2 离线历法与岁时画景
 
-1. 公历、农历（覆盖 2000–2050 精确编码）、干支纪年、24 节气与 2026–2028 中国法定节假日及调休均在本机纯函数离线计算，使用本机自然日历日期，不依赖 UTC 截断或外部接口。
+1. 公历、农历（覆盖 2000–2050 精确编码）、干支历法（年柱以立春交节换年、月柱以十二节配五虎遁换月、日柱按六十甲子连续推算）、24 节气与 2026–2028 中国法定节假日及调休均在本机纯函数离线计算，使用本机自然日历日期，不依赖 UTC 截断或外部接口。
 2. 24 节气与 9 个主要节日（元旦、春节/除夕、元宵、清明、端午、七夕、中秋、重阳、冬至）的画景均在本地 Canvas 渲染，完整适配浅色（青绿设色）与深色（霁蓝描金）双主题；同一天、同一主题、同一尺寸每次画出来都一样；题款所在的一侧留白，并遵守 `DESIGN.md` 排版令牌与 `prefers-reduced-motion`。
 
 ## R-3 每日日志、闪念与原子持久化
@@ -54,3 +54,4 @@
 3. **人物分组配置持久化**：人物名称与 GitHub 账号映射存于 `Longe.Calendar.Worker` 私有目录 `vibe-config.json`（通过 `getVibeConfig`/`saveVibeConfig` 原子读写，受 `revision` 并发校验与 `STORAGE_PAUSED` 保护，换签保留）。上限 30 个人物、每人最多 10 个账号；GitHub 账号须匹配 `^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$` 且跨人物忽略大小写唯一。未配置时默认使用本机 `gh` 当前激活账号。
 4. **缓存、限流与数据隔离**：宿主按 `(date, login)` 提供 SingleFlight 并发去重与「内存 + 宿主私有磁盘目录」两级缓存（TTL 5 分钟；该日结束满 10 分钟后才取得的完整结果视为定稿，长期供离线回看，当日取得的半天数据次日不算历史；任一通道失败、限流或只返回部分数据时不写缓存，`forceRefresh=true` 强制重拉）。遭遇 GitHub 限流时返回显式警告与冷却重置时间，绝不将失败、限流或部分结果伪装成「当天 0 条记录」，页面也不得沿用另一日或另一人物的结果。流水账与缓存绝不自动写入每日日志，不混入 `journal.txt` 与 `search_calendar_journal`。
 5. **外部链接白名单**：从流水账跳转 GitHub 详情由宿主 `POST /api/calendar/vibe/open`（经 `calendarOpenGithubUrl`）在系统默认浏览器中打开，严格校验 `https://github.com/...` 来源并要求真实用户点击，拒绝任意非 GitHub 或非 HTTPS 链接。
+6. **双源路由、关窗缓存与去重（D-144 Q4，M19 #435、#441）**：日历同时支持本机 `gh` CLI 与跨应用只读接线 `ai.longe.github.activity@1`（`status`、`queryDailyActivity`）。每个待查账号在 `gh` 可用时优先使用 `gh`；`gh` 未安装、未登录或不可用而 GitHub 应用有该账号缓存时，降级采用 `ai.longe.github.activity@1` 返回的本地快照（附 `fetchedAt`，关窗亦可读且不后台拉网）并显式标注「只含已授权仓库」与「打开 GitHub 应用刷新」。双源同时返回数据时，Commits 按 `(host, repo, sha)` 去重、PR 与 Issue 按 `(host, repo, number)` 去重并合并同日动作；统计口径（自然日、每类上限 300/1000、`truncated` 与限流失败不伪装 0 条）保持一致；接线授权界面须写明「日历能看到私有仓的名称和标题」。

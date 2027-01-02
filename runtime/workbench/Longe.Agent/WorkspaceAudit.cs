@@ -1,3 +1,4 @@
+using Longe.LocalStorage;
 using System.Diagnostics;
 using System.Text;
 
@@ -111,10 +112,46 @@ internal static class WorkspaceAudit
     internal static string? Patch(string projectRoot,string baseRef,string[] files,int maxChars=40_000)
     {
         if (files.Length==0) return "";
-        var text=RunGit(projectRoot,["--no-optional-locks",..SafeConfig,"diff","--no-ext-diff","--no-textconv","--no-color",
-            baseRef,"--",..files.Take(200)]);
-        if (text==null) return null;
+        var asked=files.Take(MaxReportedPaths).ToArray();
+        var text=RunGit(projectRoot,["--no-optional-locks","--literal-pathspecs",..SafeConfig,"diff","--no-ext-diff","--no-textconv","--no-color",
+            baseRef,"--",..asked]);
+        // A file git does not track yet is part of the change, but git leaves it out of the diff.
+        var added=text==null ? null : RunGit(projectRoot,["--no-optional-locks","--literal-pathspecs",..SafeConfig,"ls-files","--others","-z","--",..asked]);
+        if (text==null || added==null) return null;
+        foreach (var file in added.Split('\0',StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (text.Length>maxChars) break;
+            text+=NewFile(projectRoot,file,maxChars);
+        }
         return text.Length<=maxChars ? text : Longe.Core.SurrogateSafeClip.KeepHead(text,maxChars)+"\n…（改动过长，已截断）";
+    }
+
+    private static string NewFile(string projectRoot,string file,int maxChars)
+    {
+        var head=$"diff --git a/{file} b/{file}\nnew file\n--- /dev/null\n+++ b/{file}\n";
+        try
+        {
+            var info=new FileInfo(Path.Combine(projectRoot,file));
+            if (info.LinkTarget is { } target) return head+"+（链接，指向 "+target+"）\n";
+            if (LocalPathProbe.InspectKind(info.FullName)!=LocalPathEntryKind.RegularFile) return head+"+（不是普通文件）\n";
+            var buffer=new byte[(int)Math.Min(info.Length,maxChars*4L)];
+            int read;
+            using (var stream=info.OpenRead()) read=stream.ReadAtLeast(buffer,buffer.Length,false);
+            if (buffer.AsSpan(0,read).Contains((byte)0)) return head+"+（二进制文件）\n";
+            var lines=Encoding.UTF8.GetString(buffer,0,read).Split('\n');
+            if (lines[^1].Length==0) lines=lines[..^1];
+            return head+string.Concat(lines.Select(l=>"+"+l+"\n"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return head+"+（读不到内容）\n"; }
+    }
+
+    // R-45, T-103. Files in the commits made since this turn began. A command that edits and commits leaves a clean
+    // folder, so the two snapshots alone miss it. Commits with an older date came with a branch switch or a pull.
+    internal static string[] CommittedSince(string projectRoot,string head,DateTimeOffset since)
+    {
+        var text=RunGit(projectRoot,["--no-optional-locks",..SafeConfig,"log","--no-merges","--format=","--name-only","--relative","-z",
+            "--since="+since.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),head+"..HEAD"]);
+        return text==null ? [] : text.Split(['\0','\n'],StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToArray();
     }
 
     // R-46 item 6. Extract the tracked files of the base into a fresh folder for the one comparison run.

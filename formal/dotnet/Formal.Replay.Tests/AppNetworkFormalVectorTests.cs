@@ -55,6 +55,7 @@ public sealed class AppNetworkFormalVectorTests
     private static NetworkIpClass ParseIpClass(string name) => name switch
     {
         "public" => NetworkIpClass.Public,
+        "tunFakeIp" => NetworkIpClass.TunFakeIp,
         "loopback" => NetworkIpClass.Loopback,
         "private" => NetworkIpClass.Private,
         "linkLocal" => NetworkIpClass.LinkLocal,

@@ -996,7 +996,7 @@ test('S-2 / recover independently, keep the draft when both copies are unusable'
     assert.equal(await page.locator('iframe').count(),0)
     return page
   }
-  for (const path of ['build','tools/lg','contracts','tests/applications','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
+  for (const path of ['build','tools/lg','tools/longe','contracts','tests/applications','desktop','lg',distro,'host/Longe.Migrate/bin/Debug/net10.0']) {
     cpSync(join(root,path),join(repo,path),{recursive:true})
   }
   const start = await open()
@@ -1359,7 +1359,7 @@ test('S-1 / prepared launchers preserve disabled content across a cold start',{t
       rmSync(dir,{recursive:true,force:true})
     }
   })
-  for (const item of ['lg','build/local.sh','tools/lg','desktop','contracts/errors.json',
+  for (const item of ['lg','build/local.sh','tools/lg','tools/longe','desktop','contracts/errors.json',
     'host/Longe.Host/bin/Debug/net10.0','host/Longe.Migrate/bin/Debug/net10.0'])
     cpSync(join(root,item),join(folder,item),{recursive:true})
   const output = join(folder,'host/Longe.Host/bin/Debug/net10.0')

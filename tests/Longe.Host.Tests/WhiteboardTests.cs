@@ -163,7 +163,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             await Assert.ThrowsAsync<HostError>(() => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey,
                 "readContainer", new { containerId = brokenId }));
             var goodContainer = await ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey,
@@ -331,6 +331,26 @@ public sealed class WhiteboardTests : IDisposable
         {
             await host.DisposeAsync();
         }
+    }
+
+    // R-4, R-10: a restored copy must respect the lock at both snapshot and restore time.
+    [Theory]
+    [InlineData("secret", "public", "secret")]
+    [InlineData("public", "secret", "secret")]
+    [InlineData("public", "public", "public")]
+    public async Task RestoredCopyKeepsStricterLock(string previous, string current, string expected)
+    {
+        await using var host = await StartHostAsync();
+        var page = await OpenBoardPageAsync(host.Center);
+        var boardId = await CreateBoardAsync(host.Center, page, "副本");
+        const string day = "2026-12-29";
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = previous }));
+        WriteCopyFile(boardId, day);
+        AssertNotRefused(await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = current }));
+        var copied = await AskAsync(host.Center, page, "copyBoard", new { boardId, day, name = "恢复" });
+        AssertNotRefused(copied);
+        Assert.Equal(expected, copied.GetProperty("board").GetProperty("sensitivity").GetString());
+        host.Center.LeaveWiring(page);
     }
 
     // R-4.
@@ -580,22 +600,23 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var containers = await Read("listContainers", new { });
             var container = Assert.Single(containers.GetProperty("containers").EnumerateArray(), c => c.GetProperty("id").GetString() == boardId);
             Assert.Equal("方案白板", container.GetProperty("name").GetString());
             Assert.Equal(12, container.GetProperty("itemCount").GetInt32());
+            Assert.Equal("public", container.GetProperty("sensitivity").GetString());
 
             var listed = await Read("listItems", new { containerId = boardId });
-            Assert.Equal("secret", listed.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", listed.GetProperty("sensitivity").GetString());
             Assert.Equal(12, listed.GetProperty("items").GetArrayLength());
             Assert.Equal("方案", ItemOf(listed, "f1").GetProperty("title").GetString());
             Assert.Equal("总方案", ItemOf(listed, "c1").GetProperty("title").GetString());
 
             var containerRead = await Read("readContainer", new { containerId = boardId });
-            Assert.Equal("secret", containerRead.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", containerRead.GetProperty("sensitivity").GetString());
             Assert.False(string.IsNullOrEmpty(containerRead.GetProperty("digest").GetString()));
             Assert.Equal(12, containerRead.GetProperty("items").GetArrayLength());
             var section = ItemOf(containerRead, "f1").GetProperty("body").GetString()!;
@@ -639,15 +660,23 @@ public sealed class WhiteboardTests : IDisposable
             Assert.Contains("文件名：预算.xlsx", ItemOf(containerRead, "fi1").GetProperty("body").GetString()!);
 
             var itemRead = await Read("readItem", new { containerId = boardId, itemId = "td1" });
-            Assert.Equal("secret", itemRead.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", itemRead.GetProperty("sensitivity").GetString());
             Assert.Equal("待办", itemRead.GetProperty("item").GetProperty("title").GetString());
             Assert.Contains("- [ ] 评审", itemRead.GetProperty("item").GetProperty("body").GetString());
 
             var search = await Read("search", new { containerId = boardId, query = "按甲案推进" });
-            Assert.Equal("secret", search.GetProperty("sensitivity").GetString());
+            Assert.Equal("public", search.GetProperty("sensitivity").GetString());
             var hit = Assert.Single(search.GetProperty("hits").EnumerateArray());
             Assert.Equal("c1", hit.GetProperty("itemId").GetString());
             Assert.Contains("按甲案推进", hit.GetProperty("snippet").GetString());
+
+            // D-130 / Whiteboard R-10: toggling to local-only ("secret") takes effect immediately without bumping revision.
+            var locked = await AskAsync(host.Center, page, "setSensitivity", new { boardId, sensitivity = "secret" });
+            AssertNotRefused(locked);
+            Assert.Equal("secret", locked.GetProperty("board").GetProperty("sensitivity").GetString());
+            Assert.Equal(2, locked.GetProperty("board").GetProperty("revision").GetInt32());
+            Assert.Equal("secret", (await Read("readContainer", new { containerId = boardId })).GetProperty("sensitivity").GetString());
+            Assert.Equal("secret", (await Read("search", new { containerId = boardId, query = "按甲案推进" })).GetProperty("sensitivity").GetString());
 
             await AskAsync(host.Center, page, "deleteBoard", new { boardId });
             var afterContainers = await Read("listContainers", new { });
@@ -692,7 +721,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var range = await Read("readItem", new { containerId = boardId, itemId = "c1", start = prefix + 400, end = prefix + 404 });
@@ -951,7 +980,7 @@ public sealed class WhiteboardTests : IDisposable
 
             var wbKey = AppKey(host.Center, "ai.longe.workbench");
             var wbOpen = await host.Center.OpenAsync(wbKey);
-            var boardKey = AppKey(host.Center, "ai.longe.whiteboard");
+            var boardKey = AppKey(host.Center, "ai.longe.baiban");
             Task<JsonElement> Read(string operation, object input) => ResourceAsync(host.Center, wbKey, wbOpen.Generation, boardKey, operation, input);
 
             var tail = Assert.Single((await Read("search", new { containerId = boardId, query = "尾巴上的词" })).GetProperty("hits").EnumerateArray());
@@ -981,7 +1010,7 @@ public sealed class WhiteboardTests : IDisposable
         }
     }
 
-    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.whiteboard-v1", "private");
+    private string PrivateDir => Path.Combine(home, "bundled-ai.longe.baiban-v1", "private");
 
     private sealed class Host(HostRuntime runtime, BuiltinServices services, ApplicationCenter center) : IAsyncDisposable
     {
@@ -1016,7 +1045,7 @@ public sealed class WhiteboardTests : IDisposable
         var byId = services.Included.ToDictionary(
             b => VerifiedPackage.Inspect(b.Bundle, b.PublicKey).Application!.PackageId,
             b => b.Bundle, StringComparer.Ordinal);
-        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.whiteboard" } : new[] { "ai.longe.whiteboard" };
+        var wanted = withWorkbench ? new[] { "ai.longe.workbench", "ai.longe.baiban" } : new[] { "ai.longe.baiban" };
         foreach (var id in wanted)
             if (center.State().Applications.All(a => a.Id != id))
                 await InstallBundleAsync(center, byId[id]);
@@ -1049,7 +1078,7 @@ public sealed class WhiteboardTests : IDisposable
 
     private static async Task<WiringPage> OpenBoardPageAsync(ApplicationCenter center)
     {
-        var key = AppKey(center, "ai.longe.whiteboard");
+        var key = AppKey(center, "ai.longe.baiban");
         var opened = await center.OpenAsync(key);
         return center.AttendWiring(key, opened.Generation, opened.Token, _ => { });
     }

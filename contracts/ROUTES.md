@@ -6,8 +6,8 @@
 
 | 指标 | 数量 |
 | --- | ---: |
-| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 256 |
-| 已配 `// route:` 契约注解 | 256 |
+| 运行时自省实时路由总数（HTTP / 静态资源 / NDJSON / WebSocket） | 273 |
+| 已配 `// route:` 契约注解 | 273 |
 | 未覆盖实时路由 | 0 |
 | 过期注解（代码已移除） | 0 |
 | `/api/wiring/follow` WebSocket 帧协议条目 | 12 |
@@ -44,12 +44,19 @@
 | `GET` | `/api/accounts` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/connect` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/consent-preview` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/github/draft-count` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/github/installations` | Remote Accounts (R-82..R-86) | `covered` |
 | `GET` | `/api/accounts/login/{loginId}` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/login/{loginId}/cancel` | Remote Accounts (R-82..R-86) | `covered` |
+| `POST` | `/api/accounts/login/{loginId}/open-browser` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/revoke-app` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/sign-out` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/accounts/status` | Remote Accounts (R-82..R-86) | `covered` |
 | `POST` | `/api/actions` | Host & Apps | `covered` |
+| `GET` | `/api/agent-access` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/container` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/mode` | Host & Apps | `covered` |
+| `POST` | `/api/agent-access/turn-off-unused` | Host & Apps | `covered` |
 | `POST` | `/api/authority` | Host & Apps | `covered` |
 | `GET` | `/api/calendar/footprint` | Host & Apps | `covered` |
 | `POST` | `/api/calendar/memory` | Host & Apps | `covered` |
@@ -76,6 +83,14 @@
 | `POST` | `/api/daemon/preserved-commands/{id}/stop` | Remote Daemon (D-141) | `covered` |
 | `GET` | `/api/export/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/files/{key}` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/cancel` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/confirm` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/execute` | Host & Apps | `covered` |
+| `GET` | `/api/github/action/pending` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/propose` | Host & Apps | `covered` |
+| `POST` | `/api/github/action/reconcile` | Host & Apps | `covered` |
+| `POST` | `/api/github/material/prepare` | Host & Apps | `covered` |
+| `GET` | `/api/github/merge/gh-check` | Host & Apps | `covered` |
 | `GET` | `/api/history/{key}` | Host & Apps | `covered` |
 | `GET` | `/api/layout` | Window Layout (S-11) | `covered` |
 | `POST` | `/api/layout` | Window Layout (S-11) | `covered` |
@@ -198,6 +213,8 @@
 | `POST` | `/api/windows/register` | Window Presence (S-32) | `covered` |
 | `GET` | `/api/workbench/modules` | Workbench Modules (R-90..R-93) | `covered` |
 | `POST` | `/api/worker/retry` | Host & Apps | `covered` |
+| `GET` | `/agent-access.css` | Static Asset | `covered` |
+| `GET` | `/agent-access.js` | Static Asset | `covered` |
 | `GET` | `/apps` | Static Asset | `covered` |
 | `GET` | `/appworker.js` | Static Asset | `covered` |
 | `GET` | `/authority.css` | Static Asset | `covered` |

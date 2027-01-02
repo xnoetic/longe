@@ -933,6 +933,16 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spConfirmDialog h3 { margin:0 0 8px;font-size:var(--text-md);font-weight:var(--weight-semibold);color:var(--ink) }
 .spConfirmDialog p { margin:0 0 16px;font-size:var(--text-sm);color:var(--muted);line-height:var(--leading-reading) }
 .spConfirmFoot { display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap }
+.ghConfirm { max-width:560px }
+.ghConfirm dl { display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:0 0 16px;font-size:var(--text-sm) }
+.ghConfirm dt { color:var(--muted) }
+.ghConfirm dd { margin:0;color:var(--ink);overflow-wrap:anywhere }
+.ghConfirm h4 { margin:0 0 6px;font-size:var(--text-sm);font-weight:var(--weight-semibold);color:var(--ink) }
+.ghConfirmBody {
+  max-height:min(40vh,320px);overflow:auto;margin:0 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;
+  background:var(--soft);color:var(--ink);font:inherit;font-size:var(--text-sm);line-height:var(--leading-reading);
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
 .spRearviewFoot { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 18px }
 .spRearviewFoot .spCleanupHint { flex:1 1 16em;min-width:0 }
 .spRearviewActions { display:flex;align-items:center;gap:8px;flex-wrap:wrap }
@@ -1003,18 +1013,420 @@ button.spRowAction svg { width:16px;height:16px;color:var(--muted);flex:none }
 .spLoopbackBox .relation .mono { min-width:0;flex:1;overflow-wrap:anywhere }
 .spLoopbackBox button { flex:none }
 
-/* M15 R-83..R-86, D-119. Trusted remote account slots management page. */
-.spAccountChoices { max-height: min(44vh, 360px); overflow:auto; }
-.spAccountChoices .spAccountAppInfo { overflow-wrap:anywhere; }
-.spAccountChoices .spAccountAppInfo small { user-select:text; }
-.spAccountGroup { margin-bottom:16px;padding:16px 20px;display:flex;flex-direction:column;gap:12px }
-.spAccountHead { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap }
-.spAccountTitle { display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0 }
-.spAccountIssuer { font-size:var(--text-base);font-weight:var(--weight-semibold);color:var(--ink);word-break:break-all }
-.spAccountMeta { margin:0;font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);word-break:break-word }
-.spAccountApps { display:flex;flex-direction:column;border-top:1px solid var(--hair);padding-top:8px;gap:8px }
-.spAccountAppRow { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;flex-wrap:wrap }
-.spAccountAppRow + .spAccountAppRow { border-top:1px solid var(--hair) }
-.spAccountAppInfo { display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 }
-.spAccountAppInfo small { font-size:var(--text-xs);color:var(--muted);line-height:var(--leading-ui);word-break:break-word }
-.spAccountWaiting { font-size:var(--text-xs);color:var(--muted);font-weight:var(--weight-medium) }
+/* M15 R-83..R-86, D-119, M19 R-112. Trusted remote account slots management page. */
+.spAccountList {
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+}
+.spAccountNotice {
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  padding:12px 14px;
+  border-radius:var(--r);
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
+  box-shadow:var(--shadow-lift);
+  color:var(--ink);
+  font-size:var(--text-sm);
+  line-height:var(--leading-ui);
+}
+.spAccountNotice > svg {
+  width:16px;
+  height:16px;
+  margin-top:2px;
+  color:var(--muted);
+  flex:none;
+}
+.spAccountNotice.ok {
+  background:var(--sage);
+  border-color:color-mix(in srgb,var(--green) 22%,transparent);
+  color:var(--green);
+}
+.spAccountNotice.ok > svg { color:var(--green) }
+.spAccountNotice.bad {
+  background:var(--rose);
+  border-color:color-mix(in srgb,var(--red) 22%,transparent);
+  color:var(--red);
+}
+.spAccountNotice.bad > svg { color:var(--red) }
+.spAccountNoticeBody {
+  flex:1;
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+}
+.spAccountNoticeBody p {
+  color:inherit;
+  font-size:var(--text-sm);
+  line-height:var(--leading-ui);
+  overflow-wrap:anywhere;
+}
+.spAccountNoticeLink {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 8px;
+  font-size:var(--text-xs);
+  color:var(--muted);
+}
+.spAccountInlineCopy {
+  min-height:26px;
+  padding:0 8px;
+  gap:4px;
+  border-radius:6px;
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
+  color:var(--ink);
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+}
+.spAccountInlineCopy svg { width:13px;height:13px }
+.spAccountInlineCopy.copied { color:var(--green);background:var(--sage);border-color:color-mix(in srgb,var(--green) 22%,transparent) }
+.spAccountNoticeClose {
+  width:28px;
+  min-height:28px;
+  height:28px;
+  padding:0;
+  margin:-4px -4px -4px 0;
+  flex:none;
+  border-radius:6px;
+  color:inherit;
+  opacity:.72;
+}
+.spAccountNoticeClose:hover { opacity:1 }
+.spAccountNoticeClose svg { width:14px;height:14px }
+
+.spAccountChoices { max-height:min(44vh,360px);overflow:auto;display:flex;flex-direction:column }
+.spAccountChoices .spAccountAppInfo { overflow-wrap:anywhere }
+.spAccountChoices .spAccountAppInfo small { user-select:text }
+#modal #body dl.spAccountConsentDl { gap:8px 16px;margin:10px 0 }
+#modal #body dl.spAccountConsentDl dd { font-size:var(--text-sm) }
+.spAccountChoiceRow {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:10px 0;
+  flex-wrap:wrap;
+}
+.spAccountChoiceRow + .spAccountChoiceRow { border-top:1px solid var(--line) }
+
+.spCard.spAccountGroup { padding:0;display:flex;flex-direction:column }
+.spCard.spAccountGroup > :not(:first-child)::before { display:none }
+.spAccountHead {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px 16px;
+  flex-wrap:wrap;
+  padding:16px 20px;
+}
+.spAccountTitle {
+  display:flex;
+  align-items:center;
+  gap:8px 10px;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.spAccountProviderName {
+  font-size:var(--text-md);
+  font-weight:var(--weight-semibold);
+  line-height:var(--leading-tight);
+  color:var(--ink);
+}
+.spAccountIssuer {
+  font-size:var(--text-xs);
+  font-weight:var(--weight-regular);
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+.spAccountIssuerPrimary {
+  font-size:var(--text-base);
+  font-weight:var(--weight-semibold);
+  color:var(--ink);
+}
+.spAccountMeta {
+  margin:0;
+  padding:10px 20px;
+  border-top:1px solid var(--line);
+  background:color-mix(in srgb,var(--soft) 48%,var(--card,var(--paper)));
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 18px;
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-ui);
+}
+.spAccountMetaItem {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.spAccountMetaLabel { color:var(--muted) }
+.spAccountMetaVal { color:var(--ink);font-weight:var(--weight-medium);user-select:text }
+.spAccountMetaSub { color:var(--muted);font-size:var(--text-xs);user-select:text }
+
+.spAccountApps {
+  display:flex;
+  flex-direction:column;
+  border-top:1px solid var(--line);
+}
+.spAccountAppRow {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:16px 20px;
+}
+.spAccountAppRow + .spAccountAppRow { border-top:1px solid var(--line) }
+.spAccountAppTop {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px 16px;
+  flex-wrap:wrap;
+}
+.spAccountAppLead {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-width:0;
+  flex:1 1 240px;
+}
+.spAccountAppGlyph {
+  width:36px;
+  height:36px;
+  border-radius:9px;
+  font-size:var(--text-sm);
+  flex:none;
+}
+.spAccountAppInfo {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  min-width:0;
+  flex:1;
+}
+.spAccountAppInfo b {
+  font-size:var(--text-base);
+  font-weight:var(--weight-semibold);
+  line-height:var(--leading-tight);
+  color:var(--ink);
+}
+.spAccountAppInfo small {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-ui);
+  overflow-wrap:break-word;
+}
+.spAccountAppSub {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px 10px;
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-ui);
+}
+.spAccountPermsToggle {
+  display:inline-flex;
+  align-items:center;
+  gap:3px;
+  min-height:24px;
+  padding:0 6px;
+  margin-left:-4px;
+  border-radius:6px;
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  color:var(--muted);
+}
+.spAccountPermsToggle:hover { color:var(--ink);background:var(--hover) }
+.spAccountPermsToggle svg {
+  width:13px;
+  height:13px;
+  transition:transform .16s var(--ease-standard);
+}
+.spAccountPermsToggle[aria-expanded=true] svg { transform:rotate(180deg) }
+.spAccountPerms {
+  padding:14px 16px;
+  border-radius:var(--r);
+  border:1px solid var(--line);
+  background:var(--paper);
+}
+.spAccountPermsGrid {
+  display:grid;
+  grid-template-columns:max-content minmax(0,1fr);
+  gap:10px 18px;
+  margin:0;
+  align-items:baseline;
+}
+.spAccountPermsGrid dt {
+  font-size:var(--text-xs);
+  font-weight:var(--weight-regular);
+  color:var(--muted);
+  white-space:nowrap;
+}
+.spAccountPermsGrid dd {
+  min-width:0;
+  font-size:var(--text-xs);
+  color:var(--ink);
+  overflow-wrap:anywhere;
+}
+.spPermChips {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 6px;
+}
+.spPermChip {
+  display:inline-flex;
+  align-items:center;
+  padding:1px 7px;
+  border-radius:6px;
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
+  font-size:var(--text-xs);
+  line-height:var(--leading-ui);
+  color:var(--ink);
+  white-space:nowrap;
+}
+.spAccountAppRow .spAppActions :is(button.primary,button.secondary) {
+  min-height:36px;
+  padding-inline:14px;
+  font-size:var(--text-sm);
+}
+.spAccountWaiting {
+  font-size:var(--text-xs);
+  color:var(--muted);
+  font-weight:var(--weight-medium);
+  font-variant-numeric:tabular-nums;
+}
+
+/* M19 R-112. Dedicated full-width GitHub Device Flow verification panel. */
+.spDevicePanel {
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  padding:16px 18px;
+  border-radius:var(--r);
+  border:1px solid var(--line);
+  background:var(--paper);
+}
+#layout.dark ~ #settingsPage .spDevicePanel,
+#layout.dark ~ #settingsPage .spAccountPerms {
+  background:color-mix(in srgb,var(--soft) 55%,var(--paper));
+}
+.spDeviceHead {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px 16px;
+  flex-wrap:wrap;
+}
+.spDevicePrompt {
+  font-size:var(--text-sm);
+  font-weight:var(--weight-medium);
+  line-height:var(--leading-tight);
+  color:var(--ink);
+}
+.spDeviceTimer {
+  font-size:var(--text-xs);
+  font-weight:var(--weight-regular);
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.spDeviceMain {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px 16px;
+  flex-wrap:wrap;
+}
+.spDeviceCodeWell {
+  display:inline-flex;
+  align-items:center;
+  gap:12px;
+  padding:8px 10px 8px 16px;
+  border-radius:var(--r);
+  border:1px solid var(--line);
+  background:var(--card,var(--paper));
+  box-shadow:var(--shadow-lift);
+  max-width:100%;
+}
+.spDeviceUserCode {
+  padding:0;
+  border-radius:0;
+  background:none;
+  font-size:var(--text-xl);
+  font-weight:var(--weight-semibold);
+  line-height:var(--leading-tight);
+  letter-spacing:0.08em;
+  color:var(--ink);
+  user-select:all;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}
+.spDeviceCopyBtn {
+  min-height:32px;
+  padding:0 10px;
+  gap:5px;
+  border-radius:6px;
+  border:1px solid var(--line);
+  background:var(--paper);
+  color:var(--ink);
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+}
+.spDeviceCopyBtn svg { width:14px;height:14px }
+.spDeviceCopyBtn:not(:disabled):hover { background:var(--hover);border-color:var(--control) }
+.spDeviceCopyBtn.copied {
+  color:var(--green);
+  background:var(--sage);
+  border-color:color-mix(in srgb,var(--green) 24%,transparent);
+}
+.spDeviceActions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.spDeviceActions :is(button.primary,button.secondary) {
+  min-height:38px;
+  padding-inline:16px;
+  font-size:var(--text-sm);
+}
+.spDeviceFoot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px 16px;
+  flex-wrap:wrap;
+  padding-top:10px;
+  border-top:1px solid var(--line);
+  font-size:var(--text-xs);
+  color:var(--muted);
+  line-height:var(--leading-ui);
+}
+.spDeviceUri { overflow-wrap:anywhere }
+.spDeviceUri .mono { font-size:var(--text-xs);color:var(--ink) }
+.spDeviceStatus {
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  color:var(--muted);
+}
+.spDeviceStatus.ok { color:var(--green) }
+.spDeviceStatus.bad { color:var(--red) }
+
+@media (max-width:760px) {
+  .spAccountHead,.spAccountAppRow { padding:14px 16px }
+  .spAccountMeta { padding:10px 16px }
+  .spDevicePanel { padding:14px }
+  .spDeviceMain { align-items:stretch }
+  .spDeviceCodeWell { justify-content:space-between;width:100% }
+  .spDeviceActions { width:100% }
+  .spDeviceActions button.primary { flex:1 }
+}

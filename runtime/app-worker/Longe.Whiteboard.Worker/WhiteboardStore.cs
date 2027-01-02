@@ -69,6 +69,7 @@ internal sealed partial class WhiteboardStore(string home)
         "createBoard" => CreateBoard(input),
         "copyBoard" => CopyBoard(input),
         "renameBoard" => RenameBoard(input),
+        "setSensitivity" => SetSensitivity(input),
         "deleteBoard" => DeleteBoard(input),
         "restoreBoard" => RestoreBoard(input),
         "forgetBoard" => ForgetBoard(input),
@@ -142,7 +143,7 @@ internal sealed partial class WhiteboardStore(string home)
         var (items, surfaces) = Check(content);
         var now = DateTimeOffset.Now;
         files.KeepCopy(entry, now);
-        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items, Surfaces = surfaces }, content) };
+        return new { board = Store(new() { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = Stamp(now), Revision = entry.Revision + 1, Items = items, Surfaces = surfaces, Sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity) }, content) };
     }
 
     private object CreateBoard(JsonElement input)
@@ -155,22 +156,43 @@ internal sealed partial class WhiteboardStore(string home)
             if (Receive(input, MaxBoardBytes, out var more) is not { } received) return more!;
             content = received;
         }
-        return new { board = Add(name, content) };
+        // R-3, R-10. A draft saved under a new name may come from a stale window. Use the
+        // stricter lock on the draft and the source as it stands when the last chunk arrives.
+        var sourceId = Text(input, "sourceBoardId");
+        var sensitivity = "public";
+        if (sourceId.Length > 0)
+        {
+            var source = files.Index.Boards.FirstOrDefault(entry => entry.Id == sourceId);
+            if (source == null || SensitivityOf(source) == "secret" || Flag(input, "localOnly")) sensitivity = "secret";
+        }
+        return new { board = Add(name, content, sensitivity) };
     }
 
     private object CopyBoard(JsonElement input)
     {
         var entry = files.Index.Boards.FirstOrDefault(entry => entry.Id == Text(input, "boardId")) ?? throw new Refused("missing");
         var day = Text(input, "day");
-        return new { board = Add(Name(input), day.Length > 0 ? files.ReadCopy(entry.Id, day).Content : Content(entry)) };
+        // R-2, R-4, R-10. An automatic backup or a restored daily copy keeps its original protection.
+        var copy = day.Length > 0 ? files.ReadCopy(entry.Id, day) : null;
+        var sensitivity = copy != null && SensitivityOf(copy.Entry) == "secret" ? "secret" : SensitivityOf(entry);
+        return new { board = Add(Name(input), copy?.Content ?? Content(entry), sensitivity) };
     }
 
     private object RenameBoard(JsonElement input)
     {
         var entry = Live(Text(input, "boardId"));
         var name = Name(input);
-        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Surfaces = entry.Surfaces };
+        var renamed = new BoardEntry { Id = entry.Id, Name = name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Surfaces = entry.Surfaces, Sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity) };
         return new { board = Store(renamed, Content(entry)) };
+    }
+
+    private object SetSensitivity(JsonElement input)
+    {
+        var entry = Live(Text(input, "boardId"));
+        var raw = Text(input, "sensitivity").Trim().ToLowerInvariant();
+        if (raw is not ("public" or "secret")) throw new Refused("bad_sensitivity");
+        var updated = new BoardEntry { Id = entry.Id, Name = entry.Name, CreatedAt = entry.CreatedAt, UpdatedAt = entry.UpdatedAt, Revision = entry.Revision, Items = entry.Items, Surfaces = entry.Surfaces, Sensitivity = raw };
+        return new { board = Store(updated, Content(entry)) };
     }
 
     private object DeleteBoard(JsonElement input)
@@ -236,12 +258,12 @@ internal sealed partial class WhiteboardStore(string home)
 
     // ---- What the operations share ----
 
-    private object Add(string name, byte[] content)
+    private object Add(string name, byte[] content, string sensitivity)
     {
         Room();
         var (items, surfaces) = Check(content);
         var now = Stamp(DateTimeOffset.Now);
-        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items, Surfaces = surfaces }, content);
+        return Store(new() { Id = "b-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6)), Name = name, CreatedAt = now, UpdatedAt = now, Revision = 1, Items = items, Surfaces = surfaces, Sensitivity = sensitivity }, content);
     }
 
     /// <summary>The board first, then the index, then the copy to read. After a power cut in between the board counts.</summary>
@@ -319,7 +341,7 @@ internal sealed partial class WhiteboardStore(string home)
         files.Index.Boards.FirstOrDefault(entry => entry.Id == Text(input, "boardId") && entry.DeletedAt != null) ?? throw new Refused("missing");
 
     // All rows and the settings are one answer. With the longest names they still fit into it.
-    private static object Row(BoardEntry entry) => new { entry.Id, entry.Name, entry.UpdatedAt, entry.Revision, entry.Items, entry.DeletedAt };
+    private static object Row(BoardEntry entry) => new { entry.Id, entry.Name, entry.UpdatedAt, entry.Revision, entry.Items, sensitivity = BoardFiles.NormalizeSensitivity(entry.Sensitivity), entry.DeletedAt };
 
     private static string Name(JsonElement input)
     {

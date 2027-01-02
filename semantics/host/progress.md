@@ -29,6 +29,7 @@
 | F-23 | 验收通过 | M15、#340、#341：通用对外发布受信确认、清单 `requiresConfirmation` / `confirmNotice` 门禁（阻断普通 `request` 与升级防削弱）、摘要/分组/须知绑定一致、确认开着改字作废、一次性消费与结果不明先查再决定；已通过 Lean 4 形式化门禁（`Admission.lean` 727 向量、`AppNetwork.lean` 92 向量、`ExternalPublish.lean` 16 定理/65 向量，零 `sorry` 与 18,875 条 C# 回放全通）、`ShiyePublishTests`、`RouteContractTests`、`manuscript-publish.test.mjs` 与 `#341` 甲乙丙丁全链路端到端验收（`m15-e2e-linkage.test.mjs`）及亮/暗双主题截图验收（macOS arm64）；真实 `id.xnoetic.com` / 线上 `dengxia.ai` 发布联调（待所有者用测试账户实测）与 Linux/Windows 实机未验证。 |
 | F-28 | 已实现 | #421、D-140　保存、重开、修改、移除独立界面、指定白板交付，以及用满 3 次提醒并机械打包为独立应用。 |
 | F-29 | 已实现 | M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、333 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。 |
+| F-30 | 已实现 | M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流（已写入 `xnoetic` 官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；线上真账号联调（`outsideScope`）与完整 `build/verify.sh` 待终验。 |
 
 ## 场景
 
@@ -71,7 +72,7 @@
 | S-35 | 完成 | #133、#134　接替清单、退回重看和随安装一起改接（A-71、A-72），可以接多个的不接替（A-79）。预检逐款列出，取消什么都不变。 |
 | S-36 | 完成 | #133、#134　没写接替的装上后，已有接线不变（A-73）。管理页可以换成它。 |
 | S-37 | 完成 | #133、#134　换回、不自动改接和用回自带那一块（A-74）都在管理页核对。 |
-| S-38 | 完成 | #133、#134、#207　A-75。默认接线撤回后重启不恢复。另在随附工作台与技能库之间验证断开即失效。 |
+| S-38 | 完成 | #133、#134、#207　A-75。默认接线撤回后重启不恢复。另在随附工作台与技能库之间验证断开即失效。D-130 的「Agent 权限」支持按应用和单项关闭，撤回时拒收迟到结果。 |
 | S-39 | 完成 | #133　A-76、A-77。十二种中途变化逐一核对，两款互相各调用一百次不互等，真实页面上撤回后迟到的答复不交付。 |
 | S-40 | 完成 | A-80、A-88、A-89。macOS arm64 NativeAOT 候选已用随附运行时核对拾页长笔记、关窗调用与引用。已用会议测试应用、专门的测试应用和工作台 `/` 的技能库入口核对。 |
 | S-41 | 完成 | A-81。 |
@@ -136,3 +137,8 @@
 | S-116 | 进行中 | #423、#429、#430　路径 A 直连桥防掉包、改地址免重配与路径 B/C 浏览器 `extractable: false` 密钥已在 macOS arm64 + 真实 Chrome 通过；真机 iOS Safari / Firefox 未验证。 |
 | S-117 | 完成 | D-140　A-204、A-205。可交互留存界面打开 1、2 次不提醒，第 3 次提醒，点「不用」不再提醒；点「做成应用」机械打包、确定性移除对话按钮并在安装确认页逐项说明，取消零安装，确认后通过试运行成为独立应用并跨冷重启保留修改，原案头副本保留且不再提醒（`SurfaceApp.lean` 104 条回放、`SurfaceAppTests` 与 `surface-to-app.test.mjs` 在 macOS arm64 通过）。 #451 评审补 A-207：超过保存上限拒绝打包、改完即存、画不出的已存内容不覆盖（同一组测试在 Linux x64 通过）。 |
 | S-118 | 完成 | D-140　A-206。只读花销图打开满 3 次及以上永不提醒且无打包入口；缺受信头、只读界面与存储暂停时均拒绝打包且零安装（`SurfaceAppTests` 与 `surface-to-app.test.mjs` 在 macOS arm64 通过）。 |
+| S-119 | 进行中 | #437、#443　内置 GitHub 提供方目录、官方包独占绑定与 RFC 8628 设备流已在 macOS arm64 通过 Lean 回放、`GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 与线上官方 `clientId` 联调。 |
+| S-120 | 进行中 | #437、#443　单账户共享 `ghu_`、零密钥单次轮换刷新、失联保留与诚实退登已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 1 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-121 | 进行中 | #438、#443　清单预置 `queryId` 只读 GraphQL、受控条件请求（`ifNoneMatch` / `304`）与分页限流响应头已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 2 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-122 | 进行中 | #440、#443　宿主封闭七动作通道、Q1 分级确认、票据防漂移与 `unknownOutcome` 恢复已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3、4 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-123 | 进行中 | #439、#441、#443　不透明账户分区退登擦除（含崩溃扫尾）与 `github` 扩展指针官方指纹绑定已在 macOS arm64 通过 `GitHubAppAndActionsTests`、`GitHubEcosystemTests`、`references.test.mjs` 与 `github.test.mjs`（计数 7 = 0）；待完整 `build/verify.sh` 终验。 |

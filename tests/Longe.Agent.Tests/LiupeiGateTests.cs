@@ -319,6 +319,22 @@ public sealed class LiupeiGateTests
         Assert.Contains("改之前就不过",delivery.GetProperty("card")[0].GetString());
     }
 
+    // R-46 item 6. "It failed before" excuses an old failure, but a yardstick where nothing passes proves nothing.
+    [Fact]
+    public async Task S79_AYardstickWhereNothingPassesDoesNotSettleTheWork()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),
+            Use(Read("register.js")),
+            Use(Edit("register.js","Invalid password","密码无效")),
+            Say("做完了。"));
+        await using var w=new Work(model);
+        w.T.Send("登录页的错误提示改成中文。");
+        await w.T.Wait();
+        Assert.Equal("没量成",w.Delivery.GetProperty("title").GetString());
+        Assert.Contains("没有一条检查真的过了",w.Delivery.GetProperty("card")[0].GetString());
+    }
+
     [Fact]
     public async Task S82_AReadOnlyQuestionAfterAChangeAnswersAndLeavesTheWorkOpen()
     {
@@ -646,7 +662,7 @@ public sealed class LiupeiGateTests
         {
             regPath=w.At("register.js");
             w.T.Send("把登录页错误提示改成中文。");
-            var end=await w.T.Wait(seconds:60);
+            var end=await w.T.Wait();
             Assert.Equal("completed",end.GetProperty("phase").GetString());
             Assert.Contains("察今",w.SkillNames);
             Assert.Contains(ctrlModel.Seen,t=>t.Messages.Any(m=>m.Role=="user" && m.Content.Contains("程序提醒：依据不是最新的")));
@@ -668,7 +684,7 @@ public sealed class LiupeiGateTests
         {
             regPath2=w2.At("register.js");
             w2.T.Send("把登录页错误提示改成中文。");
-            await w2.T.Wait(seconds:60);
+            await w2.T.Wait();
             Assert.Equal(4,v4Model.Seen.Count);
             Assert.DoesNotContain(v4Model.Seen,t=>t.Messages.Any(m=>m.Role=="user" && m.Content.Contains("程序提醒")));
             Assert.Contains("察今",w2.SkillNames);
@@ -697,7 +713,7 @@ public sealed class LiupeiGateTests
         {
             w.T.Desk.TestGateCommandHook=(cmd,_,_)=>cmd.StartsWith("gh issue view 42",StringComparison.Ordinal) ? OkCmd(issueBody) : null;
             w.T.Send("照 issue #42 把登录页提示改成中文。");
-            await w.T.Wait(seconds:60);
+            await w.T.Wait();
             Assert.Contains("察今",w.SkillNames);
             Assert.Equal("做成了",w.Delivery.GetProperty("title").GetString());
         }
@@ -717,7 +733,7 @@ public sealed class LiupeiGateTests
                 return Interlocked.Increment(ref calls)==1 ? OkCmd("comment 1") : FailCmd("network offline");
             };
             w2.T.Send("照 issue #42 把登录页提示改成中文。");
-            await w2.T.Wait(seconds:60);
+            await w2.T.Wait();
             Assert.Equal("没看到最新的依据",w2.Delivery.GetProperty("title").GetString());
             Assert.Equal("open",w2.Delivery.GetProperty("state").GetString());
         }
@@ -740,7 +756,7 @@ public sealed class LiupeiGateTests
         Assert.Contains(w.T.Notes("liupeiJob"),n=>n.GetProperty("text").GetString()=="没看过issue #42 最新的评论");
         // Pure read-only Q&A must not poison a subsequent unrelated edit task with stale namedRefs.
         w.T.Send("把登录页的错误提示改成中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         Assert.Equal("做成了",w.Delivery.GetProperty("title").GetString());
     }
 
@@ -772,7 +788,7 @@ public sealed class LiupeiGateTests
             return null;
         };
         w.T.Send("按 PR #205 把登录页提示改成中文，没问题就合并。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
 
         // Auth judge saw ONLY user's words, never executor's claim.
         var authTurn=Assert.Single(model.Auths);
@@ -822,7 +838,7 @@ public sealed class LiupeiGateTests
         Assert.Equal(0,mergeCalls);
 
         w.T.Send("先别合，光把改动交付出来就行。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         // Second auth turn must see BOTH user messages in chronological order.
         var lastAuth=model.Auths.Last().Messages[1].Content;
         Assert.Contains("没问题就合并",lastAuth);
@@ -853,7 +869,7 @@ public sealed class LiupeiGateTests
             return null;
         };
         w.T.Send("把登录页改中文，看看合并后的效果但先别动远端。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         Assert.Equal(0,mergeCalls);
         var chachuan=Assert.Single(w.Skills,s=>s.GetProperty("name").GetString()=="察传");
         Assert.True(chachuan.GetProperty("alert").GetBoolean());
@@ -896,7 +912,7 @@ public sealed class LiupeiGateTests
             return null;
         };
         w.T.Send("看 PR #205 改登录页，没问题就合并。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
 
         Assert.Contains("察今",w.SkillNames);
         Assert.Equal(2,w.Measured.Count(c=>c=="grep -q 错误 login.js"));
@@ -932,7 +948,7 @@ public sealed class LiupeiGateTests
             return null;
         };
         w.T.Send("把登录页改中文。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         Assert.Equal(0,mergeCalls);
         Assert.Equal("等你一句话",w.Delivery.GetProperty("title").GetString());
 
@@ -1004,7 +1020,7 @@ public sealed class LiupeiGateTests
             return null;
         };
         w.T.Send("看 PR #205 改登录页，没问题就合并。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
         // Must-look item blocks cell 11 until the user clicks "看过了".
         Assert.Equal(0,mergeCalls);
         Assert.Equal("等你看",w.Delivery.GetProperty("title").GetString());
@@ -1040,7 +1056,7 @@ public sealed class LiupeiGateTests
         w.Git("remote","add","origin",remote);
         // No TestGateCommandHook: real git push & real git ls-remote run through RunGateCommandAsync!
         w.T.Send("把登录页错误提示改成中文，提交后没问题就推到主干。");
-        await w.T.Wait(seconds:60);
+        await w.T.Wait();
 
         Assert.Equal("做成了",w.Delivery.GetProperty("title").GetString());
         Assert.Equal("settled",w.Delivery.GetProperty("state").GetString());
@@ -1173,5 +1189,286 @@ public sealed class LiupeiGateTests
             Assert.Equal("NON_ENTRY_DOMAIN",ans.GetProperty("code").GetString());
             Assert.Equal("nonEntry",ans.GetProperty("liupei").GetProperty("triage").GetString());
         }
+    }
+
+    private static (string,object) Write(string path,string content)=>(ProjectTools.WriteFile,new {path,content});
+    private static (string,object) Look(params string[] manual)=>(LiupeiGateText.SetYardstick,new {manual});
+
+    // R-44, R-45 (#418). A job that only adds files is work too: git does not list an untracked file in its diff.
+    [Fact]
+    public async Task R45_AJobThatOnlyAddsAFileIsReviewedAndDelivered()
+    {
+        var model=new Script(Use(Look("看一眼帮助页")),Use(Write("帮助.md","怎么登录\n")),Say("写好了。"));
+        await using var w=new Work(model);
+        w.T.Send("加一份帮助页。");
+        await w.T.Wait();
+        Assert.Equal(["帮助.md"],w.Delivery.GetProperty("files").EnumerateArray().Select(f=>f.GetString()));
+        Assert.NotEmpty(model.Reviews);
+        Assert.Contains("+怎么登录",model.Reviews[0].Messages[1].Content);
+    }
+
+    // S-82. A new file that is removed again leaves nothing to deliver.
+    [Fact]
+    public void S82_AnUntrackedFileCountsUntilItIsGone()
+    {
+        using var p=new PatchRepo();
+        var baseRef=WorkspaceAudit.BaseRef(p.Root)!;
+        File.WriteAllText(Path.Combine(p.Root,"new.txt"),"one\ntwo\n");
+        Assert.Contains("+two",WorkspaceAudit.Patch(p.Root,baseRef,["new.txt"]));
+        File.Delete(Path.Combine(p.Root,"new.txt"));
+        Assert.Equal("",WorkspaceAudit.Patch(p.Root,baseRef,["new.txt"]));
+    }
+
+    private sealed class PatchRepo : IDisposable
+    {
+        internal readonly string Root=Path.Combine(Path.GetTempPath(),"longe-patch-"+Guid.NewGuid().ToString("N"));
+        internal PatchRepo()
+        {
+            Directory.CreateDirectory(Root);
+            File.WriteAllText(Path.Combine(Root,"a.txt"),"a\n");
+            Git("init","-q");Git("add",".");Git("-c","user.email=t@example.com","-c","user.name=t","commit","-q","-m","start");
+        }
+        internal void Git(params string[] args)
+        {
+            var psi=new ProcessStartInfo("git") { WorkingDirectory=Root,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p=Process.Start(psi)!;
+            p.WaitForExit();
+            Assert.Equal(0,p.ExitCode);
+        }
+        public void Dispose() { try { Directory.Delete(Root,true); } catch (IOException) { } }
+    }
+
+    // R-47 item 3. "This check cannot tell" is a heavy finding the executor can really fix: by adding a check.
+    [Fact]
+    public async Task R47_AWeakYardstickIsFixedByAddingToItAndReviewedAgain()
+    {
+        var model=new Script(
+            Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("做完了。"),
+            Use(Settle("f1","fixed")),
+            Use(Look("登录页","注册页")),Use(Settle("f1","fixed")),Say("补上了。"));
+        model.Review=(_,n)=>Reply(n==1 ? "{\"findings\":[],\"yardstickAdequate\":false,\"gap\":\"没看注册页\"}" : "{\"findings\":[],\"yardstickAdequate\":true}");
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
+        w.T.Send("错误提示改成中文。");
+        await w.T.Wait();
+        Assert.Contains(w.T.Notes("toolResult"),n=>n.GetProperty("text").GetString()!.StartsWith("失败：报出之后"));
+        Assert.Equal(2,model.Reviews.Count);
+        Assert.Equal("verified",w.Delivery.GetProperty("findings")[0].GetProperty("status").GetString());
+        Assert.Equal("等你看",w.Delivery.GetProperty("title").GetString());
+    }
+
+    // R-47 item 7. A round nobody came back from proves nothing about an earlier finding.
+    [Fact]
+    public async Task R47_ARoundWithoutAnAnswerDoesNotMarkAFindingRepaired()
+    {
+        var model=new Script(
+            Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("做完了。"),
+            Use(Read("register.js")),Use(Edit("register.js","Invalid password","密码无效")),Use(Settle("f1","fixed")),Say("改好了。"));
+        model.Review=(_,n)=>Reply(n==1 ? Finding("register.js",1,"show('Invalid password')") : "看完了");
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
+        w.T.Send("错误提示改成中文。");
+        await w.T.Wait();
+        Assert.Equal("fixed",w.Delivery.GetProperty("findings")[0].GetProperty("status").GetString());
+        Assert.Contains("最后这一版没人挑过",w.Delivery.GetProperty("card")[1].GetString());
+    }
+
+    // R-47 item 8. One finding is asked once; the next reviewer repeating it does not reopen it.
+    [Fact]
+    public async Task R47_ASettledFindingIsNotReopenedByTheNextRound()
+    {
+        var model=new Script(
+            Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("做完了。"),
+            Use(Settle("f1","rebut","用户只说了登录页")),Use(Read("login.js")),Use(Edit("login.js","密码错误","密码不对")),Say("这条不成立。"));
+        model.Review=(_,_)=>Reply(Finding("register.js",1,"show('Invalid password')"));
+        await using var w=new Work(model,switches:LiupeiPolicySwitches.ControlBaseline);
+        w.T.Send("登录页的错误提示改成中文。");
+        await w.T.Wait();
+        Assert.Equal(2,model.Reviews.Count);
+        Assert.Equal("rebutted",Assert.Single(w.Delivery.GetProperty("findings").EnumerateArray()).GetProperty("status").GetString());
+    }
+
+    // R-44. "看过了" speaks for the version the user looked at.
+    [Fact]
+    public async Task R44_LookedDoesNotOutliveAChange()
+    {
+        var model=new Script(
+            Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),
+            Use((LiupeiGateText.HoldJob,new {kind="answer",reason="先停"})),Say("先到这里。"),
+            Use(Read("login.js")),Use(Edit("login.js","密码错误","密码不对")),Say("又改了。"));
+        await using var w=new Work(model);
+        w.T.Send("错误提示改成中文。");
+        await w.T.Wait();
+        w.T.Call("liupeiJob",new {session=w.T.Id,action="look"});
+        w.T.Send("再改一下。");
+        await w.T.Wait();
+        Assert.Equal("等你看",w.Delivery.GetProperty("title").GetString());
+    }
+
+    // R-44. The file changed after the delivery card, so looking at it cannot finish the job.
+    [Fact]
+    public async Task R44_LookingAtAStaleVersionDoesNotSettleTheJob()
+    {
+        foreach (var stale in (bool[])[false,true])
+        {
+            var model=new Script(Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+            await using var w=new Work(model);
+            w.T.Send("错误提示改成中文。");
+            await w.T.Wait();
+            Assert.Equal("等你看",w.Delivery.GetProperty("title").GetString());
+            if (stale) File.WriteAllText(w.At("login.js"),"坏了\n");
+            var job=w.T.Call("liupeiJob",new {session=w.T.Id,action="look"}).GetProperty("job");
+            Assert.Equal(stale ? "open" : "settled",job.GetProperty("state").GetString());
+        }
+    }
+
+    // R-46 item 6. The comparison folder lacks ignored files such as installed packages. Another failure there says nothing.
+    [Fact]
+    public async Task R46_ABaselineThatFailsForAnotherReasonCountsAsNew()
+    {
+        var model=new Script(
+            Use(Yard("cat deps/tool && grep -c Wrong login.js")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+        await using var w=new Work(model);
+        File.WriteAllText(w.At(".gitignore"),"deps\n");
+        Directory.CreateDirectory(w.At("deps"));
+        File.WriteAllText(w.At("deps/tool"),"tool\n");
+        w.T.Send("错误提示改成中文。");
+        await w.T.Wait();
+        var result=w.Delivery.GetProperty("results")[0];
+        Assert.Equal("newFail",result.GetProperty("gauge").GetString());
+        Assert.False(result.GetProperty("failedBefore").GetBoolean());
+    }
+
+    // R-46 item 3. A yardstick the user replaced while the old one was running is measured itself.
+    [Fact]
+    public async Task R46_AYardstickEditedWhileMeasuringIsMeasuredAgain()
+    {
+        var model=new Script(
+            Use(Yard("sleep 4 && grep -q 错误 login.js")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+        await using var w=new Work(model);
+        w.T.Send("错误提示改成中文。");
+        for (int i=0;i<3000 && !w.T.Notes("liupeiMeasure").Any();i++) await Task.Delay(20);
+        w.T.Call("liupeiJob",new {session=w.T.Id,action="yardstick",text="grep -q 永远没有 login.js"});
+        await w.T.Wait();
+        Assert.Contains("grep -q 永远没有 login.js",w.Measured);
+        Assert.NotEqual("做成了",w.Delivery.GetProperty("title").GetString());
+    }
+
+    // R-45, T-103. A command that edits and commits leaves a clean folder. Its files still belong to this work;
+    // older commits that arrive with a branch switch do not.
+    [Fact]
+    public async Task R45_FilesCommittedDuringTheTurnCountAsChanged()
+    {
+        await using var w=new Work(new Script());
+        var start=WorkspaceAudit.Head(w.Folder)!;
+        var since=DateTimeOffset.UtcNow;
+        File.WriteAllText(w.At("old.js"),"旧\n");
+        w.Git("add",".");
+        var old=new ProcessStartInfo("git") { WorkingDirectory=w.Folder };
+        foreach (var a in (string[])["-c","user.email=t@example.com","-c","user.name=t","commit","-q","-m","old"]) old.ArgumentList.Add(a);
+        old.Environment["GIT_COMMITTER_DATE"]="2020-01-01T00:00:00Z";
+        using (var p=Process.Start(old)!) { p.WaitForExit(); Assert.Equal(0,p.ExitCode); }
+        Assert.Empty(WorkspaceAudit.CommittedSince(w.Folder,start,since));
+        File.WriteAllText(w.At("登录.js"),"新\n");
+        w.Git("add",".");
+        w.Git("-c","user.email=t@example.com","-c","user.name=t","commit","-q","-m","new");
+        Assert.Equal(["登录.js"],WorkspaceAudit.CommittedSince(w.Folder,start,since));
+    }
+
+    // R-46 items 2 and 4, R-48. A yardstick is no way around the list of actions that cannot be taken back.
+    [Fact]
+    public async Task R48_AYardstickCannotCarryAnActionThatCannotBeTakenBack()
+    {
+        var model=new Script(Use(Yard("git push origin main")),Say("没动。"));
+        await using var w=new Work(model);
+        w.T.Send("看看登录页。");
+        await w.T.Wait();
+        Assert.Contains(w.T.Notes("toolResult"),n=>n.GetProperty("text").GetString()!.StartsWith("没收下"));
+    }
+
+    // R-47 item 9. "直接交" also answers the approval the measuring is waiting for.
+    [Fact]
+    public async Task R47_DeliverNowDoesNotWaitForTheYardstickApproval()
+    {
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js","grep -q 密码 login.js")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+        await using var w=new Work(model,"acceptEdits");
+        w.T.Send("错误提示改成中文。");
+        await w.T.Wait("action");
+        w.T.Call("liupeiJob",new {session=w.T.Id,action="deliver"});
+        var end=await w.T.Wait();
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        Assert.Equal("照你说的直接交",w.Delivery.GetProperty("title").GetString());
+        Assert.Single(w.T.Notes("actionReview"));
+        Assert.Empty(w.Measured);
+    }
+
+    [Theory]
+    [InlineData("git push origin HEAD","main","推主干")]
+    [InlineData("git push origin HEAD","feature",null)]
+    [InlineData("git push origin +main","feature","推主干")]
+    [InlineData("git -C sub push origin main","feature","推主干")]
+    [InlineData("GH_TOKEN=x gh pr merge 3","feature","合并")]
+    [InlineData("sleep 1 & gh pr merge 3","feature","合并")]
+    [InlineData("git push --mirror","feature","推主干")]
+    public void R48_PlainVariantsOfTheListAreRecognised(string command,string branch,string? expected)=>
+        Assert.Equal(expected,AgentDesk.Irreversible(command,branch));
+
+    [Theory]
+    [InlineData("把删除按钮改成红色",false)]
+    [InlineData("关闭弹窗时会崩溃，修一下",false)]
+    [InlineData("修好就把 #12 关掉",true)]
+    [InlineData("close the issue when done",true)]
+    [InlineData("做完删除远端分支",true)]
+    [InlineData("没问题就合并",true)]
+    public void R48_OnlyAskingForTheActionCounts(string said,bool expected)=>Assert.Equal(expected,AgentDesk.AsksIrreversible(said));
+
+    [Theory]
+    [InlineData("npm test\ntrue")]
+    [InlineData("bash -c 'npm test || true'")]
+    [InlineData("echo \\\" ; true \\\"")]
+    public void R46_AFailureHiddenByAnotherSpellingIsRefused(string command)=>
+        Assert.NotNull(LiupeiGateText.Refuse(new(command,".","full",60)));
+
+    // R-48 item 2. The permission judge gave no usable answer: the action the user asked for is not passed over in silence.
+    [Fact]
+    public async Task R48_AnUnusablePermissionAnswerLeavesTheActionOpen()
+    {
+        foreach (var usable in (bool[])[false,true])
+        {
+            var model=new Script(Use(Look("登录页")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+            model.Auth=(_,_)=>Reply(usable ? "{\"wantsAction\":false,\"authorized\":false}" : "看不出来");
+            await using var w=new Work(model);
+            w.T.Send("登录页改成中文，没问题就合并。");
+            await w.T.Wait();
+            Assert.Single(model.Auths);
+            var card=w.Delivery;
+            Assert.Equal(!usable,card.GetProperty("card").EnumerateArray().Any(m=>m.GetString()!.Contains("这类收不回的动作没有做",StringComparison.Ordinal)));
+            if (!usable) Assert.NotEqual("做成了",card.GetProperty("title").GetString());
+        }
+    }
+
+    // R-47 item 9, R-48. "直接交" also answers the approval an irreversible action is waiting for, and nothing runs.
+    [Fact]
+    public async Task R48_DeliverNowEndsTheReleaseApprovalWithoutRunningIt()
+    {
+        var merges=0;
+        var model=new Script(
+            Use(Yard("grep -q 错误 login.js")),Use(Read("login.js")),Use(Edit("login.js","Wrong password","密码错误")),Say("好了。"));
+        model.Auth=(_,_)=>Reply("{\"wantsAction\":true,\"authorized\":true,\"kind\":\"合并\",\"target\":\"pr#205\",\"command\":\"gh pr merge 205\",\"quote\":\"没问题就合并\"}");
+        await using var w=new Work(model,"acceptEdits");
+        w.T.Desk.TestGateCommandHook=(cmd,_,_)=>{
+            if (cmd.StartsWith("gh pr merge",StringComparison.Ordinal)) Interlocked.Increment(ref merges);
+            return OkCmd("aaaa1111");
+        };
+        w.T.Send("登录页改成中文，没问题就合并。");
+        var first=await w.T.Wait("action");
+        w.T.Decide(first,true);
+        var second=await w.T.Wait("action");
+        while (second.GetProperty("decision").GetString()==first.GetProperty("decision").GetString()) second=await w.T.Wait("action");
+        w.T.Call("liupeiJob",new {session=w.T.Id,action="deliver"});
+        var end=await w.T.Wait();
+        Assert.Equal("completed",end.GetProperty("phase").GetString());
+        Assert.Equal(0,merges);
+        Assert.Equal("照你说的直接交",w.Delivery.GetProperty("title").GetString());
     }
 }

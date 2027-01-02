@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Longe.Core;
 
 // D-121, Calendar R-1, R-4, R-5, Host R-35, R-38, R-39.
-// Host-trusted wiring orchestration for bundled Calendar (`ai.longe.calendar`):
+// Host-trusted wiring orchestration for bundled Calendar (`ai.longe.rili`):
 // - Inspects bundled Calendar install & `longe.calendar.reminder@1` wiring status without spawning the worker (R-38).
 // - Reads zero-spawn summary directly from the Calendar private directory for top-bar badges (R-38 / R-46).
 // - Dispatches Host-trusted `longe.calendar.reminder@1` operations over real wiring consent with verified callerIdentity.
@@ -45,7 +45,7 @@ public sealed record CalendarSummaryView(
 
 public sealed partial class ApplicationCenter
 {
-    public const string CalendarPackageId = "ai.longe.calendar";
+    public const string CalendarPackageId = "ai.longe.rili";
 
     public string? BundledCalendarIdentity()
     {
@@ -112,13 +112,15 @@ public sealed partial class ApplicationCenter
         }
     }
 
-    public bool IsCalendarJournalReadWired(string userKey)
+    // R-67. Reminder wiring transports the search, but is not a grant to read the journal.
+    public ResourceProviderInfo? CalendarJournalReader(string userKey)
     {
         var calId = BundledCalendarIdentity();
-        if (calId == null || !IsKey(userKey)) return false;
-        var calKey = Key(calId);
-        return ResourceProviders(userKey).Any(p => p.AppKey == calKey && p.Usable);
+        if (calId == null || !IsKey(userKey)) return null;
+        return ResourceProviders(userKey).FirstOrDefault(p => p.AppIdentity == calId && p.Usable && p.DefaultReadEnabled);
     }
+
+    public bool IsCalendarJournalReadWired(string userKey) => CalendarJournalReader(userKey) != null;
 
     public async Task<JsonElement> CallCalendarWiringAsync(
         string userKey,

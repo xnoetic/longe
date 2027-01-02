@@ -39,6 +39,7 @@ internal static class HostRoutes
         AppWorkerRoutes.Map(app, center);
         AppNetworkRoutes.Map(app, center);
         AppAccountRoutes.Map(app, center);
+        GitHubActionRoutes.Map(app, center);
         ReferenceRoutes.Map(app, center);
         M3Routes.Map(app);
         DeskRoutes.Map(app, center);
@@ -50,7 +51,8 @@ internal static class HostRoutes
         if (remoteBridge is not null)
             RemoteClientBridgeRoutes.Map(app, remoteBridge);
         CalendarVibeRoutes.Map(app, calendarVibe ?? new CalendarVibeService(
-            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher));
+            cleaner.Home, health, new ProcessGhCliRunner(), center.AccountBrowserLauncher,
+            resolveGitHubWorkerHome: center.GitHubWorkerHome));
         app.MapGet("/api/rearview/summary", (HttpRequest request) =>
         {
             if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED",403);
@@ -137,7 +139,7 @@ internal static class HostRoutes
             if (call.Operation == "resourceWriteContainers") return LocalServer.JsonValue(await center.ResourceWriteContainersAsync(call, token));
             if (call.Operation == "resourceWriteDecide") return LocalServer.JsonValue(await center.ResourceWriteDecideAsync(call, token));
             if (call.Operation == "resourceWriteReconcile") return LocalServer.JsonValue(await center.ResourceWriteReconcileAsync(call, token));
-            return LocalServer.JsonValue(await center.DecideAsync(call));
+            return LocalServer.JsonValue(await center.DecideAsync(call, token));
         });
         app.MapPost("/api/picker", (ServiceRequest call, HttpRequest request, CancellationToken token) =>
         {
@@ -191,6 +193,7 @@ internal static class HostRoutes
             noteSubanExecutor ?? new DeskNoteSubanExecutor(borrowDesk)));
         MapExternalPublish(app, center);
         MapCalendar(app, center, borrowDesk);
+        MapAgentAccess(app, center);
 
         // S-10 / R-15. Host-tracked system views. Registering metadata leaves the view pending until
         // the detached window redeems its one-time ticket and attaches; closing revokes unused tickets.
@@ -567,6 +570,40 @@ internal static class HostRoutes
             var errCode = !ok && reply.TryGetProperty("refused", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
             var detail = !ok && reply.TryGetProperty("detail", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
             return Results.Json(new CalendarResolveResult(ok, st, rem, errCode, detail), HostJsonContext.Strict.CalendarResolveResult);
+        });
+    }
+
+    // D-130, Host R-98. Trusted owner-only Agent Access policy, usage snapshot, and per-app/container toggles.
+    internal static void MapAgentAccess(WebApplication app, ApplicationCenter center)
+    {
+        static void Trusted(HttpRequest request)
+        {
+            if (request.Headers["X-Longe-Client"] != "ui") throw new HostError("DENIED", 403);
+        }
+
+        app.MapGet("/api/agent-access", async (HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            int? days = int.TryParse(request.Query["days"], out var d) ? d : null;
+            return Results.Json(await center.AgentAccessSnapshotAsync(days, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/mode", async (AgentAccessModeInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.SetAgentAccessModeAsync(input, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/container", async (AgentContainerAccessInput input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.SetAgentContainerAccessAsync(input, token), HostJsonContext.Strict.AgentAccessSnapshotView);
+        });
+
+        app.MapPost("/api/agent-access/turn-off-unused", async (AgentTurnOffUnusedInput? input, HttpRequest request, CancellationToken token) =>
+        {
+            Trusted(request);
+            return Results.Json(await center.TurnOffUnusedAgentAccessAsync(input ?? new AgentTurnOffUnusedInput(), token), HostJsonContext.Strict.AgentAccessSnapshotView);
         });
     }
 }

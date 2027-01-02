@@ -8,7 +8,7 @@ public sealed class LibrarySkillTests
 {
     internal sealed class Source : ILibrarySource
     {
-        internal LibraryLink? Live=new("ai.longe.skills@fixture",2,7,0);
+        internal LibraryLink? Live=new("ai.longe.jineng@fixture",2,7,0);
         internal long Revision=1;
         internal bool Corrupt;
         internal bool AdvancePage;

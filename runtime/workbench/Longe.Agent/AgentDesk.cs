@@ -226,6 +226,9 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (Browses(operation,trusted)) return Browse(operation,input);
         if (!trusted && operation=="memoryMaintain" && input.Input<MemoryMaintainInput>() is { Action:"consolidate" } request)
             return RunConsolidationAsync(request,CancellationToken.None).GetAwaiter().GetResult();
+        // M17 (#404): External AG-UI network I/O runs strictly outside AgentDesk's sync lock.
+        if (trusted && operation is "externalAgUiSend" or "externalAgUiStop")
+            return ExternalAgUiHostAsync(operation, input, CancellationToken.None).GetAwaiter().GetResult();
         lock (sync)
         {
             if (closed) throw new DeskError("DENIED");
@@ -273,6 +276,8 @@ public sealed partial class AgentDesk : IAsyncDisposable
                     (true,"taskBoardAuth")=>TaskBoardAuthInvoke(input.Input<TaskBoardAuthInput>()),
                     (false,"leadState")=>LeadState(input.Input<SessionInput>()),
                     (false,"legionState")=>LegionState(input.Input<SessionInput>()),
+                    (false,"externalAgUiList")=>ExternalAgUiList(input.Input<ExternalAgUiListInput>()),
+                    (true,"externalAgUiRegister")=>ExternalAgUiRegister(input.Input<ExternalAgUiRegisterInput>()),
                     (true,"review")=>Review(input.Input<StopInput>()),
                     (true,"background")=>BackgroundList(input.Input<BackgroundInput>(),false),
                     (true,"stopBackground")=>BackgroundList(input.Input<BackgroundInput>(),true),
@@ -790,6 +795,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SaveMemory),
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.ProposeMemory),
                 GoModel.Tool(Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions),
+                GoModel.Tool(BundledAppTools.ListContainersTool),
+                GoModel.Tool(BundledAppTools.ReadContainerTool),
+                GoModel.Tool(BundledAppTools.SearchContainerTool),
+                GoModel.Tool(BundledAppTools.ReadItemTool),
                 ..ProjectTools.Readers.Concat(ProjectTools.Writers).Select(GoModel.Tool)] : null,
             input.After==0 ? [
                 new ExecutorView("longe","Longe Agent","默认执行者，按会话处理材料、对话与受控文档起草。"),
@@ -809,12 +818,12 @@ public sealed partial class AgentDesk : IAsyncDisposable
     private RuntimeCapabilitySnapshot ResolveSnapshot(IModel model,AccessGrant grant,bool write,Editor editor,
         MethodStamp? method=null,ProjectTools? project=null,bool extraGraph=false,string executor="longe",
         bool hasActivePlan=false,bool memoryTools=false,ExternalToolCapability[]? externalResources=null,bool webTools=false,
-        bool calendarReminderTool=false,bool calendarJournalTool=false,Conversation? uiSession=null,bool leadMode=false)
+        bool calendarReminderTool=false,bool calendarJournalTool=false,ExternalResourceProvider[]? bundledReadApps=null,Conversation? uiSession=null,bool leadMode=false)
     {
         var dialogue=executor!="liupei" && model.Profile.Dialogue && model.Profile.SupportsTools &&
             model.Profile.Capabilities?.ToolCalling.Availability != CapabilityAvailability.Unavailable;
         var generatedUi=!leadMode && uiSession!=null && GeneratedUiTools.Offered(DesktopUi,model,uiSession,executor,write,method,project);
-        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,generatedUi,leadMode);
+        var tools=Contracts.Tools(write ? Stage.Propose : Stage.Answer,grant,method,dialogue,dialogue ? project : null,extraGraph,executor,hasActivePlan,memoryTools,externalResources,webTools,calendarReminderTool,calendarJournalTool,bundledReadApps,generatedUi,leadMode);
         var catalogDigest=Contracts.ToolCatalogDigest(tools);
         var hasEditor=binding.Services.Contains("documents@1") && editor.State==EditorState.Enabled;
         var baseSnap=RuntimeCapabilitySnapshot.Freeze(binding,model.Profile,hasEditor,
@@ -1101,9 +1110,10 @@ public sealed partial class AgentDesk : IAsyncDisposable
         var memoryToolsEnabled=MemoryToolsEnabledFor(s,model,executor);
         var (calendarReminderEnabled,calendarJournalEnabled)=CalendarToolsEnabledFor(s,model,executor);
         var extResources=executor=="longe" ? ResourceCapabilitiesFor(s,executor) : [];
+        var bundledReadApps=BundledReadProvidersFor(s,model,executor);
         var webSession=WebFor(s,model,executor,method);
         bool offersWeb=webSession!=null && s.Mode!=AccessMode.Plan;
-        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources,webTools:offersWeb,calendarReminderTool:calendarReminderEnabled,calendarJournalTool:calendarJournalEnabled,uiSession:s);
+        var snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,extraGraph:hasExtraGraph,executor:executor,memoryTools:memoryToolsEnabled,externalResources:extResources,webTools:offersWeb,calendarReminderTool:calendarReminderEnabled,calendarJournalTool:calendarJournalEnabled,bundledReadApps:bundledReadApps,uiSession:s);
         ValidateModel(model,snapshot,grant,input.Write,s.Id);
         // D-107. All executors can carry history, even without memory tools.
         if (model is not GroupModel) RequireMemoryEgress(s,model);
@@ -1134,7 +1144,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             ProjectFor(s,model,grant,input.Write || method!=null,modeOverride:submitModeOverride);
         if (carriedPlan!=null && project==null) throw new DeskError("FOLDER");
         if (model is LocalAgent local) model=local.In(LocalFolder(s));
-        if (project!=null || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+        if (project!=null || leadMode) snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,bundledReadApps,s,leadMode);
         RuntimeStamp? groupClock=null;
         if (model is GroupModel group)
         {
@@ -1144,12 +1154,13 @@ public sealed partial class AgentDesk : IAsyncDisposable
             var extraStamps=hasExtraGraph ? graphInputs!.Values.Select(v=>v.Stamp).ToArray() : [];
             var generatedUi=!leadMode && GeneratedUiTools.Offered(DesktopUi,group,s,executor,input.Write,method,activeProject);
             var estimate=AdmissionMeter(s,group,
-                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,loopExecutor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
-                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,generatedUi,leadMode),
+                Contracts.Instruction(stage,grant,skill,method,dialogue,activeProject,extraStamps,loopExecutor,carriedPlan,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,bundledReadApps,generatedUi,leadMode),
+                Contracts.Tools(stage,grant,method,dialogue,activeProject,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,bundledReadApps,generatedUi,leadMode),
                 History(s,view),input.Text,out groupClock,memoryToolsEnabled);
             model=providers!.Start(group,s.OwnEvents.LastOrDefault(e=>e.Item.Kind=="modelIntent")?.Item.Model,
                 0,s.Effort,MaxDraftImageDimension(files),estimate);
-            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,uiSession:s,leadMode:leadMode);
+            bundledReadApps=BundledReadProvidersFor(s,model,executor);
+            snapshot=ResolveSnapshot(model,grant,input.Write,editor,method,project,hasExtraGraph,loopExecutor,carriedPlan!=null,memoryToolsEnabled,extResources,offersWeb,calendarReminderEnabled,calendarJournalEnabled,bundledReadApps,s,leadMode);
             ValidateModel(model,snapshot,grant,input.Write,s.Id);
             RequireMemoryEgress(s,model);
             if (files.Any(f=>f.Image) && !model.Profile.Images) throw new DeskError("NO_IMAGES");
@@ -1166,7 +1177,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
         if (s.ReferenceWatermark>modelMaxSens) throw new DeskError("WATERMARK_EXCEEDED");
         if ((input.Cards?.Length ?? 0) != (notes?.Segments?.Length ?? 0)) throw new DeskError("REVOKED");
         var referencesBlock=BuildReferencesForTurn(s,referencedUris,modelMaxSens,notes);
-        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,loopExecutor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled)
+        var job=new Job(s,Wire.Id(),grant,model,snapshot,input.Text,input.Write,editor.Revision,skill,method,project,files,loopExecutor,methodOptions,graphInputs,pinnedInstructions,carriedPlan,memoryToolsEnabled,referencesBlock,binding.GuardSettings?.Invoke(),calendarReminderEnabled,calendarJournalEnabled,bundledReadApps)
         {
             Web=webSession, Clock=groupClock, Notes=notes, DesktopUi=DesktopUi, LeadMode=leadMode,
             AttachedTable=hasAttachedTable,
@@ -1181,7 +1192,11 @@ public sealed partial class AgentDesk : IAsyncDisposable
         model.Preflight(job.NextTurn());
         // From here a storage failure can leave an already accepted journal record. A repeated
         // request is resolved by the fingerprint above, never by spending the selection again.
-        if (library?.Choice?.Library is { } use) issuedLibrary.Remove(use.Ticket);
+        if (library?.Choice?.Library is { } use)
+        {
+            issuedLibrary.Remove(use.Ticket);
+            if (!s.Incognito) binding.ExternalResources?.RecordAppTouch(use.Provider, "ai.longe.skills.library@1");
+        }
         (model as GroupTask)?.Commit();
         var wasBlank=s.Blank;
         if (summary!=null) Summarize(s,summary);
@@ -1355,6 +1370,7 @@ public sealed partial class AgentDesk : IAsyncDisposable
             if (deskState==DeskState.Disposed) return ValueTask.CompletedTask;
             if (disposeTask!=null) return new ValueTask(disposeTask);
             deskState=DeskState.Draining;
+            externalAgUi.Close();
             foreach (var job in active.Values) Cancel(job,"DISABLED");
             CancelAllColdReviews();
             foreach (var run in consolidations.Values.ToArray()) run.Revoke();

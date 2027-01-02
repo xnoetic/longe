@@ -63,7 +63,33 @@ export function readSourceRevision(repoDir) {
   }
 }
 
-export function syncSource({ sourceDir, repoUrl, branch = 'main', fromLocal = null, gitPath = 'git', quiet = false }) {
+export function syncSubmodules(sourceDir, { gitPath = 'git', quiet = false, env = null } = {}) {
+  if (!existsSync(join(sourceDir, '.git')) || !existsSync(join(sourceDir, '.gitmodules'))) {
+    return false
+  }
+  const gitEnv = { ...(env || process.env), GIT_TERMINAL_PROMPT: '0' }
+  if (!quiet) process.stderr.write('==> 正在同步子模块（git submodule）...\n')
+  runChecked(gitPath, ['-C', sourceDir, 'submodule', 'sync', '--recursive'], {
+    env: gitEnv,
+    label: 'git submodule sync',
+  })
+  // Try shallow submodule checkout first to keep updates fast; fall back to full update when the
+  // pinned submodule commit is not the remote branch tip (or shallow fetch is unsupported).
+  const shallow = spawnSync(
+    gitPath,
+    ['-C', sourceDir, 'submodule', 'update', '--init', '--recursive', '--force', '--depth', '1'],
+    { env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  if (shallow.error || shallow.status !== 0) {
+    runChecked(gitPath, ['-C', sourceDir, 'submodule', 'update', '--init', '--recursive', '--force'], {
+      env: gitEnv,
+      label: 'git submodule update',
+    })
+  }
+  return true
+}
+
+export function syncSource({ sourceDir, repoUrl, branch = 'main', fromLocal = null, gitPath = 'git', quiet = false, env = null }) {
   if (fromLocal) {
     const localDir = resolve(fromLocal)
     if (!existsSync(join(localDir, 'host', 'Longe.Host', 'Longe.Host.csproj'))) {
@@ -81,7 +107,7 @@ export function syncSource({ sourceDir, repoUrl, branch = 'main', fromLocal = nu
   }
 
   mkdirSync(join(sourceDir, '..'), { recursive: true, mode: 0o700 })
-  const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+  const gitEnv = { ...(env || process.env), GIT_TERMINAL_PROMPT: '0' }
   if (!existsSync(join(sourceDir, '.git'))) {
     if (existsSync(sourceDir)) rmSync(sourceDir, { recursive: true, force: true })
     if (!quiet) process.stderr.write(`==> 正在从 ${repoUrl} 拉取最新 ${branch} 分支...\n`)
@@ -112,6 +138,8 @@ export function syncSource({ sourceDir, repoUrl, branch = 'main', fromLocal = nu
       label: 'git clean',
     })
   }
+
+  syncSubmodules(sourceDir, { gitPath, quiet, env })
 
   const info = readSourceRevision(sourceDir)
   return {

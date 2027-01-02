@@ -596,10 +596,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
   await sp.waitFor()
   await shot(page,'settings-general-light')
 
-  // D-67, M15 #331, #310. Check the complete navigation, including the trusted accounts page and web access.
+  // D-67, M15 #331, #310, D-130. Check the complete navigation, including Agent access, trusted accounts and web access.
   assert.deepEqual(await sp.locator('.spNavItem[role=tab]').evaluateAll(items => items.map(item => item.dataset.tab)),[
-    'general','appearance','providers','web','usage','terminal','shortcuts','apps','accounts','help','about'
+    'general','appearance','providers','web','usage','terminal','shortcuts','agent-access','apps','accounts','help','about'
   ])
+  assert.equal(await sp.locator('#settingsTab-agent-access').isVisible(),true)
   assert.equal(await sp.locator('#settingsTab-web').isVisible(),true)
   assert.equal(await sp.evaluate(root=>[...root.querySelectorAll('select,input')]
     .filter(e=>e.matches('select')||!['text','password','file'].includes(e.type)).length),0)
@@ -662,9 +663,11 @@ test('D-67 / Cindy-style full-screen Settings: search, new preferences, send sho
 
   // Apps management entry inside Settings lists installed Agent Workbench and opens detail modal cleanly above Settings.
   await sp.locator('#settingsTab-apps').click()
-  await sp.locator('.spAppRow',{hasText:appName}).waitFor()
+  const workbenchRow = sp.locator('.spAppRow',{hasText:appName})
+  await workbenchRow.waitFor()
+  assert.equal(await workbenchRow.locator('.glyph.ofApp svg.appMark[data-app="workbench"]').count(),1)
   await shot(page,'settings-apps')
-  await sp.locator('.spAppRow',{hasText:appName}).getByRole('button',{name:'管理'+appName}).click()
+  await workbenchRow.getByRole('button',{name:'管理'+appName}).click()
   await page.locator('#modal[open]').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('#modal').waitFor({state:'hidden'})
@@ -1111,7 +1114,10 @@ test('S-90 / retained branch, ignored files and per-session recovery after pause
   }
   const scope=root=>{
     const {dev,ino}=statSync(root,{bigint:true})
-    const identity=[dev,ino].map(n=>n.toString(16).padStart(16,'0')).join(':')
+    // The Host reads statx on Linux, which reports major and minor apart. st_dev packs them together.
+    const device=process.platform==='linux'
+      ?((dev>>8n&0xfffn|dev>>32n&~0xfffn)<<32n)|(dev&0xffn|dev>>12n&0xffffff00n):dev
+    const identity=[device,ino].map(n=>n.toString(16).padStart(16,'0')).join(':')
     return hash(JSON.stringify({root,identity}))
   }
   mkdirSync(parent)

@@ -4,10 +4,10 @@
 
 ## 1. 定位与边界
 
-日历（`ai.longe.calendar`）是 Longe 的第四款随附应用，定位为**离线岁时日志本 + 记忆素材站 + 轻量提醒收件箱**：
+日历（`ai.longe.rili`）是 Longe 的第四款随附应用，定位为**离线岁时日志本 + 记忆素材站 + 轻量提醒收件箱**：
 
 - **日历本身零外网直连、按需经宿主查 GitHub**：公历/农历/干支/24 节气/2026–2028 法定节假日与调休、24 节气及 9 大节日的山水画景全部本机离线计算与绘制；「Vibe Coding 痕迹」视图（D-138）的 GitHub 查询仅在用户进入或刷新时由宿主进程调用本机 `gh` CLI 执行，页面与后台工作进程仍保持 `network` 为空。
-- **独立进程与私有目录**：`Longe.Calendar.Worker.dll` 运行在隔离工作进程中，数据存于 `bundled-ai.longe.calendar-v1/private/`，升级换签保留，卸载后可通过 R-43 一键导出可读的 `journal.txt`、`reminders.txt` 与 `calendar.ics`。
+- **独立进程与私有目录**：`Longe.Calendar.Worker.dll` 运行在隔离工作进程中，数据存于 `bundled-ai.longe.rili-v1/private/`，升级换签保留，卸载后可通过 R-43 一键导出可读的 `journal.txt`、`reminders.txt` 与 `calendar.ics`。
 - **与工作台协同而不破坏红线**：守住 D-102 防投毒、无痕零痕迹、单日仅本机密级锁以及 Agent 写提醒必经人确认的边界。
 
 ## 2. 数据与持久化结构

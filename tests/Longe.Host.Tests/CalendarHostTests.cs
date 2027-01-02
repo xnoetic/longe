@@ -64,7 +64,7 @@ public sealed class CalendarHostTests : IDisposable
         foreach (var item in center.State().Bundled.Where(b => b.Prepare))
             await InstallBundleAsync(center, byKey[item.Key]);
         var wbKey = center.State().Applications.Single(a => a.Id == "ai.longe.workbench").Key;
-        var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.calendar").Key;
+        var calKey = center.State().Applications.Single(a => a.Id == "ai.longe.rili").Key;
         return (wbKey, calKey);
     }
 
@@ -209,7 +209,7 @@ public sealed class CalendarHostTests : IDisposable
         try
         {
             var calEntry = Assert.Single(c2.State().Bundled, b =>
-                c2.State().Applications.Any(a => a.Key == b.Key && a.Id == "ai.longe.calendar"));
+                c2.State().Applications.Any(a => a.Key == b.Key && a.Id == "ai.longe.rili"));
             Assert.False(calEntry.Prepare);
             Assert.Equal("reinstall", calEntry.Offer);
         }
@@ -218,6 +218,54 @@ public sealed class CalendarHostTests : IDisposable
             await c2.DisposeAsync();
             await rt2.DisposeAsync();
         }
+    }
+
+    // D-130, R-67/R-98, calendar A-7. Journal search uses reminder wiring as transport,
+    // but still owes the same read policy and usage accounting as other calendar reads.
+    [Fact]
+    public async Task JournalSearchHonorsAgentReadModeAndSkipsBlockedMonthsBeforeLimitingHits()
+    {
+        var (runtime, services, center) = await StartHostAsync();
+        await using var stopRuntime = runtime;
+        await using var stopCenter = center;
+        var (wbKey, calKey) = await LaunchBundledAsync(center, services);
+        var wbOpen = await center.OpenAsync(wbKey);
+        var bridge = new HostCalendarBridge(center, wbKey, wbOpen.Generation);
+        const string pkg = ApplicationCenter.CalendarPackageId;
+        var state = await AskCalAsync(center, calKey, "state", new { year = 2027, month = 1 });
+        foreach (var date in new[] { "2027-01-01", "2027-02-01", "2027-03-01" })
+        {
+            state = await AskCalAsync(center, calKey, "saveDay", new
+            {
+                date, title = "计划", body = "每月复盘", sensitivity = "public", commit = true,
+                revision = state.GetProperty("revision").GetInt64()
+            });
+            Assert.False(state.TryGetProperty("refused", out _));
+        }
+
+        Task<CalendarJournalSearchResult> Search() =>
+            bridge.SearchJournalAsync("每月复盘", null, null, 1, "public", CancellationToken.None);
+        await center.SetAgentContainerAccessAsync(new(pkg, "month_2027-03", "off"));
+        var found = await Search();
+        Assert.True(found.Ok);
+        Assert.Equal("2027-02-01", Assert.Single(found.Hits).Date);
+        // A single search covering multiple months is one use, even with several returned days.
+        var all = await bridge.SearchJournalAsync("每月复盘", "2027-01-01", "2027-03-28", 10, "public", CancellationToken.None);
+        Assert.Equal(new[] { "2027-02-01", "2027-01-01" }, all.Hits.Select(hit => hit.Date));
+        var snap = await center.TurnOffUnusedAgentAccessAsync(new(7, pkg, Longe.Core.Admission.ResourceReadInterface));
+        var read = Assert.Single(snap.Entries, e => e.AppKey == calKey && e.CapabilityKind == "read");
+        Assert.Equal(2, read.UsedCount);
+        var kept = read.Containers.Where(c => !c.Blocked).ToDictionary(c => c.Id);
+        Assert.Equal(2, kept.Count);
+        Assert.Equal(2, kept["month_2027-02"].UsedCount);
+        Assert.Equal(1, kept["month_2027-01"].UsedCount);
+
+        await center.SetAgentAccessModeAsync(new(pkg, Longe.Core.Admission.ResourceReadInterface, "manual"));
+        Assert.False(bridge.IsJournalSearchAvailable());
+        var refused = await Search();
+        Assert.False(refused.Ok);
+        Assert.Empty(refused.Hits);
+        Assert.True(bridge.IsReminderAvailable());
     }
 
     [Fact]

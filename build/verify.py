@@ -165,6 +165,12 @@ def unit():
         raise ValueError("Missing M15 #339 Part 1 Shiye manuscript container & provenance cases")
     if sum(name.startswith("Longe.Host.Tests.NoteCaptureTests.A5") for name in names) < 2:
         raise ValueError("Missing M15 #337 highlights auto-capture & separate lane cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubDeviceFlowAndNetworkTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #437/#438 GitHub Device Flow & read-only GraphQL cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubAppAndActionsTests.") for name in names) < 2:
+        raise ValueError("Missing M19 #439/#440 GitHub worker cache & closed action channel cases")
+    if sum(name.startswith("Longe.Host.Tests.GitHubEcosystemTests.") for name in names) < 3:
+        raise ValueError("Missing M19 #441 GitHub calendar dual-source & workbench watermark cases")
     return {"passed": passed, "injectionCases": len(binding), "crossEndCases": len(cross_end),
             "nestedCases": len(nested), "viewCases": len(views), "handoff": sorted(required),
             "takenFromReuse": ported, "wired": wired, "backgroundPrograms": len(programs), "bundled": len(bundled)}
@@ -270,8 +276,8 @@ def formal():
     workbench = (ROOT / "formal/vectors/workbench-vectors.json").read_bytes()
     inputs = json.loads(workbench)["vectors"]
     runs = [r.attrib["testName"] for r in cases if "WorkbenchFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations to the 700 prior cases.
-    if len(inputs) != 734 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
+    # S-12 / D-136 adds 18 receipt and 16 destination-set combinations; D-149 adds 8 chatScope combinations.
+    if len(inputs) != 742 or len(runs) != len(inputs) or len(set(runs)) != len(inputs):
         raise ValueError("Incomplete or duplicate workbench replay")
     harness = (ROOT / "formal/vectors/harness-vectors.json").read_bytes()
     driver = json.loads(harness)["vectors"]
@@ -286,7 +292,7 @@ def formal():
     protocol = (ROOT / "formal/vectors/harness-protocol-vectors.json").read_bytes()
     protocol_inputs = json.loads(protocol)["vectors"]
     protocol_runs = [r.attrib["testName"] for r in cases if "HarnessProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    # #447 adds 68 deterministic contract and open-ledger cases to the 604 prior ones.
+    # #64 adds 68 deterministic contract and open-ledger cases to the 604 prior ones.
     if len(protocol_inputs) != 672 or len(protocol_runs) != len(protocol_inputs) or len(set(protocol_runs)) != len(protocol_inputs):
         raise ValueError("Incomplete or duplicate harness protocol replay")
     liupei = (ROOT / "formal/vectors/liupei-vectors.json").read_bytes()
@@ -322,6 +328,7 @@ def formal():
                                 ("app-worker-vectors.json", "AppWorkerFormalVectorTests", 1209),
                                 ("remote-access-vectors.json", "RemoteAccessFormalVectorTests", 333),
                                 ("remote-daemon-vectors.json", "RemoteDaemonFormalVectorTests", 333),
+                                ("github-app-vectors.json", "GitHubAppFormalVectorTests", 103),
                                 ("surface-copy-vectors.json", "SurfaceCopyTests", 32),
                                 ("surface-app-vectors.json", "SurfaceAppTests", 104),
                                 ("generated-ui-vectors.json", "GeneratedUiTests", 32),
@@ -329,7 +336,8 @@ def formal():
                                 ("liupei-gate-vectors.json", "LiupeiGateFormalVectorTests", 3012)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         m4[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest(),
@@ -340,18 +348,18 @@ def formal():
     turn_check = (ROOT / "formal/vectors/turn-check-vectors.json").read_bytes()
     turn_check_cases = json.loads(turn_check)["vectors"]
     turn_check_runs = [r.attrib["testName"] for r in cases if "TurnCheckFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(turn_check_cases) != 182 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
+    if len(turn_check_cases) != 950 or len(turn_check_runs) != len(turn_check_cases) or len(set(turn_check_runs)) != len(turn_check_cases):
         raise ValueError("Incomplete or duplicate turn-check replay")
     cold_review = (ROOT / "formal/vectors/cold-review-vectors.json").read_bytes()
     cold_review_cases = json.loads(cold_review)["vectors"]
     cold_review_runs = [r.attrib["testName"] for r in cases if "ColdReviewFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(cold_review_cases) != 308 or len(cold_review_runs) != len(cold_review_cases) or len(set(cold_review_runs)) != len(cold_review_cases):
         raise ValueError("Incomplete or duplicate cold-review replay")
-    # M6 #136, D-105, M15 #336. External read-only resource grant (including search & code-point range) decision core.
+    # R-54 and R-67. The original 1,240 grant cases plus 1,352 bundled-read cases (D-130).
     resource_grant = (ROOT / "formal/vectors/resource-grant-vectors.json").read_bytes()
     resource_grant_cases = json.loads(resource_grant)["vectors"]
     resource_grant_runs = [r.attrib["testName"] for r in cases if "ResourceGrantFormalVectorTests.MatchesLean" in r.attrib["testName"]]
-    if len(resource_grant_cases) != 1240 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
+    if len(resource_grant_cases) != 2592 or len(resource_grant_runs) != len(resource_grant_cases) or len(set(resource_grant_runs)) != len(resource_grant_cases):
         raise ValueError("Incomplete or duplicate resource-grant replay")
     # D-104 (#242). M13 Team Host isolation, materialization, revocation, zero reverse-RPC, invites & CAS.
     team_host = (ROOT / "formal/vectors/team-host-vectors.json").read_bytes()
@@ -367,7 +375,8 @@ def formal():
                                 ("worker-lifecycle-vectors.json", "WorkerLifecycleFormalVectorTests", 201)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         worker_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -424,7 +433,8 @@ def formal():
                                 ("lead-legion-vectors.json", "LeadLegionFormalVectorTests", 391)):
         raw = (ROOT / "formal/vectors" / file).read_bytes()
         rows = json.loads(raw)["vectors"]
-        runs = [r.attrib["testName"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
+        # Use TRX testId for uniqueness because xUnit truncates display names longer than 50 chars.
+        runs = [r.attrib["testId"] for r in cases if f"{cls}.MatchesLean" in r.attrib["testName"]]
         if len(rows) != expected or len(runs) != len(rows) or len(set(runs)) != len(rows):
             raise ValueError(f"Incomplete or duplicate replay of {file}")
         collab_vectors[file] = {"vectors": len(rows), "sha256": sha256(raw).hexdigest()}
@@ -447,9 +457,17 @@ def formal():
     taskboard_runs = [r.attrib["testName"] for r in cases if "TaskBoardFormalVectorTests.MatchesLean" in r.attrib["testName"]]
     if len(taskboard_cases) != 99 or len(taskboard_runs) != len(taskboard_cases) or len(set(taskboard_runs)) != len(taskboard_cases):
         raise ValueError("Incomplete or duplicate taskboard replay")
+    # M17 (#399). AG-UI 1.0 admission, read-only tool scope, run lifecycle, interview resume & external handoff replay.
+    ag_ui = (ROOT / "formal/vectors/ag-ui-protocol-vectors.json").read_bytes()
+    ag_ui_cases = json.loads(ag_ui)["vectors"]
+    ag_ui_runs = [r.attrib["testId"] for r in cases if "AgUiProtocolFormalVectorTests.MatchesLean" in r.attrib["testName"]]
+    ag_ui_domain = [r for r in cases if r.attrib["testName"].endswith("AgUiProtocolFormalVectorTests.ExhaustiveDomainHasExactSizeAndAllOpsReplayed")]
+    if len(ag_ui_cases) != 329 or len(ag_ui_runs) != len(ag_ui_cases) or len(set(ag_ui_runs)) != len(ag_ui_cases) or len(ag_ui_domain) != 1:
+        raise ValueError("Incomplete or duplicate ag-ui-protocol replay")
     return {"passed":check_trx("model.trx", count + len(inputs) + len(driver) + len(views_inputs) + len(protocol_inputs) + len(liupei_cases)
                                + len(storage_inputs) + len(reins_cases) + m4_total + len(turn_check_cases) + len(cold_review_cases)
-                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + 3),
+                               + len(team_host_cases) + len(resource_grant_cases) + worker_total + collab_total + len(command_cases) + len(memory_policy_cases) + len(rearview_cases) + len(org_cases) + len(ms_prov_cases) + len(ms_typeset_cases) + len(meter_cases) + len(taskboard_cases) + len(ag_ui_cases) + 3),
+            "agUiProtocolVectors":len(ag_ui_cases), "agUiProtocolSha256":sha256(ag_ui).hexdigest(),
             "collaboration":collab_vectors,
             "taskboardVectors":len(taskboard_cases), "taskboardSha256":sha256(taskboard).hexdigest(),
             "manuscriptProvenanceVectors":len(ms_prov_cases), "manuscriptProvenanceSha256":sha256(ms_prov).hexdigest(),
@@ -504,6 +522,10 @@ def worker():
         if not any(marker in name for name in names):
             raise ValueError(f"Missing worker case: {marker}")
     worker_evidence.check_robustness(names)
+    for probe in ("AgUiDualClientInteropTests.IndependentDotNetClient_ContractCompare_Resume_DisconnectRecovery_Unauthorized_WriteDeny_Stop",
+                  "AgUiDisableDrillTests.DisableEntry_BlocksNewAgUiWith503_PreservesPriorReceiptsAndLegacyEntry_AndReEnableZeroAutoReplay"):
+        if not any(name.endswith("." + probe) for name in names):
+            raise ValueError("Missing M17 Worker case: " + probe)
     for marker, expected in (("ProfilePolicyGrading_", 1), ("OutboundSecretShape_", 1),
                              ("SseSlidingWindow_", 1), ("TightenDuringModelCall_", 2),
                              ("ToolOutputPhishing_", 2), ("PersonalMcpRawChinesePhishing_", 1),
@@ -536,7 +558,19 @@ def worker():
     worker_mem_ui = len(list(ET.parse(output("worker-memory-m11.xml")).iter("testcase")))
     if worker_mem_ui < 1:
         raise ValueError("Missing worker M11 memory UI browser check")
+    # M17 / A-26. Each browser file must actually produce a passing JUnit case. Separate
+    # these loopback Worker restarts from the desktop workbench suite (M17 #404).
+    agui_files = ("ag-ui-dual-clients.test.mjs", "ag-ui-baici.test.mjs", "ag-ui-e2e-and-disable.test.mjs")
+    run(["node", "--test", "--test-concurrency=1", "--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "worker-ag-ui.xml"),
+         *("tests/browser/" + name for name in agui_files)])
+    run(["python3", "-B", "build/check-results.py", "worker-ag-ui.xml"])
+    agui_cases = list(ET.parse(output("worker-ag-ui.xml")).iter("testcase"))
+    agui_counts = {name: sum(Path(c.get("file", "")).name == name for c in agui_cases) for name in agui_files}
+    if not all(agui_counts.values()):
+        raise ValueError(f"Missing M17 browser cases: {agui_counts}")
     return {"agentCore": core, "worker": server, "embedBrowser": embed, "workerMemoryBrowser": worker_mem_ui,
+            "agUiBrowser": agui_counts,
             "postgres": "not run by this gate, see build/test-worker-postgres.py for isolated HTTP and store verification",
             "optionalVectors": "loopback embedding server only, no live external embedding cloud"}
 
@@ -668,6 +702,15 @@ def browser():
     if len(list(ET.parse(output("whiteboard.xml")).iter("testcase"))) < 33:
         raise ValueError("Missing whiteboard checks in real pages")
     for image in ("whiteboard-light", "whiteboard-dark"):
+        output(image + ".png")
+    # D-130 / Host R-98 / Workbench R-67. Agent 权限 flow-ribbon UI & Whiteboard local-only lock.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "agent-access.xml"),"tests/browser/agent-access.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","agent-access.xml"])
+    if len(list(ET.parse(output("agent-access.xml")).iter("testcase"))) < 1:
+        raise ValueError("Missing D-130 Agent 权限 browser check")
+    for image in ("agent-access-light", "agent-access-dark"):
         output(image + ".png")
     # semantics/host F-28 (D-140, R-111, S-117..S-118). 3-open prompt, read-only exclusion,
     # mechanical packaging with stripped buttons, install confirmation and restart persistence.
@@ -856,6 +899,16 @@ def browser():
     run(["python3","-B","build/check-results.py","workbench-modules.xml"])
     if len(list(ET.parse(output("workbench-modules.xml")).iter("testcase"))) < 1:
         raise ValueError("Missing M5 replaceable workbench modules browser check")
+    # M19 #435..#443 (D-144, Host R-112..R-116, GitHub S-1..S-8, Calendar S-11, Workbench S-120..S-122).
+    # 12 malicious payload classes, dual-theme x 3-width zero horizontal overflow, and deterministic loopback fake GitHub E2E.
+    run(["node","--test","--test-reporter=junit",
+         "--test-reporter-destination=" + str(OUT / "github.xml"),"tests/browser/github.test.mjs"],
+        env=dict(os.environ, LONGE_DEV_PREBUILT="1"))
+    run(["python3","-B","build/check-results.py","github.xml"])
+    if len(list(ET.parse(output("github.xml")).iter("testcase"))) < 3:
+        raise ValueError("Missing M19 GitHub malicious payload, visual layout, or loopback E2E browser checks")
+    for image in ("github-light-1440", "github-dark-1440", "github-light-390"):
+        output(image + ".png")
 
     for name in ("agent-skill-blank","agent-skill-narrow","agent-skill-recovered",
                  "session-groups-1024-light","session-groups-1024-dark","session-groups-702-light","session-groups-702-dark",
@@ -1000,6 +1053,9 @@ def browser():
     workbench_cases = [case for case in cases if workbench_evidence.is_workbench_case(case)]
     if len(workbench_cases) < sum(expected for _, expected in workbench_evidence.WORKBENCH_TEST_FILES):
         raise ValueError("Missing split workbench browser cases")
+    if not any(Path(c.get("file", "")).name == "workbench-external-ag-ui.test.mjs" and
+               c.get("name", "").startswith("M17 #404") for c in workbench_cases):
+        raise ValueError("Missing M17 external handoff browser case")
     if not any(c.get("name", "").startswith("S-2 / A-5 A-6 A-7 A-9 A-10 A-20 /") for c in workbench_cases):
         raise ValueError("Missing real skill choice, write approval and live wiring revocation")
     if sum(case.get("file","").endswith("entry.test.mjs") and case.get("name","").startswith("A-108 /")

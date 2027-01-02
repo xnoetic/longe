@@ -90,35 +90,48 @@ export function agentMark(id) {
   return svg
 }
 
-// 默认五款随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
+// 随附应用图标（清琉双墨：精细墨线 + 淡青釉透面 + 朱砂点睛，日夜配色由 CSS 变量控制）。
 const bundledApps = {
-  'ai.longe.shiye': ['shiye', [
+  'ai.longe.workbench': ['workbench', [
+    ['path',{ class:'am-wash',d:'M5.8 5.2h6.4a6.4 6.4 0 0 0 7.2 7.2v5.4a2.8 2.8 0 0 1-2.8 2.8H5.8A2.8 2.8 0 0 1 3 17.8V8a2.8 2.8 0 0 1 2.8-2.8Z' }],
+    ['path',{ class:'am-ink',d:'M12.2 5.2H5.8A2.8 2.8 0 0 0 3 8v9.8a2.8 2.8 0 0 0 2.8 2.8h10.8a2.8 2.8 0 0 0 2.8-2.8v-5.4' }],
+    ['path',{ class:'am-ink',d:'M7.1 10.4l3 2.5-3 2.5M11.8 15.4h3.6' }],
+    ['path',{ class:'am-red',d:'M17.8 3.2C18.2 5.6 18.8 6.2 21.2 6.6C18.8 7 18.2 7.6 17.8 10C17.4 7.6 16.8 7 14.4 6.6C16.8 6.2 17.4 5.6 17.8 3.2Z' }]
+  ]],
+  'ai.longe.biji': ['shiye', [
     ['path',{ class:'am-wash am-ink',d:'M6 3h7.8l4.2 4.2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z' }],
     ['path',{ class:'am-ink',d:'M13.8 3v3.2a1 1 0 0 0 1 1H18' }],
     ['path',{ class:'am-red',d:'M7.4 3h2.9v6L8.85 7.75 7.4 9V3Z' }],
     ['path',{ class:'am-ink',d:'M7.5 13.6h7.6M7.5 17h5' }]
   ]],
-  'ai.longe.skills': ['skills', [
+  'ai.longe.jineng': ['skills', [
     ['path',{ class:'am-wash am-ink',d:'M10.8 3.2C11.4 8.3 12.6 9.5 17.7 10.1C12.6 10.7 11.4 11.9 10.8 17C10.2 11.9 9 10.7 3.9 10.1C9 9.5 10.2 8.3 10.8 3.2Z' }],
     ['path',{ class:'am-red',d:'M17.8 14C18.2 16.2 18.8 16.8 21 17.2C18.8 17.6 18.2 18.2 17.8 20.4C17.4 18.2 16.8 17.6 14.6 17.2C16.8 16.8 17.4 16.2 17.8 14Z' }]
   ]],
-  'ai.longe.calendar': ['calendar', [
+  'ai.longe.rili': ['calendar', [
     ['path',{ class:'am-wash',d:'M3.4 7.8A2.8 2.8 0 0 1 6.2 5h11.6a2.8 2.8 0 0 1 2.8 2.8V10H3.4Z' }],
     ['rect',{ class:'am-ink',x:3.4,y:5,width:17.2,height:15.6,rx:2.8 }],
     ['path',{ class:'am-ink',d:'M3.4 10h17.2M8 2.8v3.9M16 2.8v3.9M7 14h3.6M7 17.1h2.4' }],
     ['circle',{ class:'am-red',cx:15.9,cy:15.5,r:2.4 }]
   ]],
-  'ai.longe.whiteboard': ['whiteboard', [
+  'ai.longe.baiban': ['whiteboard', [
     ['rect',{ class:'am-wash am-ink',x:2.8,y:3.6,width:8.7,height:6.8,rx:1.9 }],
     ['rect',{ class:'am-wash am-ink',x:12.5,y:13.6,width:8.7,height:6.8,rx:1.9 }],
     ['path',{ class:'am-ink',d:'M11.5 7c3.7 0 5.3 2 5.3 6.6M9.1 17h3.4' }],
     ['circle',{ class:'am-red',cx:6.6,cy:17,r:2.3 }]
   ]],
-  'ai.longe.ledger': ['ledger', [
+  'ai.longe.zhangben': ['ledger', [
     ['path',{ class:'am-wash',d:'M4.4 5.6A2.4 2.4 0 0 1 6.8 3.2h1.6v17.6H6.8a2.4 2.4 0 0 1-2.4-2.4Z' }],
     ['rect',{ class:'am-ink',x:4.4,y:3.2,width:15.2,height:17.6,rx:2.4 }],
     ['path',{ class:'am-ink',d:'M8.4 3.2v17.6M11 8.6h5.8M11 12.2h4.2' }],
     ['circle',{ class:'am-red',cx:15.5,cy:16.3,r:2.2 }]
+  ]],
+  'ai.longe.github': ['github', [
+    ['rect',{ class:'am-wash am-ink',x:3.2,y:3.2,width:17.6,height:17.6,rx:3.6 }],
+    ['path',{ class:'am-ink',d:'M8.4 7.4v9.2M15.6 10.6v2.2a3.2 3.2 0 0 1-3.2 3.2H8.4' }],
+    ['circle',{ class:'am-ink',cx:8.4,cy:7.4,r:1.7 }],
+    ['circle',{ class:'am-ink',cx:8.4,cy:16.6,r:1.7 }],
+    ['circle',{ class:'am-red',cx:15.6,cy:8.6,r:2.1 }]
   ]]
 }
 

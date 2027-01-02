@@ -10,6 +10,20 @@ namespace Longe.Core;
 // something needs it, and follows the installation record. It never changes that record.
 public sealed partial class ApplicationCenter
 {
+    // R-67. A lock can change without advancing content revisions or restarting the app.
+    // A read issued before that change must not be delivered afterwards, even if unlocked again.
+    private readonly Dictionary<string, long> agentReadRevisions = new(StringComparer.Ordinal);
+
+    public long AgentReadRevision(string appIdentity)
+    {
+        lock (agentAccessGate) return agentReadRevisions.GetValueOrDefault(appIdentity);
+    }
+
+    private void InvalidateAgentReads(string appIdentity)
+    {
+        lock (agentAccessGate) agentReadRevisions[appIdentity] = agentReadRevisions.GetValueOrDefault(appIdentity) + 1;
+    }
+
     // The scenarios shorten these.
     internal WorkerLimits WorkerLimits { get; init; } = WorkerLimits.Default;
     internal TimeSpan RestLimit { get; init; } = TimeSpan.FromSeconds(5);
@@ -67,9 +81,16 @@ public sealed partial class ApplicationCenter
                 throw new HostError("INTERFACE_NOT_DECLARED");
             if (Worker(page.Key,page.Generation) is not { } own || !Answers(own.Worker.Current(page.Generation),false))
                 throw new HostError("PROVIDER_STOPPED");
-            flight = Fly(page,user.Id,null,own.Worker,null,"",structure,input);
+            var appIdentity = slots.TryGetValue(page.Key, out var ownSlot) ? ownSlot.Label.Identity : "";
+            var effectiveInput = InjectGitHubWorkerPartition(appIdentity, input);
+            flight = Fly(page,user.Id,null,own.Worker,null,"",structure,effectiveInput);
         }
-        return await LandAsync(flight);
+        var changesLock = operation is "setSensitivity" ||
+            operation is "saveDay" or "renameBook" or "updateManuscript" && input.TryGetProperty("sensitivity", out _);
+        if (!changesLock) return await LandAsync(flight);
+        InvalidateAgentReads(flight.User);
+        try { return await LandAsync(flight); }
+        finally { InvalidateAgentReads(flight.User); }
     }
 
     // R-36, R-40. Runs on the supervisor's own thread, holding none of its locks. A call that ended earlier,

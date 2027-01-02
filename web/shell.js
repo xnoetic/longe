@@ -4,7 +4,7 @@ import { observeConnection } from './connection.js'
 import { createSeason } from './season.js'
 import { createTransitions } from './navigation.js'
 import { sessionCommand, sessionNavigation } from './projects.js'
-import { present, dismissAuthority, explain as explainAuthority } from './authority.js'
+import { present, dismissAuthority, confirmGitHubWrite, explain as explainAuthority } from './authority.js'
 import { createTerminals } from './terminal.js'
 import { createRightPanel } from './rightpanel.js'
 import { summarizeUsage } from './usage.js'
@@ -1006,6 +1006,9 @@ async function cancelAccountLogin(loginId) {
   await readAccounts()
   return res
 }
+async function openAccountLoginBrowser(loginId) {
+  return api('accounts/login/' + encodeURIComponent(loginId) + '/open-browser', {})
+}
 async function revokeAppAccount(appKey, slotId) {
   const view = await api('accounts/revoke-app', { appKey, slotId })
   if (view && Array.isArray(view.groups)) accountsState = view
@@ -1018,6 +1021,13 @@ async function signOutAccount(issuer, clientId, accountId = null) {
   await readAccounts()
   notifyPagesAccountChanged()
   return res
+}
+async function getGitHubDraftCount(issuer, clientId, accountId = null) {
+  try {
+    return await api('accounts/github/draft-count', { issuer, clientId, accountId })
+  } catch {
+    return { draftCount: 0 }
+  }
 }
 // R-77, A-122. Neither an older query nor a late reply from this window can undo a newer list.
 let loopbackRevision = 0
@@ -1134,7 +1144,7 @@ async function openAgent(agent,text) {
 function refreshSurfaceBoard(detail) {
   for (const page of pages) {
     if (page.expired || !snapshot?.bundled?.some(item=>item.key===page.key) ||
-        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.whiteboard')) continue
+        !snapshot.applications.some(app=>app.key===page.key && app.id==='ai.longe.baiban')) continue
     page.port?.postMessage({surfaceDelivered:detail})
   }
 }
@@ -1417,6 +1427,17 @@ const settingsPage=createSettingsPage({
     if (!lease) return null
     return { leaseKey:`${lease.key}:${lease.generation}`, call:callUsage }
   },
+  getAgentAccess:days=>api('agent-access?days='+encodeURIComponent(String(days || 30))),
+  setAgentAccessMode:body=>api('agent-access/mode',body),
+  setAgentContainerAccess:body=>api('agent-access/container',body),
+  turnOffUnusedAgentAccess:body=>api('agent-access/turn-off-unused',body),
+  onAgentAccessChanged:()=>{
+    notifyAgentAccessChanged()
+    changes.postMessage('agentAccess')
+    homePage()?.port?.postMessage({selection:{action:'refresh'}})
+    changes.postMessage('sessions')
+    refresh().catch(report)
+  },
   getWorkbenchModule:kind=>workbenchModules.modules?.find(m=>m.kind===kind) || null,
   openAppByKey:key=>{
     const app=snapshot?.applications?.find(a=>a.key===key)
@@ -1484,8 +1505,10 @@ const settingsPage=createSettingsPage({
   connectAccount,
   pollAccountLogin,
   cancelAccountLogin,
+  openAccountLoginBrowser,
   revokeAppAccount,
   signOutAccount,
+  getGitHubDraftCount,
   notifyPagesAccountChanged,
   modal,
   closeModal:close,
@@ -1840,7 +1863,7 @@ function detail(app,note) {
   if (exported) facts.push(exported)
   const options = node('div',null,'split')
   if (exportable(app)) options.append(appWorkers.pressed(button('导出数据',() => exportData(app),'secondary'),app))
-  if (app.id === 'ai.longe.shiye' && app.running && snapshot?.bundled?.some(item => item.key === app.key))
+  if (app.id === 'ai.longe.biji' && app.running && snapshot?.bundled?.some(item => item.key === app.key))
     options.append(button('搬运旧拾页笔记…',() => openShiyeMigrationModal(),'secondary'))
   if (app.hasSessions) options.append(button('导出会话',() => exportData(app,true),'secondary'))
   if (waiting(app)) {
@@ -2354,12 +2377,12 @@ async function scoped(target,payload,data) {
       return true
     }
     if ((!valid && op!=='taskBoardAuth') || target.pane.hidden || document.querySelector('dialog[open]') ||
-        !['agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','liupeiIrreversible','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
+        !['externalAgUi','agent','materials','model','models','editor','review','publication','project','access','worktree','material','file','export','coldReview','hostVerify','liupeiIrreversible','background','normsCheckup','resourceGrant','resourceRevoke','resourceWriteGrant','resourceWriteRevoke','resourceWriteReview','taskBoardAuth','leadConfig','leadStop','legionConfig','legionVerify','legionAdopt'].includes(op)) throw failure('DENIED')
     const workspaceId = target.sessions?.find(r => r.session === session)?.workspace || ''
     const result=await present({view:op,session,task:input.task,material:input.material,anchor:placed(target,input.anchor),owner:target,pageName:target.name,
       openModelsCentre:({focus,register})=>settingsPage.openModelsAuthority({focus,register}),
       snapshot:op==='taskBoardAuth' ? ()=>request('service','taskBoard',{action:'snapshot'}) : (after=0)=>request('service','snapshot',{session,after}),
-      call:(method,args={})=>request(method==='picker'?'picker':'authority',method,args),
+      call:(method,args={})=>request(method==='picker'?'picker':method==='externalAgUiList'?'service':'authority',method,args),
       onDetach:op==='review' ? () => detachView({ appKey:target.key, objectKind:'review', objectId:session, workspace:workspaceId, silent:true }) : undefined})
     if (live() && !['export','material','file'].includes(op)) changes.postMessage('sessions')
     if (live() && op==='project' && result) {
@@ -2487,7 +2510,7 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
             if (data.accountChanged === true) { window.dispatchEvent(new CustomEvent('longe:account',{detail:{changed:true}})); return }
             if (data.wiringChanged === true) { window.dispatchEvent(new CustomEvent('longe:wiring',{detail:{changed:true}})); return }
             if (data.preferences?.theme) document.documentElement.dataset.theme = data.preferences.theme
-            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.calendarUpdated || data.reference) return deliver(data)
+            if (data.selection || data.preferences || data.storage || data.legacyMigration || data.noteCaptured || data.agentAccessChanged || data.calendarUpdated || data.reference) return deliver(data)
             if (data.request) return answer(port,data.request)
             const item = pending.get(data.id)
             if (!item) return
@@ -2629,7 +2652,13 @@ function applicationDocument(html,nonce,checking,startNew=false,workbench=false,
         // R-79, R-80, R-85. Proxied HTTP/HTTPS request strictly to a manifest-declared destination ID,
         // with optional account slot ID for Host-side blind token injection, plus minimal slot status query.
         request:(destination,options={})=>call('network',destination,options),
-        accountStatus:slot=>call('accountStatus',slot)
+        accountStatus:slot=>call('accountStatus',slot),
+        // M19 #440 (R-115). Closed Host GitHub write action channel (only admitted for ai.longe.github).
+        githubAction:(action,input={})=>call('githubAction',action,input),
+        githubReconcile:recordId=>call('githubReconcile',recordId),
+        githubPending:()=>call('githubPending'),
+        githubMergeCheck:(target={})=>call('githubMergeCheck',target),
+        githubOpenUrl:url=>call('githubOpenUrl',url)
       })})
     })()</script>`
   // As with the bridge, only Host-owned static markup is added. The signed
@@ -2671,7 +2700,7 @@ function runTrial(copy) {
         const reply = result => port.postMessage({ id:data.id,...result })
         // R-34, R-38, R-79. Nothing is wired and no outbound network request is allowed during trial.
         if (data.operation === 'wiring') return reply({error:data.revision === 'worker' ? 'PROVIDER_STOPPED' : 'WIRING_MISSING'})
-        if (data.operation === 'network' || data.operation === 'accountStatus') return reply({error:'DENIED'})
+        if (data.operation === 'network' || data.operation === 'accountStatus' || data.operation === 'githubAction' || data.operation === 'githubReconcile' || data.operation === 'githubPending' || data.operation === 'githubMergeCheck') return reply({error:'DENIED'})
         if (!copy.capabilities.includes(data.operation)) return reply({error:'DENIED'})
         if (data.operation === 'data.write') {
           if (data.revision !== revision) return reply({error:'DRAFT_CONFLICT'})
@@ -2836,9 +2865,9 @@ async function reconfirm(key) {
     [node('p','原请求没有被受理，已作废。'+label+'尚未安装。')],
     [button('取消',close,'secondary'),button('选择安装包',() => { close(); choose(key) },'primary')])
 }
-// R-79..R-81, R-85. Proxied page network request helper shared by main shell and detached window.
+// R-79..R-81, R-85, R-114. Proxied page network request helper shared by main shell and detached window.
 const forbiddenNetworkKeys = new Set(['url','headers','origin','host','proxy','credentials','redirect'])
-const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account'])
+const allowedNetworkKeys = new Set(['path','query','method','body','contentType','account','ifNoneMatch','queryId','variables'])
 async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   const destination = data.text
   const opts = data.revision ?? {}
@@ -2847,11 +2876,14 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   for (const k of Object.keys(opts)) {
     if (forbiddenNetworkKeys.has(k) || !allowedNetworkKeys.has(k)) throw failure('BAD_INPUT')
   }
-  const { path, query = null, method = 'GET', body = null, contentType = null, account = null } = opts
+  const { path, query = null, method = 'GET', body = null, contentType = null, account = null, ifNoneMatch = null, queryId = null, variables = null } = opts
   if (typeof path !== 'string' || !path || typeof method !== 'string' ||
       (body !== null && typeof body !== 'string') ||
       (contentType !== null && typeof contentType !== 'string') ||
       (account !== null && (typeof account !== 'string' || !account)) ||
+      (ifNoneMatch !== null && typeof ifNoneMatch !== 'string') ||
+      (queryId !== null && (typeof queryId !== 'string' || !queryId)) ||
+      (variables !== null && (typeof variables !== 'object' || Array.isArray(variables))) ||
       (query !== null && (typeof query !== 'object' || Array.isArray(query))))
     throw failure('BAD_INPUT')
   const payload = { key, generation, token: leaseToken, destination, path, method }
@@ -2859,6 +2891,9 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   if (body !== null) payload.body = body
   if (contentType !== null) payload.contentType = contentType
   if (account !== null) payload.account = account
+  if (ifNoneMatch !== null) payload.ifNoneMatch = ifNoneMatch
+  if (queryId !== null) payload.queryId = queryId
+  if (variables !== null) payload.variables = variables
   if (connection.ended) throw failure('UNAUTHORIZED')
   const headers = { 'X-Longe-Client':'ui', 'Content-Type':'application/json' }
   if (token) headers.Authorization = 'Bearer ' + token
@@ -2892,6 +2927,35 @@ async function proxyNetworkCall(key, generation, leaseToken, data, signal) {
   }
   return value
 }
+// M19 #440 (R-115). The same path for a page in this window and one in its own.
+// D-144 Q3. Looks for the local gh only because the owner just clicked; never on its own.
+function githubMergeCheck(target) {
+  if (!userActed()) throw failure('DENIED')
+  const query = new URLSearchParams()
+  for (const name of ['owner','repo','number','headSha'])
+    if (target?.[name] != null) query.set(name, String(target[name]))
+  return api('github/merge/gh-check?' + query)
+}
+async function runGitHubActionBridge(appKey, generation, leaseToken, action, input, signal) {
+  if (typeof action !== 'string' || !action || !input || typeof input !== 'object' || Array.isArray(input))
+    throw failure('BAD_INPUT')
+  const res = await api('github/action/execute', {
+    key: appKey, generation, token: leaseToken, action, input
+  })
+  if (res.phase === 'confirmation_required' && res.confirmation) {
+    const ok = await confirmGitHubWrite(res.confirmation, signal)
+    if (!ok) {
+      await api('github/action/cancel', { ticketId: res.confirmation.ticketId }).catch(() => {})
+      throw Object.assign(failure('GITHUB_CONFIRMATION_INVALID'), { detail: '你取消了本次 GitHub 发送确认。' })
+    }
+    return await api('github/action/confirm', {
+      ticketId: res.confirmation.ticketId,
+      expectedDigest: res.confirmation.digest
+    })
+  }
+  return res
+}
+
 // A page can be visible, beside another one, or parked in the same window. Closing the
 // page is the only navigation action that destroys it. Deactivation stops its authority.
 function releasePage(page) {
@@ -3292,13 +3356,13 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (provider) openApp(provider, true).catch(report)
         return
       }
-      if (data?.openShiyeMigration === true && app.id === 'ai.longe.shiye' &&
+      if (data?.openShiyeMigration === true && app.id === 'ai.longe.biji' &&
           snapshot?.bundled?.some(item => item.key === target.key) && target === active && !target.expired) {
         openShiyeMigrationModal(target).catch(report)
         return
       }
       if (data?.calendarChanged === true && !target.expired &&
-          (target === homePage() || (app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)))) {
+          (target === homePage() || (app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)))) {
         refreshCalendarAlert().catch(() => {})
         if (target === homePage()) notifyBundledCalendar({ calendarUpdated: true })
         return
@@ -3341,7 +3405,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         if (pages.has(target) && !target.expired) target.port.postMessage({ id:data.id,...result })
         if (data?.operation === 'wiring' && data?.text?.interface === 'longe.note.capture@1' &&
             result?.value && (result.value.status === 'created' || result.value.status === 'updated')) {
-          const shiyeApp = snapshot?.applications?.find(a => a.id === 'ai.longe.shiye' && snapshot?.bundled?.some(b => b.key === a.key))
+          const shiyeApp = snapshot?.applications?.find(a => a.id === 'ai.longe.biji' && snapshot?.bundled?.some(b => b.key === a.key))
           const shiyePage = shiyeApp ? [...pages].find(p => p.key === shiyeApp.key && !p.expired) : null
           shiyePage?.port?.postMessage({ noteCaptured: { pointer: result.value.pointer, passive: true } })
         }
@@ -3405,7 +3469,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='calendarFootprint' || operation==='calendarVibeStatus' || operation==='calendarVibeQuery' || operation==='calendarOpenGithubUrl' || operation==='calendarSaveToMemory' || operation==='calendarDistillWithAgent' || operation==='calendarOpenSession' || operation==='calendarExportIcs') {
-        const isBundledCalendar = app.id === 'ai.longe.calendar' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledCalendar = app.id === 'ai.longe.rili' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledCalendar) return reply({error:'DENIED'})
         if (operation === 'calendarFootprint') {
           const date = typeof data.text?.date === 'string' ? data.text.date.trim() : ''
@@ -3484,7 +3548,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='noteSubanAgents' || operation==='saveNoteSubanAgent' || operation==='typesetNoteSuban') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
         if (operation === 'noteSubanAgents') {
           try { reply({value:await api('shiye/suban/agents')}) }
@@ -3517,7 +3581,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='typesetStatus' || operation==='typesetManuscript' || operation==='revokeTypesetConsent' || operation==='typesetSetup') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         const isWorkbench = target === homePage()
         if (target.expired || (!isBundledShiye && !isWorkbench)) return reply({error:'DENIED'})
         const manuscriptId = data.text?.manuscriptId
@@ -3544,7 +3608,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         return
       }
       if (operation==='publishManuscript' || operation==='reconcilePublish' || operation==='changePublishGroups' || operation==='withdrawPublish') {
-        const isBundledShiye = app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key)
+        const isBundledShiye = app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key)
         if (target.expired || !isBundledShiye) return reply({error:'DENIED'})
         const manuscriptId = data.text?.manuscriptId
         if (typeof manuscriptId !== 'string' || !/^ms_[A-Za-z0-9_-]{1,76}$/.test(manuscriptId))
@@ -3604,6 +3668,62 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
         }
         return
       }
+      // R-115. Write records name repositories and accounts; only the bundled GitHub page may ask for them.
+      if (['githubAction','githubReconcile','githubPending','githubMergeCheck','githubOpenUrl'].includes(operation) &&
+          !(app.id === 'ai.longe.github' && snapshot?.bundled?.some(item => item.key === target.key)))
+        return reply({ error:'DENIED', detail:message('DENIED') })
+      if (operation==='githubOpenUrl') {
+        if ((target !== active && target !== companion) || !userActed())
+          return reply({ error:'DENIED', detail:message('DENIED') })
+        const url = typeof data.text === 'string' ? data.text.trim() : ''
+        if (!/^https:\/\/github\.com\//.test(url) || url.length > 2048)
+          return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('calendar/vibe/open', { url })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'UNAVAILABLE'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
+      if (operation==='githubAction') {
+        try {
+          const value = await runGitHubActionBridge(target.key, target.generation, payload.token, data.text, data.revision, target.networkAbort.signal)
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:error.detail || message(code), info:error.info })
+        }
+        return
+      }
+      if (operation==='githubReconcile') {
+        const recordId = data.text
+        if (typeof recordId !== 'string' || !recordId) return reply({ error:'BAD_INPUT', detail:message('BAD_INPUT') })
+        try {
+          const value = await api('github/action/reconcile', { recordId })
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'BAD_INPUT'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
+      if (operation==='githubMergeCheck') {
+        try { reply({ value:await githubMergeCheck(data.text) }) }
+        catch (error) { reply({ error:error.code || 'DENIED', detail:message(error.code || 'DENIED') }) }
+        return
+      }
+      if (operation==='githubPending') {
+        try {
+          const value = await api('github/action/pending')
+          if (pages.has(target) && !target.expired) reply({ value })
+        } catch (error) {
+          const code = error.code || 'DENIED'
+          reply({ error:code, detail:message(code) })
+        }
+        return
+      }
       if (!['data.read','data.write'].includes(operation)) return reply({ error:'DENIED' })
       const edit = operation === 'data.write' ?
         { text:data.text, revision:data.revision, generation:target.generation } : null
@@ -3626,7 +3746,7 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
       syncChrome()
       if (target===homePage() && preferences.revision>=0) target.port.postMessage({preferences:sandboxPreferences()})
       if (target===homePage() && storage.current) target.port.postMessage({storage:brief(storage.current)})
-      if (app.id === 'ai.longe.shiye' && snapshot?.bundled?.some(item => item.key === target.key))
+      if (app.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === target.key))
         syncShiyeMigrationSignal(target).catch(() => {})
       if (target.pendingSelection) {
         const pendingSelection = target.pendingSelection
@@ -3659,7 +3779,10 @@ async function openApp(app,side=false,startNew=false,keepRailFocus=false) {
 // strictly verifying package ID + publisher fingerprint ownership; never opens spoofed apps.
 function liveReferenceRegistry() {
   return createStandardRegistry({
-    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : ''
+    dengxiaPublisherFingerprint: packing.useLocalDengxiaPublisher === true ? packing.fingerprint || '' : '',
+    // Host R-116. Only the copy that came with this build may open GitHub pointers.
+    githubPublisherFingerprint: snapshot?.applications?.find(app => app.id === 'ai.longe.github' &&
+      snapshot.bundled?.some(item => item.key === app.key))?.installation?.fingerprint ?? ''
   })
 }
 function deliverReference(target,reference) {
@@ -3688,11 +3811,11 @@ async function handleOpenReference(uri,sourcePage) {
       a.id === spec.owner.packageId &&
       matchesReferenceOwner(spec,a.id,a.installation?.fingerprint || ''))
   } else if (ref.kind === 'note') {
-    requiredPkg = 'ai.longe.shiye'
+    requiredPkg = 'ai.longe.biji'
     requiredName = '笔记'
     // Shiye R-8. The bundled notes application comes first, whatever order the list arrives in.
-    const named = apps.filter(a => a.id === 'ai.longe.shiye')
-    const bundled = a => snapshot?.bundled?.some(item => item.key === a.key) === true
+    const named = apps.filter(a => a.id === 'ai.longe.biji' || a.id === 'ai.longe.shiye')
+    const bundled = a => a.id === 'ai.longe.biji' && snapshot?.bundled?.some(item => item.key === a.key) === true
     matched = named.find(a => bundled(a) && activeEntry(a)) || named.find(activeEntry) || named.find(bundled) || named[0]
   } else {
     const msg = '当前指针类型「' + requiredName + '」不支持直接跳转。'
@@ -3747,6 +3870,17 @@ el('pagesMenu').addEventListener('toggle',() => {
 })
 // State changes require a fresh read, even if an earlier probe is in flight.
 function refresh() { return connection.refresh(true) }
+// R-98. Notify only the bundled editors that display local-only state. No container data crosses windows.
+function notifyAgentAccessChanged() {
+  for (const page of pages) {
+    if (page.expired || !page.port || !snapshot?.bundled?.some(b => b.key === page.key)) continue
+    const id = snapshot.applications.find(a => a.key === page.key)?.id
+    if (id === 'ai.longe.baiban' || id === 'ai.longe.biji') page.port.postMessage({ agentAccessChanged: true })
+  }
+}
+changes.addEventListener('message', event => {
+  if (!connection.ended && event.data === 'agentAccess') notifyAgentAccessChanged()
+})
 function notifyWiringChanged() {
   for (const page of pages) {
     if (!page.expired && page.port && page.wiring) page.port.postMessage({ wiringChanged: true })
@@ -3879,7 +4013,7 @@ async function handleNoteCapture(session, answerSeq) {
 // D-121, Calendar R-4, R-5, S-5, S-6, S-8, S-9.
 // Trusted Host helpers for Calendar <-> Memory, Agent distillation draft, and zero-spawn top-bar alert badge.
 function bundledCalendarApp() {
-  return snapshot?.applications?.find(a => a.id === 'ai.longe.calendar' && snapshot?.bundled?.some(b => b.key === a.key)) || null
+  return snapshot?.applications?.find(a => a.id === 'ai.longe.rili' && snapshot?.bundled?.some(b => b.key === a.key)) || null
 }
 function notifyBundledCalendar(payload) {
   const cal = bundledCalendarApp()
@@ -4812,7 +4946,7 @@ async function start() {
   if (viewId) {
     await startDetachedWindow({
       viewId, api, getToken: () => token, message, failure, applicationDocument, wiring,
-      present, dismissAuthority, changes, storage,
+      present, dismissAuthority, runGitHubActionBridge, githubMergeCheck, changes, storage,
       captureNote: (session, answerSeq) => handleNoteCapture(session, answerSeq),
       copyGeneratedUi:surfaceCopies.copy,
       onUnauthorized: fn => { onUnauthorized = fn },

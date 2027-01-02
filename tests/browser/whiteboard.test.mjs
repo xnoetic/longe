@@ -102,7 +102,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   }
   let browser, page, running = false
   const outside = [], pageErrors = [], consoleErrors = [], warnings = []
-  const boardsDir = join(dir, 'profile', 'bundled-ai.longe.whiteboard-v1', 'private', 'boards')
+  const boardsDir = join(dir, 'profile', 'bundled-ai.longe.baiban-v1', 'private', 'boards')
   const readBoards = () => existsSync(boardsDir) ? readdirSync(boardsDir).filter(name => name.endsWith('.json'))
     .map(name => JSON.parse(readFileSync(join(boardsDir, name), 'utf8'))) : []
   const boardNamed = name => readBoards().find(board => board.name === name)
@@ -390,6 +390,9 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
   await until(() => control2.held.length > 0, 'second window save is held')
 
   await page.bringToFront()
+  // R-10. The other window has a pending edit and has not seen this lock yet.
+  await frame.locator('#boardSensitivity').click()
+  await frame.locator('#boardSensitivity[aria-pressed="true"]').waitFor()
   await insertCard(page, frame, '甲窗口先写')
   await saved(frame)
   assert.ok((await frame.locator('#cards').innerText()).includes('甲窗口先写'))
@@ -408,6 +411,7 @@ test('D-128 / Whiteboard S-1 to S-6 in Longe: mind map, paste, drop, long notes,
     return mine?.board.cards.some(card => card.title === '甲窗口先写') && other?.board.cards.some(card => card.title === '乙窗口先写')
   }, 'both boards are on disk')
   const original = boardNamed('白板 3'), copy = boardNamed('白板 3（这里改的）')
+  assert.equal(copy.sensitivity, 'secret', 'R-10: a conflict copy respects the latest saved lock')
   assert.deepEqual(original.board.cards.map(card => card.title).sort(), ['协作初稿', '甲窗口先写'].sort())
   assert.deepEqual(copy.board.cards.map(card => card.title).sort(), ['协作初稿', '乙窗口先写'].sort())
   await page2.close()

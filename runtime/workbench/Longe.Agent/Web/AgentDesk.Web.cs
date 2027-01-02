@@ -45,7 +45,7 @@ public sealed partial class AgentDesk
     // Use the shared resource predicate so new read tools cannot fall back to session-wide approval.
     internal static bool ReadsProject(string? tool) => tool != null &&
         (tool is Contracts.Read or ResourceWritePolicy.ToolName or Longe.Agent.Memory.DesktopMemoryTools.SearchPastSessions or CalendarTools.SearchJournal ||
-            ResourceGrantPolicy.IsReadTool(tool) || ProjectTools.Known(tool));
+            ResourceGrantPolicy.IsReadTool(tool) || BundledAppTools.Known(tool) || ProjectTools.Known(tool));
 
     private WebDecision WebPolicy(Job job, bool single = false)
     {

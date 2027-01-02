@@ -13,7 +13,7 @@
 | 阶段 | 目标 | 状态 | 场景验收 |
 | --- | --- | --- | --- |
 | M1 | Longe Host 与应用管理 | 进行中 | 8 / 9 |
-| M2 | Longe Agent 与 Agent 工作台 | 进行中 | 46 / 53 |
+| M2 | Longe Agent 与 Agent 工作台 | 进行中 | 48 / 53 |
 | M3 | 语义设计和多窗口 | 进行中 | 15 / 31 |
 | M4 | 应用清单与应用间调用 | 进行中 | 35 / 36 |
 | M5 | 可替换的工作台模块 | 进行中 | 5 / 5 |
@@ -27,7 +27,9 @@
 | M13 | 团队主机与端到端远程接入 | 进行中 | 17 / 17 |
 | M14 | 选择性对齐 DeepSeek Harness v0.4 | 进行中 | 待拆分 |
 | M15 | 灯下联动：读书、笔记与书稿发布 | 进行中 | 36 / 36 |
+| M17 | AG-UI 接入与工作台互通 | 进行中 | 6 / 6 |
 | M18 | 个人远程守护进程与直连工作台 | 进行中 | 0 / 9 |
+| M19 | 白瓷 GitHub 应用、设备流账户与生态接线 | 进行中 | 0 / 16 |
 
 ## 主线
 
@@ -159,9 +161,9 @@
 | S-6 在另一个窗口停用工作台 | 完成 | T06　撤权前后分别核对效果。停用再启用后，旧窗口批准仍被拒绝。 |
 | S-13 材料要求跳过批准 | 完成 | D-115、#310　自配服务、会话授权、读入项目内容后逐次确认、撤回和换服务均已回放。模拟传输验证目的地址、重定向、大小、超时、隐藏内容及指令不赋权。实看设置和两种受信提示。真实公网与系统密钥未验证。 |
 | S-19 单独撤下编辑能力 | 完成 | T19　编辑能力单独安装和撤销，撤销后不能用旧批准，读取和对话可继续。 |
-| S-108 按计划做完之前补跑说好的检查 | 进行中 | #419　绑定冻结计划的执行轮，交卷前打回一次结构化工单。 |
+| S-108 按计划做完之前补跑说好的检查 | 完成 | #419　绑定冻结计划的执行轮，交卷前打回一次结构化工单。 |
 | S-119 压缩之后仍记得哪些没验 | 进行中 | #64　未结清账由日志投影，进入分段检查点与会话压缩。离线单测覆盖漏验、伪造通过、撤权、附件删除与重复压缩。六辔重错锚点未接来源，真实模型续跑未验证。 |
-| S-107 路径写偏时直接告诉它真实路径 | 进行中 | #420　路径不存在时给项目内近似路径，其余拒绝写明边界和下一步。 |
+| S-107 路径写偏时直接告诉它真实路径 | 完成 | #420　路径不存在时给至多 3 条项目内近似路径，目录、行数、先读后改和输出游标写明边界与下一步；项目外、链接、Longe 目录和 `.ssh` 等不进候选，回话不随项目外文件变化，已通过 `ProjectToolsNearPathTests`（macOS arm64）。 |
 
 ### workbench/F-4　判断中断后的真实结果
 
@@ -354,7 +356,7 @@
 | S-35 装一款会接替别人的应用 | 完成 | #133、#134　接替清单、退回重看和随安装一起改接（A-71、A-72），可以接多个的不接替（A-79）。预检逐款列出，取消什么都不变。 |
 | S-36 装一款没写接替的应用 | 完成 | #133、#134　没写接替的装上后，已有接线不变（A-73）。管理页可以换成它。 |
 | S-37 换回原来的 | 完成 | #133、#134　换回、不自动改接和用回自带那一块（A-74）都在管理页核对。 |
-| S-38 撤回一条默认接线 | 完成 | #133、#134、#207　A-75。默认接线撤回后重启不恢复。另在随附工作台与技能库之间验证断开即失效。 |
+| S-38 撤回一条默认接线 | 完成 | #133、#134、#207　A-75。默认接线撤回后重启不恢复。另在随附工作台与技能库之间验证断开即失效。D-130 的「Agent 权限」支持按应用和单项关闭，撤回时拒收迟到结果。 |
 | S-39 办到一半，一边停了 | 完成 | #133　A-76、A-77。十二种中途变化逐一核对，两款互相各调用一百次不互等，真实页面上撤回后迟到的答复不交付。 |
 
 ### host/F-14　案头与自己改应用
@@ -411,7 +413,7 @@
 | S-86 请 Claude Code 来管案头 | 完成 | #208　换一位来管案头只影响以后的新会话，停用它的外壳时新会话回到 Longe Agent，再启用又由它来管。 |
 | S-87 它没装好、没登录，或者做太久 | 完成 | #208　没装、没登录、版本旧、中途退出、超过十五分钟和用户停止都用替身核对过，不自动重发，程序自己报的原文不显示也不存。 |
 | S-88 换回 Longe Agent | 完成 | #208　换回时收回许可，模型由用户重新选，再交过去要重新点头。 |
-| S-89 第三方单本只读资源授权、按能力暴露搜索与分段读及回执冻结 | 完成 | #136、D-105、#336　泛化 `#62`/`#63` 回执与能力快照支持第三方只读资源工具（按能力动态暴露 `search_resource` 与 `read_resource_item`、摘要变更防护、宿主自拼出处指针与密级外发校验）；接口部分及灯下最小阅读应用联调（含出处点击回跳原段、`PROVIDER_STOPPED` 引导「打开」、撤权迟到不交付与停用重授权）均已在 macOS arm64 通过单测与真实 Chromium 浏览器验收；真实 `dengxia.ai` 线上联调与 Linux/Windows 实机未验证。 |
+| S-89 第三方单本只读资源授权、按能力暴露搜索与分段读及回执冻结 | 完成 | D-130　默认读取随附应用，单项禁止读取在手动授权时同样生效。#136、D-105、#336　泛化 `#62`/`#63` 回执与能力快照支持第三方只读资源工具（按能力动态暴露 `search_resource` 与 `read_resource_item`、摘要变更防护、宿主自拼出处指针与密级外发校验）；接口部分及灯下最小阅读应用联调（含出处点击回跳原段、`PROVIDER_STOPPED` 引导「打开」、撤权迟到不交付与停用重授权）均已在 macOS arm64 通过单测与真实 Chromium 浏览器验收；真实 `dengxia.ai` 线上联调与 Linux/Windows 实机未验证。 |
 | S-95 长对话不爆窗、停止收净孤儿进程与 90% 窗口压缩守卫 | 完成 | #231　M7 01：双预算重放接入 `LocalAgents.Prompt` 与 ACP，POSIX 进程树基线 Stop 收割（含 `PPID=1` 孤儿孙进程与 PID 回绕防护）及 90% 压缩守卫在 `runtime/reuse/` 闭环实现，离线替身桩接入 `desk.mjs`。Windows 边界入 `outsideScope`。 |
 | S-90 托管工作树五重保守清理、保留分支与解档续写确认 | 完成 | #230　M7 02：托管工作树五重保守准入、严格非强制 `git worktree remove`、元数据层回挂（零改 `.events`）、解档续写显式二选一、`STORAGE_PAUSED` 逃生放行、默认关闭开关与 `./lg worktree preview` 已实现。 |
 
@@ -851,6 +853,30 @@
 | --- | --- | --- |
 | S-99 Agent 绝无发布工具，已同意试排的书稿同样发不出去 | 完成 | #340 / F-18：Agent 绝无发布/改分组/撤回工具与无一次性发布许可（M15-13），完全访问档位 + 书稿读写授权 + 已同意并试排通过的书稿下伪造发布工具调用被拒且零出网请求，回执只存拾页不写会话轨迹，已通过 `ExternalPublish.lean`、`ManuscriptTypesetAgentTests` 与 `manuscript-publish.test.mjs` 验收（macOS arm64）。 |
 
+### workbench/F-20　工作台互通外部 AG-UI、白瓷卡片与多 Agent 进度
+
+**已实现**　M17（#398、#399、#404–#407）：工作台受限消费外部 AG-UI（`ExternalAgUiConsumer` + Port 6 受信门禁）、白瓷 `longe.baici.v1` 锁定 27 组件校验/回退/6 字段零回传与多 Agent `(threadId, runId, subagentRunId)` 迟到事件隔离及真实 `LeadCoordinatorService` 投影已在本机 macOS arm64 通过单测与真实 Chromium 验收。待裁定项 #36（外发范围）与 #37（第三方白瓷来源）尚未定稿，真实第三方线上服务未实测，阶段暂记「已实现」。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-103 工作台消费已获准外部 AG-UI Agent 的只读回答 | 完成 | #404：Lean 外部交接与零副作用证明、`ExternalAgUiConsumerTests`（含 Port 6 受信边界）及 `workbench-external-ag-ui.test.mjs` 真实 Chromium 验收通过；外发范围待裁定 #36 暂按逐次确认选中文本收紧，真实第三方线上服务未实测。 |
+| S-104 通过 AG-UI 传递受信白瓷完整卡片并保留文字与本地草稿 | 完成 | #405：`AgUiBaiciContractTests`、`AgUiBaiciDeliveryTests`、`ExternalAgUiConsumerTests` 及 `ag-ui-baici.test.mjs` 真实 Chromium 6 字段零回传与负对照通过；第三方白瓷来源待裁定 #37 暂限受信 Longe 源，桌面内建 `draw_ui` 未变动。 |
+| S-105 按会话、运行和子调用展示多 Agent 进度并隔离迟到事件 | 完成 | #406：`AgUiSubagentProgressTests` 四组并发/迟到/脱敏/无归属回退矩阵与 `LeadAgUiProgressTests` 真实 `LeadCoordinatorService` 投影及原子级联停机回执对拍通过；Worker 分布式多 Agent 路径尚不存在、以合成事件对拍。 |
+
+### worker/F-7　业务页面通过 AG-UI 1.0 只读调用 Longe Worker
+
+**已实现**　M17（#398–#407）：`AgUiProtocol.lean` 25 条定理 + 329 条向量回放通过；Worker `POST /v1/ag-ui`、只读收窄、流式/回执恢复、按任务停止、单次访谈续答、双独立客户端（`@ag-ui/client@1.0.9` + `AgUiHttpSseClient`）、可选受信白瓷与关闭/重开演练已在本机 SQLite 回环与真实 Chromium 通过。会话范围与业务写入待负责人裁定（`open-questions.md`），真实企业 ERP/SSO 与外部 PostgreSQL 生产环境未验证，阶段暂记「已实现」。
+
+[场景](../semantics/worker/02-scenarios.md) · [规则](../semantics/worker/03-rules.md) · [进度原文](../semantics/worker/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-16 业务页面用 AG-UI 1.0 完成合同只读对比、追问和续答 | 完成 | #398/#399/#400/#402/#403：329 条 Lean 向量回放、Worker 回环单测与双独立客户端合同只读对比/访谈续答通过（重复执行/越权/写入均为 0）；会话范围与业务写入待裁定项保留于 `open-questions.md`，真实企业 ERP/SSO 未实测。 |
+| S-17 AG-UI 1.0 断线按原回执恢复，防重复执行、撤权停流与防错停 | 完成 | #399/#401：断线回执查询（`GET /v1/ag-ui/runs/{threadId}/{runId}`）、撤权逐帧停流、重启后 `OUTCOME_UNKNOWN` 与按 `taskId` 精准停止已在本机回环通过；多节点共享数据库未验证。 |
+| S-18 两个独立 AG-UI 客户端互通复核与原嵌入页零回归 | 完成 | #403/#405/#407：官方 `@ag-ui/client@1.0.9` 与独立 .NET 客户端均通过真实回环 Worker 互通，白瓷回退由独立专项覆盖；关闭入口返回 `503 AGUI_DISABLED`、原入口查回旧回执及重开零重放演练通过；真实业务系统与公开部署未验证。 |
+
 ### host/F-29　个人远程守护进程与直连工作台
 
 **已实现**　M18、#422–#430　D-141 八项裁定落地：`RemoteDaemon.lean`（19 条定理零 `sorry`、333 向量 100% 回放）、双端口物理隔离、P-256 配对与挑战重连、`RemoteClientBridge`、零安装浏览器工作台、无头密库与 CLI 管理、`RemoteDaemonEndToEndTests` 六项零容忍计数均 `= 0` 与真实 Google Chrome 端到端测试在 macOS arm64 通过；完整 28 分钟 `build/verify.sh`、物理 Linux（Landlock/`systemd --user`）与真机 iOS Safari/Firefox 未验证。
@@ -877,6 +903,76 @@
 | S-110 远端回合有效档位钳制、本机改档立即放行与远端确认升档 | 进行中 | #423、#426、#427、#430　远端回合有效档位钳制、本机改档立即放行与远端确认升档已在 macOS arm64 实测（计数 4 `= 0`）；待完整 `build/verify.sh` 终验。 |
 | S-111 远端绑定摘要逐次审批、双设备并发仲裁与双账本审计 | 进行中 | #423、#427、#430　远端绑定摘要逐次审批、双设备并发仲裁与双账本审计已在 macOS arm64 实测；待完整 `build/verify.sh` 终验。 |
 | S-112 无桌面 Linux 信封加密盲金库、命令沙箱拒读与 R-8 红线 | 进行中 | #423、#428、#430　无桌面信封加密盲金库、Seatbelt 命令沙箱拒读与 R-8 红线已在 macOS arm64 实测；Landlock 拒读已在启用该模块的 Linux 7.0 虚拟机验证，物理 Linux 与 `systemd --user` 未实机验证。 |
+
+### github/F-1　柔雕白瓷只读工作面与零信任清洗
+
+**已实现**　D-144、#435、#436、#439、#443　随附官方签名包 `ai.longe.github`（已绑定官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、柔雕白瓷跨仓收件箱/专注审阅与 GitHub 专用 DOMParser 清洗白名单均已在 macOS arm64 通过 `fragment-sanitizer.test.mjs`、12 类恶意载荷验证及双主题三宽度（1440/1120/390px）零溢出实测；待完整 `build/verify.sh` 与线上真账号实测（`outsideScope`）。
+
+[场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-1 跨仓收件箱单次聚合与零安装仓库引导 | 进行中 | #439、#443　随附白瓷跨仓收件箱与 0 安装引导已在 macOS arm64 通过 `PrepareBundledApp` 与 `github.test.mjs`；待完整 `build/verify.sh` 与官方 `clientId` 线上验证。 |
+| S-2 专注审阅、分页 Diff 与零信任内容清洗 | 进行中 | #439、#443　专注审阅、分页 Diff 与 12 类恶意载荷 GitHub 专用清洗白名单已在 macOS arm64 通过 `fragment-sanitizer.test.mjs` 与 `github.test.mjs`；待完整 `build/verify.sh` 终验。 |
+
+### github/F-2　零网络工作进程、分区缓存与退登擦除
+
+**已实现**　D-144、#435、#436、#439、#443　零网络 `Longe.GitHub.Worker` 分区缓存、Q8 私有/internal/未知仓正文不落盘、公开转私有清旧文、403/404 清仓与退登崩溃安全擦除（`GITHUB_CACHE_ERASING`）均已在 macOS arm64 通过 Lean 103 向量回放、`GitHubAppAndActionsTests` 与回环 E2E；待完整 `build/verify.sh` 与 Linux/Windows 实机验证。
+
+[场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-3 离线快照先显与私有仓正文不落盘 | 进行中 | #439、#443　离线快照先显与 Q8 私有/internal/未知仓正文不落盘已在 macOS arm64 通过 Lean 回放与 `GitHubAppAndActionsTests`；待完整 `build/verify.sh` 终验。 |
+| S-4 退登或撤权强制擦除分区且不伤其他账号 | 进行中 | #439、#443　退登/撤权原子擦除分区（含 `.erasing` 崩溃扫尾且不伤其他账号）已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 7 = 0）；待完整 `build/verify.sh` 终验。 |
+
+### github/F-3　受控轻量写、草稿防丢与结果不明恢复
+
+**已实现**　D-144、#435、#436、#440、#443　封闭七动作通道、Q1 分级确认、账户/摘要/`headSha` 绑定一次性票据、串行节流、抗刷新草稿与 `unknownOutcome` 零自动重发重启恢复均已在 macOS arm64 通过 Lean 回放、`GitHubAppAndActionsTests` 与回环 E2E；待完整 `build/verify.sh` 与线上真账号验证。
+
+[场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-5 当前激活账户轻量写与抗刷新草稿 | 进行中 | #440、#443　单激活账户轻量写与抗刷新草稿已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 终验。 |
+| S-6 正式 PR 评审受信确认与断网结果不明恢复 | 进行中 | #440、#443　正式 PR 评审受信确认（含 `headSha` 漂移作废）与 `unknownOutcome` 零重发恢复已在 macOS arm64 通过 `GitHubAppAndActionsTests`；待完整 `build/verify.sh` 终验。 |
+
+### github/F-4　活动流、日历双源共存与工作台审 PR 协同
+
+**语义定稿**　D-144、#435、#436、#441、#443　活动快照供日历使用、材料卡由宿主定密级、合并提示已接通并在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`；Agent 写提议没有接到 Agent 工具（#441 未完成），线上真账号未验证。
+
+[场景](../semantics/github/02-scenarios.md) · [规则](../semantics/github/03-rules.md) · [进度原文](../semantics/github/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-7 多号只读活动流与日历双源去重共存 | 进行中 | #441、#443　多号活动流与日历双源去重共存已在 macOS arm64 通过 `GitHubEcosystemTests`；待完整 `build/verify.sh` 终验。 |
+| S-8 交给 Agent 审 PR、密级水位拦截与低调合并提示 | 进行中 | #441、#443　交材料（正文或单个文件）与合并提示已接通；Agent 写提议只有宿主接口，还没有 Agent 工具调用它（#441 未完成）。 |
+
+### host/F-30　设备流账户、只读 GraphQL 与 GitHub 动作通道
+
+**已实现**　M19、#433–#441、#443　D-144 落地：内置 GitHub 提供方与 RFC 8628 设备流（已写入 `xnoetic` 官方 `clientId` `Iv23liZtvDgGwAjyKjFC`）、只读 GraphQL 与受控 `ETag 304`、封闭七动作通道与 `unknownOutcome` 恢复、分区擦除与 `github` 指针归属均已在 macOS arm64 通过 Lean 48 定理/103 向量回放、单测与回环假 GitHub 端到端 7 项零容忍验收；线上真账号联调（`outsideScope`）与完整 `build/verify.sh` 待终验。
+
+[场景](../semantics/host/02-scenarios.md) · [规则](../semantics/host/03-rules.md) · [进度原文](../semantics/host/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-119 内置 GitHub 提供方与零密钥 RFC 8628 设备流登录 | 进行中 | #437、#443　内置 GitHub 提供方目录、官方包独占绑定与 RFC 8628 设备流已在 macOS arm64 通过 Lean 回放、`GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`；待完整 `build/verify.sh` 与线上官方 `clientId` 联调。 |
+| S-120 单账户共享短效令牌与单次轮换刷新 | 进行中 | #437、#443　单账户共享 `ghu_`、零密钥单次轮换刷新、失联保留与诚实退登已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 1 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-121 清单只读 GraphQL、受控条件请求与分页限流响应头 | 进行中 | #438、#443　清单预置 `queryId` 只读 GraphQL、受控条件请求（`ifNoneMatch` / `304`）与分页限流响应头已在 macOS arm64 通过 `GitHubDeviceFlowAndNetworkTests` 与 `github.test.mjs`（计数 2 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-122 宿主 GitHub 动作通道、分级确认与结果不明恢复 | 进行中 | #440、#443　宿主封闭七动作通道、Q1 分级确认、票据防漂移与 `unknownOutcome` 恢复已在 macOS arm64 通过 `GitHubAppAndActionsTests` 与 `github.test.mjs`（计数 3、4 = 0）；待完整 `build/verify.sh` 终验。 |
+| S-123 账户分区缓存退登擦除与 `github` 扩展指针归属绑定 | 进行中 | #439、#441、#443　不透明账户分区退登擦除（含崩溃扫尾）与 `github` 扩展指针官方指纹绑定已在 macOS arm64 通过 `GitHubAppAndActionsTests`、`GitHubEcosystemTests`、`references.test.mjs` 与 `github.test.mjs`（计数 7 = 0）；待完整 `build/verify.sh` 终验。 |
+
+### workbench/F-23　GitHub 审 PR 交材料、密级水位门与受控写提议
+
+**语义定稿**　M19、#433、#435、#436、#441、#443　D-144：GitHub 页交来的材料卡由宿主现查仓库定密级，可选单个文件；合并提示点击后才检查本机 `gh`，只预填不发送。会话级只读检索与 Agent 写提议只有宿主接口，还没有接到 Agent 工具（#441 未完成）。
+
+[场景](../semantics/workbench/02-scenarios.md) · [规则](../semantics/workbench/03-rules.md) · [进度原文](../semantics/workbench/progress.md)
+
+| 场景 | 状态 | 当前说明 |
+| --- | --- | --- |
+| S-120 公私仓出域密级现查与材料卡水位拦截 | 进行中 | #441、#443　宿主现查公私仓可见性、页面只能往上调，已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。经工作台发往真实模型的完整链路未验证；在设置里把私有仓上调为 `Secret` 未实现。 |
+| S-121 会话级只读仓库检索与 Agent 写提议百分百受信确认 | 未开始 | #441　宿主的写提议接口与确认票据已有测试（`GitHubAppAndActionsTests`），但 Agent 没有可调用的检索和提议工具，用户还用不到这条场景。 |
+| S-122 合并 PR 交由 Agent 先审后合的低调提示词预填 | 进行中 | #441、#443　点击后才检查本机 `gh`，两个账号都写明，命令带 `--match-head-commit`、不带 `--admin`，未安装时给出提示词；已在 Linux x64 通过 `GitHubEcosystemTests` 与 `github.test.mjs`。真实合并被旧提交拒绝的情形未验证。 |
 
 ## M1 的 GitHub 任务
 

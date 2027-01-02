@@ -44,7 +44,9 @@ internal sealed class BuiltinServices : IApplicationServices
         // D-128. Bundled whiteboard with worker & private directory. The Agent may only read it (whiteboard R-10).
         new(()=>Resource("Longe.WhiteboardCatalog"),()=>Resource("Longe.WhiteboardProgram"),()=>Resource("Longe.RetiredWhiteboardIdentities"),Longe.Core.Admission.ResourceReadInterface),
         // D-143. Bundled desktop Ledger (账本) with worker & private directory. The Agent may only read it (ledger R-8).
-        new(()=>Resource("Longe.LedgerCatalog"),()=>Resource("Longe.LedgerProgram"),()=>Resource("Longe.RetiredLedgerIdentities"),Longe.Core.Admission.ResourceReadInterface)
+        new(()=>Resource("Longe.LedgerCatalog"),()=>Resource("Longe.LedgerProgram"),()=>Resource("Longe.RetiredLedgerIdentities"),Longe.Core.Admission.ResourceReadInterface),
+        // M19 #439 (D-144 Q7). Bundled Porcelain GitHub app with zero-network cache worker.
+        new(()=>Resource("Longe.GitHubCatalog"),()=>Resource("Longe.GitHubProgram"),()=>Resource("Longe.RetiredGitHubIdentities"))
     ];
 
     private readonly string homeDir;
@@ -497,7 +499,8 @@ internal sealed class BuiltinServices : IApplicationServices
              LibrarySource=currentWorkbench ? LibrarySource?.Invoke(binding.Owner.Key,binding.Generation) : null,
              ExternalResources=currentWorkbench && ResourceBridge!=null ? ResourceBridge(binding.Owner.Key,binding.Generation) : null,
              Calendar=currentWorkbench && CalendarBridge!=null ? CalendarBridge(binding.Owner.Key,binding.Generation) : null,
-             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null},
+             GuardSettings=currentWorkbench ? ()=>GuardSettings?.Invoke() ?? Longe.Agent.Core.AgentGuardSettings.Default : null,
+              BundledWorkbench=currentWorkbench},
             useBundledSkills:currentWorkbench && skillsVerified,useWorkspaceTools:currentWorkbench,
             liupeiSwitches:productionMode ? LiupeiPolicySwitches.V4Default : LiupeiPolicySwitches.FromEnvironment());
         // Unknown counts as revoked: a local mode change then keeps the turn limited instead of releasing it.
@@ -546,6 +549,8 @@ internal sealed class BuiltinServices : IApplicationServices
     {
         private int disposed;
         public object Invoke(string operation,JsonElement input,bool trusted)=>bound.Desk.Invoke(operation,input,trusted);
+        public Task<object> ExternalAgUiAsync(string operation,JsonElement input,CancellationToken token)=>
+            bound.Desk.ExternalAgUiHostAsync(operation,input,token);
         public Task<Func<object>> PrepareLibraryAsync(string operation,JsonElement input)=>bound.Desk.PrepareLibraryAsync(operation,input);
         public Task<string?> SuggestAsync(string grant,string line,CancellationToken token)=>bound.Desk.SuggestAsync(grant,line,token);
         public Task<object> UsageAsync(JsonElement input,CancellationToken token)=>bound.Desk.UsageAsync(input,token);

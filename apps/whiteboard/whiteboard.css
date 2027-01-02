@@ -106,6 +106,9 @@ mark { background: var(--amber-bg); color: var(--amber-fg); border-radius: 3px; 
 .saved span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved[data-state="failed"] { color: var(--danger); }
 .saved button { min-height: 24px; padding: 0 6px; font-size: var(--text-xs); }
+.localLockBtn { gap: 4px; padding: 0 8px; font-size: var(--text-xs); color: var(--muted); }
+button.localLockBtn[aria-pressed="true"] { background: var(--amber-bg); color: var(--amber-fg); font-weight: var(--weight-medium); }
+.localTag { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--amber-bg); color: var(--amber-fg); font-size: var(--text-xs); line-height: var(--leading-tight); }
 .tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .tools .quiet:not(.iconOnly) { padding: 0 9px; }
 .split { width: 1px; height: 18px; margin: 0 5px; flex: none; background: var(--line); }
@@ -471,6 +474,11 @@ button.line.tall small { display: block; margin-top: 2px; }
   .side.right { right: 0; }
 }
 @media (max-width: 560px) { #do-undo, #do-redo, .tools .split { display: none; } .top { padding-inline: 6px; } }
+@media (max-width: 480px) {
+  .top { flex-wrap: wrap; gap: 4px; }
+  .saved { flex: 1; justify-content: end; }
+  .tools { width: 100%; justify-content: space-between; }
+}
 
 /* 白板列表 */
 .boards { width: 300px; }

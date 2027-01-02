@@ -14,6 +14,10 @@
 
 ## 按模块索引
 
+### GitHub 应用
+
+- [464-github-app-review.md](464-github-app-review.md) — 应用页面能绕过确认直接写 GitHub，专项测试却全绿（PR #464 至 #468）
+
 ### 远程守护
 
 - [460-remote-daemon-gate-gaps.md](460-remote-daemon-gate-gaps.md) — 空档案窗口读取失败，本地启动验收和 AOT 对拍还没开始检查就报错（PR #460 评审时发现）
@@ -70,10 +74,13 @@
 
 ### Host / Lifecycle
 
+- [015-longe-update-missing-submodules.md](015-longe-update-missing-submodules.md) — `longe update` 拉取主干及自举切换未同步 `git submodule`，导致发布 `Longe.Host` 缺少 `vendor/suban`
 - [291-lifecycle-route.md](291-lifecycle-route.md) — 生命周期查询遗漏路由对拍与所有者鉴权（#280 / PR #291）
 
 ### Host / 应用管理
 
+- [020-bundled-key-rotation-drops-account-consent.md](020-bundled-key-rotation-drops-account-consent.md) — 升级 Longe 轮换随附应用开发签名后，GitHub 登录授权状态丢失
+- [016-tun-fake-ip-refused.md](016-tun-fake-ip-refused.md) — 本机启用 TUN Fake-IP 透明代理时，直连 HTTPS 登录与代发请求误报 `NETWORK_ADDRESS_REFUSED`
 - [388-production-pack.md](388-production-pack.md) — 正式档案要求排除调试标记，但打包只认调试标记（PR #388）
 - [359-wiring-late-refresh.md](359-wiring-late-refresh.md) — 旧查询覆盖确认或撤回后的接线列表（PR #359）
 
@@ -89,9 +96,11 @@
 
 ### Workbench / Agent
 
+- [414-agui-handoff.md](414-agui-handoff.md) — 工作台外部交接没有接通真实宿主
 - [010-answer-during-command-drain.md](010-answer-during-command-drain.md) — 后台命令收尾时，已经显示的回答从会话中短暂消失
 - [303-journal-reservation.md](303-journal-reservation.md) — 日志层允许未归档或仍有待办的会话取得删除占位（#303）
 - [395-chat-model-restart.md](395-chat-model-restart.md) — 每次重启后旧会话都要重新选择模型（PR #395）
+- [393-agent-access.md](393-agent-access.md) — 关闭读取后，旧授权和日历回查仍可读到内容（PR #393）
 - [325-background-write-denial.md](325-background-write-denial.md) — 后台列表与输出回读漏报可能的写入限制（PR #325）
 
 - [335-ask-agent.md](335-ask-agent.md) — 问 Agent 首次接线中断、选段与回查不一致（PR #362）
@@ -105,6 +114,8 @@
 
 ### Workbench / UI
 
+- [018-github-zero-install-missing-url.md](018-github-zero-install-missing-url.md) — GitHub 应用零仓库授权提示缺少可点击的安装链接
+- [017-accounts-device-flow-ux-and-layout.md](017-accounts-device-flow-ux-and-layout.md) — 账户页设备流抢先弹浏览器遮挡验证码，且页面布局挤压错乱
 - [012-agent-switch-submit.md](012-agent-switch-submit.md) — 切换执行者后立即输入，草稿保存和发送会抢在切换完成前提交
 - [009-session-switch-after-archive.md](009-session-switch-after-archive.md) — 归档后立即新建会话，自动切换覆盖了用户的选择
 - [011-workbench-redraw.md](011-workbench-redraw.md) — 任务进度刷新时，设置输入被清空，会话组按钮漏掉点击
@@ -123,6 +134,11 @@
 
 ### Worker
 
+- [410-agui-admission.md](410-agui-admission.md) — 无效版本受理和断线后文本缺失
+- [412-agui-receipts.md](412-agui-receipts.md) — 访谈问题过早消费、续答重试与停止归属
+- [413-agui-interop.md](413-agui-interop.md) — 客户端没有真正走完续答与恢复
+- [415-agui-baici.md](415-agui-baici.md) — 从回答正文误提取卡片与可见历史不一致
+
 - [371-worker-a11-script-race.md](371-worker-a11-script-race.md) — A-11 的外部回合抢先取走无效标签工具调用（#294、#295）
 
 ### Memory / AgentCore
@@ -132,3 +148,4 @@
 ### Relay / E2E
 
 - [006-relay-concurrent-frame-order-and-close-boundary.md](006-relay-concurrent-frame-order-and-close-boundary.md) — 并发加密帧乱序破坏单调帧序、关闭后仍有在途交付，以及双端配对码与凭据压缩边界漂移（#244 / PR #254）
+- [469-linux-browser-gate.md](469-linux-browser-gate.md) — Linux 上终端用比例字体绘制，两条浏览器用例只按 macOS 写（修主干门禁时发现）

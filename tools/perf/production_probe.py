@@ -75,8 +75,8 @@ def template_profile(fixture: Path, template: Path, command: list[str]) -> tuple
         _, first, _, setup_ms, setup_bytes = data
         base, headers = open_ui(PR0, first)
         key, _ = PR0.install_bundled_workbench(base, headers)
-        skills, _ = PR0.install_bundled_fixture(base, headers, "ai.longe.skills")
-        shiye, apps = PR0.install_bundled_fixture(base, headers, "ai.longe.shiye")
+        skills, _ = PR0.install_bundled_fixture(base, headers, "ai.longe.jineng")
+        shiye, apps = PR0.install_bundled_fixture(base, headers, "ai.longe.biji")
         state = PR0.http_json(f"{base}/api/state", headers=headers)
         active = {item.get("key") for item in state["applications"] if item.get("installation", {}).get("state") == "active"}
         if apps != 3 or len({key, skills, shiye}) != 3 or active != {key, skills, shiye} or any(row.get("prepare") for row in state["bundled"]):
