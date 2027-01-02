@@ -824,6 +824,6 @@ XP 公开教程能否随包分发（#40）仍受[待裁定 8](open-questions.md#
 ## R-76 无桌面 Linux 信封加密盲金库与命令沙箱拒读凭据（扩展 R-8 与 D-115）
 
 1. **R-8 无损扩展（D-141 Q3）。** macOS 维持 `DeviceKeychain`，有可用 Secret Service 的 Linux 桌面维持 `LinuxSecretService`；仅无 Secret Service 的无头 Linux 允许显式启用 `HeadlessEnvelopeSecretStore`（每条目独立 `AES-256-GCM` DEK 绑定 `(profileFingerprint, serviceName, partition)` AAD，由 32 字节 KEK 包裹落入 `0700` `vault-v1/`）。各处密钥存储统一经同一工厂选后端，切换后端不自动搬迁旧密钥并列出需重录项。KEK 文件须经 `LocalPathProbe` 核验为常规文件、非符号链接、属主 `== geteuid()`、权限 `0400`/`0600`、不在仓库或全局可写临时目录；`systemd` `LoadCredentialEncrypted` 仅在实测可用时提供、不可用时报错不降级。严禁从环境变量、`.env` 或命令行参数直读模型 API Key，录入关回显或走 `--stdin` 并清零缓冲。
-2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；没有项目目录的 Linux 命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
+2. **D-115 命令沙箱拒读扩展（D-141 Q3、Q6）。** 在 D-115 原有写保护之上，项目命令沙箱须对主密钥文件、`vault-v1/`、`owner.key` 与凭据目录拒读，子进程环境剥离 `CREDENTIALS_DIRECTORY`，并阻止沙箱内命令以 CLI 身份发起守护管理动作；Linux Landlock 读规则按允许集设计：放行受保护路径之外的各级目录，受保护文件的内容读不到，但文件名仍可列出；Linux 上完全访问或单次放宽的命令不装规则；系统不支持时无头金库与 CLI 管理保持关闭。本机/远端「完全访问」、单次放宽沙箱与外部 Agent 不在此保护内的剩余风险须在界面与帮助明示。
 
 R-73 至 R-75 的离散授权、钳制放开与并发审批不变量在 `formal/Formal/RemoteDaemon.lean` 中先证（零 `sorry`、仅标准公理）并生成确定性向量供 `Formal.Replay.Tests` 逐条回放。

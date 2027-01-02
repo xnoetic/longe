@@ -43,8 +43,8 @@ internal sealed class CommandProcess : IAsyncDisposable
         };
         // M18 D-115 (#428): Always pass read-deny paths (master key, vault-v1/, owner.key, cli-admin.key,
         // CREDENTIALS_DIRECTORY) even when projectRoot is empty (Full / relaxed write mode).
-        // Seatbelt enforces them in both cases. On Linux the helper installs no Landlock rules without a
-        // project root, so these files stay readable there (R-76 residual risk).
+        // Seatbelt enforces them in both cases. On Linux the helper installs no Landlock rules in
+        // Full or relaxed mode, so these files stay readable there (R-76 residual risk).
         if (CommandSandbox.ReadDenyAvailable)
         {
             foreach (var denyPath in CommandSandbox.CollectProtectedDenyReadPaths())

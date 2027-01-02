@@ -200,8 +200,9 @@ public sealed class HeadlessVaultAndSandboxTests
             DeviceSecretFactory.ConfigureProfileHome(profile);
             var workdirId = LocalPathProbe.Inspect(project).Identity;
 
-            // Test BOTH Workspace mode (projectRoot != null) AND Full/relaxed write mode (projectRoot == null)!
-            foreach (var isFullMode in new[] { false, true })
+            // Workspace mode (projectRoot != null) denies on both systems. Full/relaxed mode (projectRoot == null) denies
+            // on macOS only: Landlock rules are not installed there on Linux, a residual risk stated in R-76.
+            foreach (var isFullMode in OperatingSystem.IsMacOS() ? new[] { false, true } : [false])
             {
                 var psi = new ProcessStartInfo("/bin/bash")
                 {
